@@ -1,0 +1,391 @@
+"""Cadeia de plugins VST2 (.dll) e VST3 — lado do programa.
+
+Os plugins rodam num PROCESSO SEPARADO (pluginhost.py). Assim a janela do plugin não trava o programa, um plugin com
+defeito não derruba a transmissão, e se o processo falhar o áudio continua sem o plugin enquanto ele é reiniciado.
+"""
+import json
+import os
+import queue
+import secrets
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+import numpy as np
+
+from pluginhost import HDR, read_frame
+from vst2host import looks_like_vst2, pe_machine
+
+AVAILABLE = True
+CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+PROCESS_TIMEOUT = 0.08           # se o auxiliar demorar mais que isso num bloco, o bloco passa sem o plugin
+
+
+class VstChain:
+    host_cmd = None              # (testes) comando alternativo para iniciar o auxiliar
+
+    def __init__(self):
+        self.items = []          # dicts: path, name, kind, has_editor, enabled, hid, state, error, editor_open
+        self.master = True
+        self.faulted = False
+        self.log = lambda msg: None
+        self._lock = threading.RLock()
+        self._wlock = threading.Lock()
+        self._proc = None
+        self._sock = None
+        self._alive = False
+        self._replies = {}
+        self._rid = 0
+        self._audio_q = queue.Queue(maxsize=8)
+        self._seq = 0
+        self._timeouts = 0
+        self._bypass_until = 0.0
+        self._restart_times = []
+        self._last_restart_try = 0.0
+
+    # ---------------------------------------------------------------- processo auxiliar
+    @property
+    def editor_open(self):
+        return any(it.get("editor_open") for it in self.items)
+
+    def _command(self, port, token):
+        base = self.host_cmd or ([sys.executable] if getattr(sys, "frozen", False)
+                                 else [sys.executable, os.path.abspath(sys.argv[0])])
+        return list(base) + ["--plugin-host", str(port), token]
+
+    def _start_host(self):
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        srv.settimeout(25)
+        token = secrets.token_hex(8)
+        try:
+            self._proc = subprocess.Popen(self._command(srv.getsockname()[1], token),
+                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                          stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
+            conn, _ = srv.accept()
+        except Exception as e:
+            self._kill_proc()
+            raise RuntimeError(f"Não foi possível iniciar o processo de plugins: {e}") from e
+        finally:
+            srv.close()
+        conn.settimeout(10)
+        got = b""
+        while not got.endswith(b"\n") and len(got) < 64:
+            part = conn.recv(1)
+            if not part:
+                break
+            got += part
+        if got.strip().decode(errors="replace") != token:
+            conn.close()
+            self._kill_proc()
+            raise RuntimeError("Processo de plugins não se identificou corretamente.")
+        conn.settimeout(None)
+        conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+        self._sock = conn
+        self._alive = True
+        threading.Thread(target=self._reader, args=(conn,), daemon=True).start()
+
+    def _ensure_host(self):
+        if not self._alive:
+            self._start_host()
+
+    def _kill_proc(self):
+        p, self._proc = self._proc, None
+        if p and p.poll() is None:
+            try:
+                p.kill()
+            except Exception:
+                pass
+
+    def _stop_host(self):
+        if self._alive:
+            try:
+                self._send(b"C", json.dumps({"cmd": "shutdown", "rid": 0}).encode())
+            except Exception:
+                pass
+        self._alive = False
+        s, self._sock = self._sock, None
+        if s:
+            try:
+                s.close()
+            except Exception:
+                pass
+        self._kill_proc()
+
+    def _send(self, typ, payload):
+        with self._wlock:
+            self._sock.sendall(HDR.pack(typ, len(payload)) + payload)
+
+    def _reader(self, conn):
+        try:
+            while True:
+                typ, data = read_frame(conn)
+                if typ == b"A":
+                    seq = struct.unpack_from("<I", data)[0]
+                    try:
+                        self._audio_q.put_nowait((seq, data[4:]))
+                    except queue.Full:
+                        try:
+                            self._audio_q.get_nowait()
+                            self._audio_q.put_nowait((seq, data[4:]))
+                        except Exception:
+                            pass
+                elif typ == b"R":
+                    msg = json.loads(data)
+                    slot = self._replies.get(msg.get("rid"))
+                    if slot:
+                        slot[1] = msg
+                        slot[0].set()
+                elif typ == b"E":
+                    self._on_event(json.loads(data))
+        except Exception:
+            pass
+        if conn is self._sock:
+            self._alive = False
+            for slot in list(self._replies.values()):
+                slot[0].set()
+
+    def _on_event(self, ev):
+        it = next((i for i in self.items if i.get("hid") == ev.get("id")), None)
+        kind = ev.get("ev")
+        if it is None:
+            return
+        if kind == "editor_opened":
+            it["editor_open"] = True
+        elif kind == "editor_closed":
+            it["editor_open"] = False
+            if ev.get("state"):
+                it["state"] = ev["state"]
+        elif kind == "fault":
+            it["error"] = ev.get("error", "falha no plugin")
+            self.log(f"Plugin “{it['name']}” falhou e foi desativado: {it['error']}")
+
+    def _request(self, cmd, timeout=30.0):
+        if not self._alive:
+            raise RuntimeError("O processo de plugins não está ativo.")
+        with self._lock:
+            self._rid += 1
+            rid = self._rid
+        slot = [threading.Event(), None]
+        self._replies[rid] = slot
+        try:
+            self._send(b"C", json.dumps(dict(cmd, rid=rid)).encode())
+            if not slot[0].wait(timeout) or slot[1] is None:
+                raise RuntimeError("O processo de plugins não respondeu.")
+            return slot[1]
+        except OSError as e:
+            self._alive = False
+            raise RuntimeError(f"Conexão com o processo de plugins perdida: {e}") from e
+        finally:
+            self._replies.pop(rid, None)
+
+    def _sync(self):
+        """Envia ordem e liga/desliga de cada plugin ao auxiliar."""
+        if not self._alive:
+            return
+        loaded = [it for it in self.items if it.get("hid")]
+        try:
+            self._request({"cmd": "config", "order": [it["hid"] for it in loaded],
+                           "enabled": {str(it["hid"]): bool(it["enabled"]) for it in loaded}}, timeout=5)
+        except Exception:
+            pass
+
+    # ---------------------------------------------------------------- gerenciamento da lista
+    def add(self, path, enabled=True, state_b64=None):
+        low = path.lower().rstrip("/\\")
+        if not (low.endswith((".vst3", ".dll")) or low.startswith("builtin:")
+                or (sys.platform != "win32" and low.endswith(".so"))):
+            raise ValueError("Escolha um plugin VST3 (.vst3) ou VST2 (.dll).")
+        if low.endswith(".dll") and sys.platform == "win32":
+            mach = pe_machine(path)
+            if mach == "x86":
+                raise ValueError("Este plugin é de 32 bits e o MGA Encoder é de 64 bits. Use a versão de 64 bits.")
+            if not looks_like_vst2(path):
+                raise ValueError("Esta DLL não parece ser um plugin VST2 (não tem VSTPluginMain).")
+        self._ensure_host()
+        r = self._request({"cmd": "load", "path": path, "state": state_b64}, timeout=90)
+        if not r.get("ok"):
+            if not any(it.get("hid") for it in self.items):
+                self._stop_host()
+            raise RuntimeError(r.get("error", "falha ao carregar o plugin"))
+        with self._lock:
+            self.items.append(dict(path=path, name=r["name"], kind=r["kind"], has_editor=r["has_editor"],
+                                   enabled=enabled, hid=r["id"], state=r.get("state") or state_b64, error=None,
+                                   editor_open=False))
+        self.faulted = False
+        self._sync()
+
+    def add_failed(self, entry, error):
+        path = entry.get("path", "?")
+        with self._lock:
+            self.items.append(dict(path=path, name=os.path.splitext(os.path.basename(path.rstrip("/\\")))[0],
+                                   kind="", has_editor=False, enabled=entry.get("enabled", True), hid=None,
+                                   state=entry.get("state"), error=error, editor_open=False))
+
+    def remove(self, i):
+        with self._lock:
+            if not 0 <= i < len(self.items):
+                return
+            it = self.items.pop(i)
+        if it.get("hid") and self._alive:
+            try:
+                self._request({"cmd": "remove", "id": it["hid"]}, timeout=10)
+            except Exception:
+                pass
+        if not any(x.get("hid") for x in self.items):
+            self._stop_host()                      # sem plugins: libera o processo (programa fica mais leve)
+
+    def move(self, i, delta):
+        with self._lock:
+            j = i + delta
+            if 0 <= i < len(self.items) and 0 <= j < len(self.items):
+                self.items[i], self.items[j] = self.items[j], self.items[i]
+                self._sync()
+                return j
+        return i
+
+    def set_enabled(self, i, enabled):
+        with self._lock:
+            if 0 <= i < len(self.items):
+                self.items[i]["enabled"] = enabled
+        self._sync()
+
+    def set_master(self, on):
+        self.master = on
+
+    # ---------------------------------------------------------------- áudio
+    def active(self):
+        return (self.master and self._alive and time.time() >= self._bypass_until
+                and any(it["enabled"] and it.get("hid") and not it["error"] for it in self.items))
+
+    def process(self, blk, sr=None):
+        """blk: (frames, 2) float32 -> (frames, 2) float32. Se o auxiliar atrasar, devolve o bloco sem processar."""
+        if not self._alive:
+            return blk
+        self._seq = (self._seq + 1) & 0xFFFFFFFF
+        seq = self._seq
+        try:
+            self._send(b"A", struct.pack("<I", seq) + np.ascontiguousarray(blk, dtype="<f4").tobytes())
+        except OSError:
+            self._alive = False
+            return blk
+        deadline = time.time() + PROCESS_TIMEOUT
+        while True:
+            left = deadline - time.time()
+            if left <= 0:
+                self._timeouts += 1
+                if self._timeouts >= 5:
+                    self._bypass_until = time.time() + 3.0
+                    self._timeouts = 0
+                    self.log("Os plugins estão lentos demais: o áudio segue sem eles por alguns segundos.")
+                return blk
+            try:
+                rseq, data = self._audio_q.get(timeout=left)
+            except queue.Empty:
+                continue
+            if rseq == seq:
+                break
+        self._timeouts = 0
+        out = np.frombuffer(data, dtype="<f4").reshape(-1, 2)
+        return out.astype(np.float32) if out.shape == blk.shape else blk
+
+    # ---------------------------------------------------------------- janela e estado
+    def show_editor(self, i):
+        """Abre a janela do plugin (no processo auxiliar) e volta na hora — o programa não trava."""
+        it = self.items[i]
+        if not it.get("hid"):
+            raise RuntimeError(it["error"] or "Plugin não carregado.")
+        if not it["has_editor"]:
+            raise RuntimeError("Este plugin não tem janela de edição.")
+        r = self._request({"cmd": "editor", "id": it["hid"]}, timeout=15)
+        if not r.get("ok"):
+            raise RuntimeError(r.get("error", "não foi possível abrir a janela"))
+        it["editor_open"] = True
+
+    def refresh_states(self):
+        if not self._alive:
+            return
+        try:
+            r = self._request({"cmd": "states"}, timeout=3)
+            for it in self.items:
+                st = r.get("states", {}).get(str(it.get("hid")))
+                if st:
+                    it["state"] = st
+        except Exception:
+            pass
+
+    def to_config(self):
+        self.refresh_states()
+        return [{"path": it["path"], "enabled": it["enabled"], "state": it.get("state")} for it in self.items]
+
+    # ---------------------------------------------------------------- vigilância (chamada pela interface)
+    def maintain(self):
+        """Reinicia o processo de plugins se ele cair, recarregando os plugins e seus ajustes."""
+        wanted = [it for it in self.items if it.get("path") and (it.get("hid") or it["error"] is None)]
+        if self._alive or not wanted or not self.master:
+            return
+        now = time.time()
+        self._restart_times = [t for t in self._restart_times if now - t < 120]
+        if now - self._last_restart_try < 5 or len(self._restart_times) >= 5:
+            return
+        self._last_restart_try = now
+        self._restart_times.append(now)
+        self.log("O processo de plugins parou. Reiniciando…")
+        self._stop_host()
+        try:
+            self._start_host()
+            for it in self.items:
+                if it.get("path") and not (it["error"] and not it.get("hid")):
+                    r = self._request({"cmd": "load", "path": it["path"], "state": it.get("state")}, timeout=90)
+                    it["hid"], it["error"] = (r["id"], None) if r.get("ok") else (None, r.get("error"))
+                    it["editor_open"] = False
+            self._sync()
+            self.log("Plugins recarregados.")
+        except Exception as e:
+            self.log(f"Não foi possível reiniciar os plugins: {e}")
+
+    def close(self):
+        try:
+            self.refresh_states()
+        finally:
+            self._stop_host()
+
+
+def scan_installed():
+    """Procura plugins instalados: [(caminho, 'VST3' | 'VST2')]. DLLs de 32 bits e DLLs que não são plugins são ignoradas."""
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    cf = os.environ.get("CommonProgramFiles", r"C:\Program Files\Common Files")
+    la = os.environ.get("LOCALAPPDATA", "")
+    vst3_roots = [os.path.join(cf, "VST3"), os.path.join(la, "Programs", "Common", "VST3")]
+    vst2_roots = [os.path.join(pf, "VSTPlugins"), os.path.join(pf, "Steinberg", "VSTPlugins"),
+                  os.path.join(cf, "VST2"), os.path.join(cf, "Steinberg", "VST2"), os.path.join(pf, "VST2"),
+                  os.path.join(pf, "Common Files", "VST2")]
+    found = []
+    for root in vst3_roots:
+        if root and os.path.isdir(root):
+            for dirpath, dirnames, filenames in os.walk(root):
+                for d in list(dirnames):
+                    if d.lower().endswith(".vst3"):
+                        found.append((os.path.join(dirpath, d), "VST3"))
+                        dirnames.remove(d)
+                found += [(os.path.join(dirpath, f), "VST3") for f in filenames if f.lower().endswith(".vst3")]
+    for root in vst2_roots:
+        if root and os.path.isdir(root):
+            for dirpath, dirnames, filenames in os.walk(root):
+                if dirpath[len(root):].count(os.sep) > 3:
+                    dirnames[:] = []
+                for f in filenames:
+                    if f.lower().endswith(".dll"):
+                        p = os.path.join(dirpath, f)
+                        if pe_machine(p) in ("x64", None) and looks_like_vst2(p):
+                            found.append((p, "VST2"))
+    seen, out = set(), []
+    for p, k in sorted(found, key=lambda t: os.path.basename(t[0]).lower()):
+        if p.lower() not in seen:
+            seen.add(p.lower())
+            out.append((p, k))
+    return out

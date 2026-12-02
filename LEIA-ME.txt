@@ -1,0 +1,141 @@
+MGA ENCODER - encoder de rádio na Internet para Windows
+=========================================================
+
+INSTALADOR DO WINDOWS
+(O nome do autor da página "Sobre" do instalador está na linha 5 do installer.iss.)
+Se você tinha o "Radio Encoder" instalado, desinstale-o em "Aplicativos instalados" do Windows; o MGA Encoder aproveita as suas configurações antigas na primeira abertura e remove a inicialização automática do nome antigo.
+O projeto gera um instalador padrão (MGAEncoder-Setup.exe): você escolhe a pasta/disco de instalação
+(C:, D:...), ele cria atalhos no Menu Iniciar (e opcionalmente na Área de Trabalho), pode iniciar junto com o
+Windows (minimizado na bandeja) e tem desinstalador em "Aplicativos instalados" do Windows.
+Instala para o usuário atual (sem precisar de administrador). As configurações ficam em
+%APPDATA%\MGAEncoder e são mantidas ao atualizar ou desinstalar.
+
+COMO GERAR O INSTALADOR
+Opção 1 - GitHub Actions (sem instalar nada): veja a seção mais abaixo. Baixe "MGAEncoder-Instalador".
+Opção 2 - No seu PC: instale o Python 3.10 a 3.12 (marque "Add python.exe to PATH") e o Inno Setup 6
+(jrsoftware.org/isdl.php); depois dê dois cliques em build.bat. O instalador fica em
+installer_out\MGAEncoder-Setup.exe.
+O ícone do programa foi criado em make_icon.py (gera icon.png e icon.ico).
+Para testar sem instalar: run_dev.bat
+
+AVISO "APLICATIVO PERIGOSO" / SMARTSCREEN
+Programas sem assinatura digital de um certificado de confiança mostram o aviso do Windows SmartScreen e,
+às vezes, do navegador/antivírus. Isso não indica vírus: só que o arquivo é novo e não assinado. Para o aviso
+sumir de vez é preciso assinar o instalador com um certificado de assinatura de código (pago, vendido por
+autoridades certificadoras) e, depois, ganhar reputação. Para assinar automaticamente pelo GitHub Actions,
+cadastre em Settings > Secrets and variables > Actions os segredos:
+  WINDOWS_CERT_PFX_BASE64  (o arquivo .pfx do certificado convertido para Base64)
+  WINDOWS_CERT_PASSWORD    (a senha do .pfx)
+Sem eles o instalador é gerado normalmente, porém sem assinatura.
+No seu próprio computador: clique com o botão direito no instalador > Propriedades > marque "Desbloquear"
+> OK (ou, no aviso azul: Mais informações > Executar assim mesmo).
+
+JANELA, TEMAS E STATUS
+- A janela abre num tamanho que cabe na sua tela e pode ser diminuída ou aumentada por qualquer lado ou
+  canto. Se ficar pequena, o conteúdo ganha barras de rolagem. A aba Opções tem "Restaurar o tamanho padrão
+  da janela". O tamanho e a posição ficam salvos.
+- Tema: no canto superior direito há 7 temas de cores (Escuro padrão, Claro, Azul-noite, Esmeralda, Violeta,
+  Pôr do sol e Alto contraste). A troca é imediata e fica salva.
+- Aba "Status das transmissões": escolha uma transmissão para ver estado, servidor, formato, hora em que
+  iniciou, tempo no ar, hora em que parou, dados enviados, taxa de envio (atual e média, com estimativa de
+  MB por hora), ouvintes e pico, reconexões, tentativas, último erro e o histórico de eventos (iniciou,
+  conectou, erro, reconectou, parou). Tudo também é gravado em eventos.log (pasta %APPDATA%\MGAEncoder).
+
+DESEMPENHO (programa leve)
+- Com 2 transmissões, predefinição FM e plugins, o programa inteiro usou cerca de 6 a 7% de UM núcleo de CPU nos
+  testes. Escondido na bandeja ele quase não trabalha (a tela só atualiza 1 vez por segundo).
+- Opções > "Modo leve": atualiza a tela com menos frequência (liga sozinho em computadores com 2 núcleos ou menos).
+- O rodapé da janela mostra o uso de CPU do próprio programa; ajuda a ver se algo está pesado.
+- Se o computador ainda travar ao minimizar, me avise junto com o uso de CPU/memória mostrado no Gerenciador de Tarefas.
+
+COMO USAR
+- Transmissões: o programa transmite para VÁRIOS servidores ao mesmo tempo (ex.: um Shoutcast e um Icecast,
+  cada um com seu formato e qualidade). Use Adicionar / Editar / Duplicar / Remover. Marque ou desmarque a
+  caixinha de cada transmissão para ligá-la ou desligá-la a qualquer momento; "Iniciar todas" e "Parar todas"
+  agem em conjunto. O contador mostra o total de ouvintes e o pico (cada transmissão também tem o seu).
+  * Icecast: informe também o mountpoint (ex.: /stream). Usuário padrão: source.
+  * Shoutcast: informe a porta de ESCUTA do servidor; o encoder conecta em porta+1 sozinho.
+    No Shoutcast v2, informe o Stream ID (SID). Shoutcast aceita só MP3 e AAC.
+- Mudar com a transmissão no ar (sem parar o programa):
+  * Fonte de áudio, ganho, predefinição de áudio, plugins, título/RDS e opções: valem na hora.
+  * Editar uma transmissão no ar: trocar bitrate/taxa/canais no mesmo formato MP3 ou AAC é feito ao vivo, sem
+    desconectar. Trocar servidor, senha, mountpoint ou formato reconecta SÓ aquela transmissão (os ouvintes dela
+    têm uma breve interrupção, porque o servidor exige uma nova conexão). Nome/gênero da rádio só mudam
+    na próxima conexão.
+- Nível de entrada (fader): na aba "Fonte de áudio" há um fader de mesa de som, com escala em dB (-60 a +30) e
+  medidor do nível de entrada. Se o áudio entra alto demais e estoura, arraste para a esquerda até a luz CLIP
+  parar de acender. Duplo clique volta a 0 dB; roda do mouse (depois de clicar) e setas do teclado ajustam fino.
+  Vale com as transmissões no ar.
+- Fonte de áudio: ENTRADA (microfone, linha, mesa, "Mixagem estéreo", cabo virtual) ou SAÍDA do computador
+  (captura o que está tocando nos alto-falantes, para quando não há áudio entrando). A fonte pode ser trocada
+  ao vivo. Se o áudio sumir, o programa envia silêncio e a conexão com o servidor continua aberta.
+- Processamento (aba "Processamento"):
+  * Predefinições do próprio programa, sem precisar de plugins: Voz clara (locução), Música clara,
+    Locução + música (misto), Rádio streaming (volume constante), FM (forte e encorpado), Só proteção
+    (limiter) e Neutro. Cada uma combina equalizador, compressor e limitador. Foram ajustadas para um sinal
+    de entrada em torno de -18 dBFS: use o "Ganho de entrada" e o medidor para chegar perto disso.
+  * Plugins VST2 (.dll) e VST3 (efeitos: equalizador, compressor, limiter...): botão "Adicionar plugin" ou
+    "Procurar instalados". Eles rodam num PROCESSO SEPARADO: a janela do plugin abre (dois cliques no plugin ou
+    "Abrir janela do plugin") sem travar o programa, dá para ajustar enquanto transmite, os ajustes ficam salvos,
+    e se um plugin falhar a transmissão continua e o processo de plugins é reiniciado sozinho. Plugins lentos
+    não atrasam o áudio: se demorarem, o áudio passa sem eles por alguns segundos. Só plugins de 64 bits.
+  * Plugins DSP do Winamp (dsp_*.dll): EXPERIMENTAL; só DLLs de 64 bits (a maioria dos plugins antigos é de
+    32 bits e não carrega). Ordem do sinal: fader > predefinição interna > VST2/VST3 > DSP do Winamp.
+- Opções: início automático ao detectar sinal, iniciar as transmissões ao abrir o programa, iniciar com o
+  Windows (opcionalmente minimizado) e "minimizar para a bandeja" (o programa vai para os ícones perto do
+  relógio em vez de ficar na barra de tarefas; o Windows decide se o ícone fica visível ou oculto: arraste-o
+  para a barra para deixá-lo sempre visível).
+- Fechar a janela durante a transmissão mantém o app rodando na bandeja do sistema.
+- Perfis: salvam toda a configuração (transmissões, fonte, processamento, RDS) para trocar com um clique.
+
+RDS / TÍTULO DA MÚSICA (aba "RDS / Título")
+- Em rádio pela Internet o "RDS" é o título da música enviado ao servidor; aparece nos players,
+  apps e diretórios.
+- Fonte: texto digitado, arquivo (.txt, .xml, .json) ou endereço (URL). O app verifica a cada X segundos
+  e só reenvia quando o texto muda.
+- Formatos entendidos: texto simples, texto com colunas (~ | ; tab), XML e JSON. O modo
+  "Automático" detecta sozinho. Escolher o programa de automação na lista já ajusta tudo.
+- Programas da lista: Playlist Digital (TXT de RDS e XML), Pulsar Live/Live Pro, InfoAudio, Audiomaster,
+  Bessonos, RadioBOSS (TXT/XML), ZaraRadio, Jazler RadioStar/SOHO, mAirList, SAM Broadcaster, RadioDJ,
+  PlayIt Live, StationPlaylist Studio e AzuraCast (API JSON).
+  * Playlist Digital: confirmado nos manuais oficiais. O TXT de RDS tem 3 linhas (artista, música e texto do
+    bloco comercial); o app usa "{1} - {2} || {3}", então mostra a música e, no bloco comercial, o texto.
+    O XML segue /Playlist/OnAir/CurMusic/Artist e /Title.
+  * Pulsar Live: grava as informações na pasta C:\PULSAR RDS (formato exato não confirmado).
+  * InfoAudio, Audiomaster e Bessonos: não há documentação pública do formato; use o modo Automático
+    com "Testar leitura agora". Se não ler, envie um arquivo de exemplo para ajustarmos.
+  * Como a maioria dos programas deixa criar o próprio modelo de arquivo, use o campo "Modelo" se preciso.
+- Modelos (opcional):
+    XML:     {TRACK[ARTIST]} - {TRACK[TITLE]}      ([ ] = atributo; Nó\Subnó = texto do elemento)
+    JSON:    {now_playing.song.artist} - {now_playing.song.title}
+    Colunas: {2} - {3}    (1ª coluna = {1}; informe o separador)
+    Linhas:  {1} - {2} || {3}   (cada linha do arquivo é {1}, {2}...; "||" = alternativa: vale a
+             primeira que não estiver vazia; pode terminar com texto fixo, ex.: || Minha Rádio FM)
+  No XML o app ignora faixa anterior/próxima/histórico (ex.: PREVTRACK do RadioBOSS).
+- Use "Testar leitura agora" para ver o que o app está lendo antes de ir ao ar.
+- Acentos: reconhece UTF-8, UTF-8 com BOM, UTF-16 e ANSI/Windows-1252 sozinho (inclusive XML que
+  declara um encoding e foi gravado em outro). Para URL, funciona mesmo com charset errado no servidor.
+- Arquivo com duas linhas (Artista / Música) vira "Artista - Música".
+- Se a automação grava título vazio (ex.: comercial sem nome), o app envia o "Texto padrão".
+- "Texto padrão" é também usado quando a fonte está vazia (ex.: o nome da rádio).
+- Por segurança, XML com DOCTYPE/ENTITY é recusado.
+- Shoutcast v1 só aceita caracteres ANSI: símbolos como ♪ viram "?" (Icecast e Shoutcast v2 aceitam tudo).
+- Shoutcast v2: para enviar o título é preciso informar a senha de admin na aba Servidor.
+
+OUVINTES E PICO
+- Icecast: lidos de /status-json.xsl. Shoutcast: lidos de /7.html (precisa estar habilitado no servidor).
+- O pico exibido é o maior valor visto (pelo app ou informado pelo servidor) e fica salvo entre sessões.
+  Os ouvintes de todas as transmissões são somados no total.
+
+CONFIGURAÇÕES: %APPDATA%\MGAEncoder\config.json
+
+LICENÇAS: este projeto usa a biblioteca pedalboard (GPL-3.0) e o FFmpeg (build GPL).
+Se for distribuir o programa, o conjunto deve seguir a licença GPL.
+
+GERAR O .EXE SEM INSTALAR PYTHON (GitHub Actions)
+1. Crie um repositório no GitHub (pode ser privado) e envie TODO o conteúdo desta pasta,
+   incluindo a pasta oculta .github.
+2. Abra a aba "Actions" > "Gerar MGAEncoder.exe" > "Run workflow".
+3. Quando terminar (uns 5 a 10 min), abra a execução e baixe "MGAEncoder-Instalador" em Artifacts.
+   Dentro do zip está o MGAEncoder-Setup.exe.
+Dica: ao criar uma tag como v1.0, o .exe também é publicado na aba Releases.

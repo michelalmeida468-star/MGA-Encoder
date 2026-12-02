@@ -1,0 +1,1666 @@
+"""Interface gráfica (PySide6)."""
+import os
+import collections
+import queue
+import sys
+import threading
+import time
+
+from PySide6.QtCore import QEvent, QByteArray, QRect, Qt, QTimer, QUrl
+from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QGuiApplication, QIcon, QLinearGradient,
+                           QPainter, QPixmap)
+from PySide6.QtWidgets import (
+    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+    QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+    QRadioButton, QScrollArea, QSpinBox, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+)
+
+import dsp
+import rds
+import themes
+from widgets import Fader, WheelGuard
+import vstchain
+import winamp_dsp
+from engine import list_input_devices, list_output_devices, loopback_available
+from settings import (CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
+                      set_windows_startup)
+
+SERVER_TYPES = [("Icecast 2 (2.4 ou superior)", "icecast"), ("Shoutcast v1", "shoutcast1"),
+                ("Shoutcast v2", "shoutcast2")]
+SERVER_SHORT = {"icecast": "Icecast", "shoutcast1": "Shoutcast v1", "shoutcast2": "Shoutcast v2"}
+FORMATS = [("MP3", "mp3"), ("AAC", "aac"), ("Ogg Vorbis (só Icecast)", "vorbis"), ("Opus (só Icecast)", "opus")]
+FORMAT_SHORT = {"mp3": "MP3", "aac": "AAC", "vorbis": "Vorbis", "opus": "Opus"}
+BITRATES = [24, 32, 48, 64, 96, 128, 160, 192, 256, 320]
+SAMPLERATES = [22050, 32000, 44100, 48000]
+
+def resource(name):
+    base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
+    return os.path.join(base, name)
+
+
+def make_icon(live: bool) -> QIcon:
+    pm = QPixmap(resource("icon.png"))
+    if pm.isNull():
+        pm = QPixmap(64, 64)
+        pm.fill(QColor("#3b2a8f"))
+    pm = pm.scaled(128, 128, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+    if live:
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.setPen(QColor("white"))
+        p.setBrush(QColor("#e74c3c"))
+        p.drawEllipse(76, 76, 46, 46)
+        p.end()
+    return QIcon(pm)
+
+
+def validate_dest(c):
+    if not c.get("host", "").strip():
+        return "Informe o endereço do servidor."
+    if not c.get("password"):
+        return "Informe a senha da fonte."
+    if c["server_type"] != "icecast" and c["format"] in ("vorbis", "opus"):
+        return "Shoutcast aceita apenas MP3 e AAC. Escolha outro formato ou use Icecast."
+    return None
+
+
+class LevelMeter(QWidget):
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(30)
+        self.l = self.r = -90.0
+        self.threshold = None
+        self.bg = QColor(38, 42, 52)
+
+    def set_levels(self, l, r):
+        nl, nr = max(l, self.l - 2.0), max(r, self.r - 2.0)       # queda suave
+        if abs(nl - self.l) > 0.4 or abs(nr - self.r) > 0.4:
+            self.l, self.r = nl, nr
+            self.update()
+
+    def paintEvent(self, _):
+        p = QPainter(self)
+        w, h = self.width(), self.height()
+        bh = (h - 6) // 2
+        grad = QLinearGradient(0, 0, w, 0)
+        grad.setColorAt(0.0, QColor(0, 200, 80))
+        grad.setColorAt(0.75, QColor(230, 200, 0))
+        grad.setColorAt(1.0, QColor(230, 40, 40))
+        for i, v in enumerate((self.l, self.r)):
+            y = 2 + i * (bh + 2)
+            p.fillRect(0, y, w, bh, self.bg)
+            frac = max(0.0, min(1.0, (v + 60.0) / 60.0))
+            p.fillRect(0, y, int(w * frac), bh, QBrush(grad))
+        if self.threshold is not None:
+            x = int(w * max(0.0, min(1.0, (self.threshold + 60.0) / 60.0)))
+            p.setPen(QColor(255, 255, 255, 170))
+            p.drawLine(x, 0, x, h)
+
+
+# =============================================================================== diálogo de transmissão
+class DestDialog(QDialog):
+    def __init__(self, cfg, running=False, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle("Transmissão")
+        self.resize(540, 560)
+        self.cfg = dict(cfg)
+        self._loading = True
+        lay = QVBoxLayout(self)
+        if running:
+            n = QLabel("Esta transmissão está no ar. Ao clicar em OK as mudanças são aplicadas sem parar o "
+                       "programa (trocar servidor ou formato reconecta apenas esta transmissão).")
+            n.setWordWrap(True)
+            n.setObjectName("hint")
+            lay.addWidget(n)
+        tabs = QTabWidget()
+        lay.addWidget(tabs)
+        tabs.addTab(self._server_tab(), "Servidor")
+        tabs.addTab(self._quality_tab(), "Qualidade")
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(self._accept)
+        bb.rejected.connect(self.reject)
+        lay.addWidget(bb)
+        self._fill()
+        self._loading = False
+        self._update_rows()
+
+    def _server_tab(self):
+        w = QWidget()
+        self.f = f = QFormLayout(w)
+        self.e_name = QLineEdit()
+        self.chk_auto = QCheckBox("Incluir em “Iniciar todas” e no início automático por sinal")
+        self.cb_type = QComboBox()
+        for t, d in SERVER_TYPES:
+            self.cb_type.addItem(t, d)
+        self.cb_type.currentIndexChanged.connect(self._update_rows)
+        self.e_host = QLineEdit()
+        self.sp_port = QSpinBox()
+        self.sp_port.setRange(1, 65534)
+        self.lb_hint = QLabel("Porta de escuta do servidor. O encoder usa automaticamente porta + 1.")
+        self.lb_hint.setObjectName("hint")
+        self.e_user = QLineEdit()
+        self.e_pass = QLineEdit()
+        self.e_pass.setEchoMode(QLineEdit.Password)
+        self.e_mount = QLineEdit()
+        self.sp_sid = QSpinBox()
+        self.sp_sid.setRange(1, 99)
+        self.e_admin = QLineEdit()
+        self.e_admin.setEchoMode(QLineEdit.Password)
+        self.e_admin.setPlaceholderText("opcional – só para enviar o título da música")
+        self.e_sname, self.e_genre, self.e_desc, self.e_url = QLineEdit(), QLineEdit(), QLineEdit(), QLineEdit()
+        self.chk_public = QCheckBox("Listar em diretórios públicos")
+        rows = [("Nome da transmissão", self.e_name), (None, self.chk_auto), ("Tipo de servidor", self.cb_type),
+                ("Endereço (host)", self.e_host), ("Porta", self.sp_port), (None, self.lb_hint),
+                ("Usuário", self.e_user), ("Senha da fonte", self.e_pass), ("Mountpoint", self.e_mount),
+                ("Stream ID (SID)", self.sp_sid), ("Senha de admin", self.e_admin),
+                ("Nome da rádio", self.e_sname), ("Gênero", self.e_genre), ("Descrição", self.e_desc),
+                ("Site", self.e_url), (None, self.chk_public)]
+        for label, wd in rows:
+            f.addRow(label, wd) if label else f.addRow(wd)
+        return w
+
+    def _quality_tab(self):
+        w = QWidget()
+        f = QFormLayout(w)
+        self.cb_preset = QComboBox()
+        for name, _ in PRESETS:
+            self.cb_preset.addItem(name)
+        self.cb_preset.addItem(CUSTOM)
+        self.cb_preset.currentTextChanged.connect(self._preset_changed)
+        self.cb_format = QComboBox()
+        for t, d in FORMATS:
+            self.cb_format.addItem(t, d)
+        self.cb_bitrate = QComboBox()
+        for b in BITRATES:
+            self.cb_bitrate.addItem(f"{b} kbps", b)
+        self.cb_sr = QComboBox()
+        for s in SAMPLERATES:
+            self.cb_sr.addItem(f"{s} Hz", s)
+        self.cb_ch = QComboBox()
+        self.cb_ch.addItem("Mono", 1)
+        self.cb_ch.addItem("Estéreo", 2)
+        for c in (self.cb_format, self.cb_bitrate, self.cb_sr, self.cb_ch):
+            c.activated.connect(self._manual)
+        f.addRow("Predefinição de qualidade", self.cb_preset)
+        f.addRow("Formato", self.cb_format)
+        f.addRow("Taxa de bits", self.cb_bitrate)
+        f.addRow("Taxa de amostragem", self.cb_sr)
+        f.addRow("Canais", self.cb_ch)
+        note = QLabel("Shoutcast aceita apenas MP3 e AAC. Opus usa sempre 48 kHz para melhor resultado. "
+                      "Cada transmissão pode ter a sua própria qualidade.")
+        note.setObjectName("hint")
+        note.setWordWrap(True)
+        f.addRow(note)
+        return w
+
+    def _update_rows(self, *_):
+        t = self.cb_type.currentData()
+        self.f.setRowVisible(self.e_user, t == "icecast")
+        self.f.setRowVisible(self.e_mount, t == "icecast")
+        self.f.setRowVisible(self.lb_hint, t != "icecast")
+        self.f.setRowVisible(self.sp_sid, t == "shoutcast2")
+        self.f.setRowVisible(self.e_admin, t == "shoutcast2")
+
+    def _preset_changed(self, name):
+        p = PRESET_MAP.get(name)
+        if not p or self._loading:
+            return
+        self.cb_format.setCurrentIndex(self.cb_format.findData(p["format"]))
+        self.cb_bitrate.setCurrentIndex(self.cb_bitrate.findData(p["bitrate"]))
+        self.cb_sr.setCurrentIndex(self.cb_sr.findData(p["samplerate"]))
+        self.cb_ch.setCurrentIndex(self.cb_ch.findData(p["channels"]))
+
+    def _manual(self, *_):
+        if not self._loading:
+            self.cb_preset.setCurrentText(CUSTOM)
+
+    def _fill(self):
+        c = self.cfg
+        self.e_name.setText(c["name"])
+        self.chk_auto.setChecked(bool(c["auto_start"]))
+        self.cb_type.setCurrentIndex(max(0, self.cb_type.findData(c["server_type"])))
+        self.e_host.setText(c["host"])
+        self.sp_port.setValue(int(c["port"]))
+        self.e_user.setText(c["username"])
+        self.e_pass.setText(c["password"])
+        self.e_mount.setText(c["mount"])
+        self.sp_sid.setValue(int(c["sid"]))
+        self.e_admin.setText(c["admin_password"])
+        self.e_sname.setText(c["station_name"])
+        self.e_genre.setText(c["genre"])
+        self.e_desc.setText(c["description"])
+        self.e_url.setText(c["url"])
+        self.chk_public.setChecked(bool(c["public"]))
+        i = self.cb_preset.findText(c["preset"])
+        self.cb_preset.setCurrentIndex(i if i >= 0 else self.cb_preset.count() - 1)
+        self.cb_format.setCurrentIndex(max(0, self.cb_format.findData(c["format"])))
+        self.cb_bitrate.setCurrentIndex(max(0, self.cb_bitrate.findData(int(c["bitrate"]))))
+        self.cb_sr.setCurrentIndex(max(0, self.cb_sr.findData(int(c["samplerate"]))))
+        self.cb_ch.setCurrentIndex(max(0, self.cb_ch.findData(int(c["channels"]))))
+
+    def result_cfg(self):
+        c = dict(self.cfg)
+        c.update(name=self.e_name.text().strip() or "Transmissão", auto_start=self.chk_auto.isChecked(),
+                 server_type=self.cb_type.currentData(), host=self.e_host.text().strip(), port=self.sp_port.value(),
+                 username=self.e_user.text().strip() or "source", password=self.e_pass.text(),
+                 mount=self.e_mount.text().strip() or "/stream", sid=self.sp_sid.value(),
+                 admin_password=self.e_admin.text(), station_name=self.e_sname.text(), genre=self.e_genre.text(),
+                 description=self.e_desc.text(), url=self.e_url.text(), public=self.chk_public.isChecked(),
+                 preset=self.cb_preset.currentText(), format=self.cb_format.currentData(),
+                 bitrate=self.cb_bitrate.currentData(), samplerate=self.cb_sr.currentData(),
+                 channels=self.cb_ch.currentData())
+        return c
+
+    def _accept(self):
+        c = self.result_cfg()
+        if not c["host"]:
+            QMessageBox.warning(self, "Transmissão", "Informe o endereço do servidor.")
+            return
+        if c["server_type"] != "icecast" and c["format"] in ("vorbis", "opus"):
+            QMessageBox.warning(self, "Transmissão", "Shoutcast aceita apenas MP3 e AAC. "
+                                                     "Escolha outro formato ou use Icecast.")
+            return
+        self.accept()
+
+
+# =============================================================================== janela principal
+class MainWindow(QMainWindow):
+    def __init__(self, settings, engine):
+        super().__init__()
+        self.s, self.cfg, self.engine = settings, settings.data, engine
+        self.chain, self.winamp = engine.chain, engine.winamp
+        self._loading = False
+        self._quitting = False
+        self._tbl_loading = False
+        self._live_prev = None
+        self._rates = {}
+        self._bg_done = queue.Queue()
+        self._log_backlog = collections.deque(maxlen=500)
+        self._tray_told = False
+        self._last_maint = 0.0
+        self._ed_prev = False
+        self._cpu_prev = (time.process_time(), time.time())
+        self._ev_shown = (None, -1)
+        self.theme = themes.get(self.cfg.get("theme"))
+        self.setWindowTitle("MGA Encoder")
+        self.setMinimumSize(620, 400)               # pequeno de propósito: dá para diminuir em qualquer lado
+        self._build_ui()
+        self._build_tray()
+        self.write_ui()
+        self._load_plugins()
+        self._refresh_profiles()
+        self._refresh_table()
+        self._apply_dsp()
+        self._apply_source()
+        self._restore_geometry()
+        self.lb_cpu = QLabel("")
+        self.lb_cpu.setObjectName("hint")
+        self.statusBar().addPermanentWidget(self.lb_cpu)
+        self.timer = QTimer(self)
+        self.timer.timeout.connect(self._tick)
+        self.timer.start(100)
+        self._wheel_guard = WheelGuard(self)                  # roda do mouse rola a página em vez de mexer em campos
+        QApplication.instance().installEventFilter(self._wheel_guard)
+        if self.cfg.get("connect_on_open"):
+            QTimer.singleShot(1500, lambda: self.start_all(auto=True))
+
+    # ================================================================ construção da UI
+    def _build_ui(self):
+        root = QWidget()
+        scroll = QScrollArea()                      # permite diminuir a janela em qualquer direção
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(root)
+        self.setCentralWidget(scroll)
+        v = QVBoxLayout(root)
+
+        pr = QHBoxLayout()
+        pr.addWidget(QLabel("Perfil:"))
+        self.cb_profile = QComboBox()
+        self.cb_profile.setMinimumWidth(200)
+        self.cb_profile.activated.connect(self._profile_selected)
+        b1, b2 = QPushButton("Salvar perfil…"), QPushButton("Excluir")
+        b1.clicked.connect(self._profile_save)
+        b2.clicked.connect(self._profile_delete)
+        pr.addWidget(self.cb_profile)
+        pr.addWidget(b1)
+        pr.addWidget(b2)
+        pr.addStretch()
+        pr.addWidget(QLabel("Tema:"))
+        self.cb_theme = QComboBox()
+        for name in themes.THEMES:
+            self.cb_theme.addItem(name)
+        self.cb_theme.activated.connect(lambda _: self._theme_chosen())
+        pr.addWidget(self.cb_theme)
+        v.addLayout(pr)
+
+        card = QFrame()
+        card.setObjectName("card")
+        g = QGridLayout(card)
+        self.lb_state = QLabel("● PARADO")
+        self.lb_state.setObjectName("state")
+        g.addWidget(self.lb_state, 0, 0, 1, 2)
+        self.lb_status = QLabel("")
+        self.lb_status.setObjectName("hint")
+        self.lb_status.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+        g.addWidget(self.lb_status, 0, 2, 1, 2)
+
+        def stat(col, caption):
+            c = QLabel(caption)
+            c.setObjectName("cap")
+            n = QLabel("—")
+            n.setObjectName("big")
+            g.addWidget(c, 1, col)
+            g.addWidget(n, 2, col)
+            return n
+        self.lb_listeners = stat(0, "OUVINTES AGORA (TOTAL)")
+        self.lb_peak = stat(1, "PICO DE OUVINTES")
+        self.lb_uptime = stat(2, "NO AR HÁ")
+        self.lb_uptime.setText("00:00:00")
+        reset = QPushButton("zerar picos")
+        reset.clicked.connect(self._reset_peak)
+        g.addWidget(reset, 2, 3, Qt.AlignBottom)
+        v.addWidget(card)
+
+        self.meter = LevelMeter()
+        v.addWidget(self.meter)
+
+        row = QHBoxLayout()
+        self.btn_start = QPushButton("▶  INICIAR TODAS")
+        self.btn_stop = QPushButton("■  PARAR TODAS")
+        for b, col in ((self.btn_start, "#1f9d55"), (self.btn_stop, "#c0392b")):
+            b.setMinimumHeight(46)
+            b.setStyleSheet(f"font-size:16px;font-weight:600;background:{col};color:white;border-radius:8px;")
+            row.addWidget(b)
+        self.btn_start.clicked.connect(lambda: self.start_all(auto=False))
+        self.btn_stop.clicked.connect(self.stop_all)
+        v.addLayout(row)
+
+        # lista de transmissões
+        box = QGroupBox("Transmissões (marque para ligar ou desligar cada uma, a qualquer momento)")
+        bl = QVBoxLayout(box)
+        self.tbl = QTableWidget(0, 6)
+        self.tbl.setHorizontalHeaderLabels(["Transmissão", "Servidor", "Formato", "Estado", "Ouvintes", "Pico"])
+        self.tbl.setSelectionBehavior(QAbstractItemView.SelectRows)
+        self.tbl.setSelectionMode(QAbstractItemView.SingleSelection)
+        self.tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.tbl.verticalHeader().setVisible(False)
+        self.tbl.setMinimumHeight(110)
+        hh = self.tbl.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.Stretch)
+        for c in (2, 3, 4, 5):
+            hh.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        self.tbl.itemChanged.connect(self._dest_checked)
+        self.tbl.itemDoubleClicked.connect(lambda *_: self._edit_dest())
+        bl.addWidget(self.tbl)
+        br = QHBoxLayout()
+        for text, fn in (("Adicionar", self._add_dest), ("Editar", self._edit_dest),
+                         ("Duplicar", self._dup_dest), ("Remover", self._remove_dest)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            br.addWidget(b)
+        br.addStretch()
+        bl.addLayout(br)
+        v.addWidget(box)
+
+        np_row = QHBoxLayout()
+        np_row.addWidget(QLabel("Tocando agora:"))
+        self.e_now = QLineEdit()
+        self.e_now.setPlaceholderText("Artista – Título (enviado a todas as transmissões)")
+        self.e_now.returnPressed.connect(self._send_title)
+        self.btn_title = QPushButton("Atualizar título")
+        self.btn_title.clicked.connect(self._send_title)
+        np_row.addWidget(self.e_now, 1)
+        np_row.addWidget(self.btn_title)
+        v.addLayout(np_row)
+
+        self.tabs = QTabWidget()
+        v.addWidget(self.tabs, 1)
+        self.tabs.addTab(self._scrolled(self._build_status_tab()), "Status das transmissões")
+        self.tabs.addTab(self._scrolled(self._build_source_tab()), "Fonte de áudio")
+        self.tabs.addTab(self._scrolled(self._build_proc_tab()), "Processamento")
+        self.tabs.addTab(self._scrolled(self._build_rds_tab()), "RDS / Título")
+        self.tabs.addTab(self._scrolled(self._build_options_tab()), "Opções")
+        self.log = QPlainTextEdit()
+        self.log.setReadOnly(True)
+        self.log.setMaximumBlockCount(500)
+        self.tabs.addTab(self.log, "Log")
+
+    @staticmethod
+    def _scrolled(page):
+        sa = QScrollArea()
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.NoFrame)
+        sa.setWidget(page)
+        return sa
+
+    # ---------------------------------------------------------------- status das transmissões
+    def _build_status_tab(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        top = QHBoxLayout()
+        top.addWidget(QLabel("Transmissão:"))
+        self.cb_status = QComboBox()
+        self.cb_status.setMinimumWidth(240)
+        self.cb_status.activated.connect(lambda _: self._update_status(force=True))
+        top.addWidget(self.cb_status)
+        top.addStretch()
+        b = QPushButton("Abrir arquivo de eventos")
+        b.clicked.connect(self._open_event_log)
+        top.addWidget(b)
+        v.addLayout(top)
+        form = QFormLayout()
+        self.st = {}
+        for key, label in (("estado", "Estado"), ("servidor", "Servidor"), ("formato", "Formato / qualidade"),
+                           ("iniciou", "Iniciou em"), ("noar", "No ar há"), ("parou", "Parou em"),
+                           ("dados", "Dados enviados"), ("taxa", "Taxa de envio"), ("ouvintes", "Ouvintes"),
+                           ("reconexoes", "Reconexões / tentativas"), ("erro", "Último erro")):
+            lb = QLabel("—")
+            lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            lb.setWordWrap(True)
+            self.st[key] = lb
+            form.addRow(label + ":", lb)
+        v.addLayout(form)
+        v.addWidget(QLabel("Histórico de eventos (mais recentes primeiro):"))
+        self.ev_tbl = QTableWidget(0, 3)
+        self.ev_tbl.setHorizontalHeaderLabels(["Data / hora", "Tipo", "Evento"])
+        self.ev_tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        self.ev_tbl.verticalHeader().setVisible(False)
+        self.ev_tbl.setMinimumHeight(140)
+        hh = self.ev_tbl.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.Stretch)
+        v.addWidget(self.ev_tbl, 1)
+        n = QLabel("Os eventos também ficam gravados em eventos.log (pasta de configurações), para você conferir "
+                   "depois, por exemplo de manhã.")
+        n.setObjectName("hint")
+        n.setWordWrap(True)
+        v.addWidget(n)
+        return w
+
+    @staticmethod
+    def _fmt_dt(ts):
+        return time.strftime("%d/%m %H:%M:%S", time.localtime(ts)) if ts else "—"
+
+    @staticmethod
+    def _fmt_dur(sec):
+        sec = int(max(0, sec))
+        d, r = divmod(sec, 86400)
+        return (f"{d}d " if d else "") + f"{r // 3600:02d}:{r % 3600 // 60:02d}:{r % 60:02d}"
+
+    @staticmethod
+    def _fmt_bytes(n):
+        for unit, div in (("GB", 1 << 30), ("MB", 1 << 20), ("KB", 1 << 10)):
+            if n >= div:
+                return f"{n / div:.1f} {unit}"
+        return f"{n} bytes"
+
+    def _sample_rates(self):
+        """Taxa de envio (kbps) medida a cada ~2 s para cada transmissão."""
+        now = time.time()
+        for d in self.engine.dests.values():
+            if not d.running:
+                self._rates.pop(d.id, None)
+                continue
+            t0, b0, r = self._rates.get(d.id, (now, d.bytes_sent, 0.0))
+            if now - t0 >= 2.0:
+                r = max(0.0, (d.bytes_sent - b0) * 8 / (now - t0) / 1000.0)
+                self._rates[d.id] = (now, d.bytes_sent, r)
+            else:
+                self._rates[d.id] = (t0, b0, r)
+
+    def _update_status(self, force=False):
+        cfgs = self._dests()
+        names = [c["name"] for c in cfgs]
+        have = [self.cb_status.itemText(i) for i in range(self.cb_status.count())]
+        if names != have:
+            cur = self.cb_status.currentText()
+            self.cb_status.clear()
+            self.cb_status.addItems(names)
+            if cur in names:
+                self.cb_status.setCurrentText(cur)
+        i = self.cb_status.currentIndex()
+        if not 0 <= i < len(cfgs):
+            for lb in self.st.values():
+                lb.setText("—")
+            self.ev_tbl.setRowCount(0)
+            return
+        c = cfgs[i]
+        d = self.engine.dests.get(c["id"])
+        t = self.theme
+        now = time.time()
+        stat = self.st
+        if d is None:
+            stat["estado"].setText("Nunca iniciada nesta sessão")
+        elif d.running:
+            ok = d.connected
+            stat["estado"].setText(f"<b style='color:{t['good'] if ok else t['warn']}'>"
+                                   f"{'● NO AR' if ok else '● ' + d.status}</b>")
+        else:
+            stat["estado"].setText(f"<b style='color:{t['muted']}'>● Parada</b>")
+        stat["servidor"].setText(f"{self._srv_text(c)}   (usuário {c['username']})" if c["server_type"] == "icecast"
+                                 else self._srv_text(c))
+        stat["formato"].setText(f"{self._fmt_text(c)} · {c['samplerate']} Hz")
+        stat["iniciou"].setText(self._fmt_dt(d.started_at) if d and d.started_at else "—")
+        stat["noar"].setText(self._fmt_dur(now - d.connected_since) if d and d.running and d.connected_since else "—")
+        stat["parou"].setText(self._fmt_dt(d.stopped_at) if d and d.stopped_at and not d.running else "—")
+        if d and d.started_at:
+            up = max(1.0, (now if d.running else (d.stopped_at or now)) - d.started_at)
+            avg = d.bytes_sent * 8 / up / 1000.0
+            cur = self._rates.get(d.id, (0, 0, 0.0))[2] if d.running else 0.0
+            stat["dados"].setText(f"{self._fmt_bytes(d.bytes_sent)} nesta sessão")
+            stat["taxa"].setText(f"agora {cur:.0f} kbps · média {avg:.0f} kbps · ≈ {avg * 450 / 1000:.0f} MB por hora")
+        else:
+            stat["dados"].setText("—")
+            stat["taxa"].setText("—")
+        listeners = "—" if not d or not d.running or d.listeners is None else str(d.listeners)
+        stat["ouvintes"].setText(f"{listeners}  (pico {c.get('peak', 0) or '—'})")
+        stat["reconexoes"].setText((f"{d.reconnects} reconexã{'o' if d.reconnects == 1 else 'ões'} · "
+                                     f"{d.attempts} tentativa{'' if d.attempts == 1 else 's'}") if d else "—")
+        stat["erro"].setText(f"{self._fmt_dt(d.last_error_t)} — {d.last_error}" if d and d.last_error else "Nenhum")
+        # histórico: só reconstrói quando mudou (mantém a rolagem)
+        n_ev = len(d.events) if d else 0
+        if force or self._ev_shown != (c["id"], n_ev):
+            self._ev_shown = (c["id"], n_ev)
+            ev = list(reversed(d.events)) if d else []
+            self.ev_tbl.setRowCount(len(ev))
+            colors = {"ok": t["good"], "erro": t["bad"], "parou": t["muted"], "info": t["text"]}
+            names_ = {"ok": "OK", "erro": "ERRO", "parou": "PAROU", "info": "info"}
+            for r, (ts, kind, msg) in enumerate(ev):
+                for col, txt in enumerate((time.strftime("%d/%m/%Y %H:%M:%S", time.localtime(ts)), names_.get(kind, kind), msg)):
+                    it = QTableWidgetItem(txt)
+                    it.setForeground(QColor(colors.get(kind, t["text"])))
+                    self.ev_tbl.setItem(r, col, it)
+
+    def _open_event_log(self):
+        p = self.engine.event_log
+        if p and os.path.exists(p):
+            QDesktopServices.openUrl(QUrl.fromLocalFile(p))
+        else:
+            self._warn("Ainda não há eventos gravados.")
+
+    # ---------------------------------------------------------------- fonte de áudio
+    def _build_source_tab(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        self.rb_in = QRadioButton("Entrada de áudio (microfone, linha, mesa de som, “Mixagem estéreo”, cabo virtual)")
+        self.rb_out = QRadioButton("Saída do computador (captura o que está tocando nos alto-falantes/fones)")
+        self.rb_in.toggled.connect(self._apply_source)
+        v.addWidget(self.rb_in)
+        f = QFormLayout()
+        d1 = QHBoxLayout()
+        self.cb_device = QComboBox()
+        self.cb_device.setMinimumWidth(320)
+        self.cb_device.activated.connect(lambda _: self._apply_source())
+        d1.addWidget(self.cb_device, 1)
+        f.addRow("Dispositivo de entrada", d1)
+        v.addLayout(f)
+        v.addWidget(self.rb_out)
+        f2 = QFormLayout()
+        self.cb_outdev = QComboBox()
+        self.cb_outdev.setMinimumWidth(320)
+        self.cb_outdev.activated.connect(lambda _: self._apply_source())
+        f2.addRow("Saída a capturar", self.cb_outdev)
+        v.addLayout(f2)
+        self.lb_out_note = QLabel("Use quando não há áudio entrando, só tocando no computador (um player, o navegador, "
+                                  "o programa de automação). O volume do Windows não altera o que é transmitido.")
+        self.lb_out_note.setObjectName("hint")
+        self.lb_out_note.setWordWrap(True)
+        v.addWidget(self.lb_out_note)
+        rb = QPushButton("Atualizar lista de dispositivos")
+        rb.clicked.connect(lambda: self._refresh_devices(restart=True))
+        v.addWidget(rb, 0, Qt.AlignLeft)
+        f3 = QFormLayout()
+        self.sp_gain = Fader()
+        self.sp_gain.valueChanged.connect(self._apply_gain)
+        f3.addRow("Nível de entrada\n(fader)", self.sp_gain)
+        v.addLayout(f3)
+        h = QLabel("Áudio entrando muito alto ou estourando? Arraste o fader para a esquerda até a luz CLIP parar de "
+                   "acender (o medidor de baixo mostra o nível já com o fader). O ideal é ficar no verde/amarelo, com "
+                   "picos perto do vermelho só de vez em quando. Duplo clique volta para 0 dB. Funciona com as "
+                   "transmissões no ar.")
+        h.setObjectName("hint")
+        h.setWordWrap(True)
+        v.addWidget(h)
+        v.addStretch()
+        return w
+
+    # ---------------------------------------------------------------- processamento
+    def _build_proc_tab(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        g1 = QGroupBox("Predefinição de áudio do programa (não precisa de plugins)")
+        l1 = QVBoxLayout(g1)
+        self.cb_dsp = QComboBox()
+        for name in dsp.PRESETS:
+            self.cb_dsp.addItem(name)
+        self.cb_dsp.activated.connect(lambda _: self._apply_dsp(user=True))
+        l1.addWidget(self.cb_dsp)
+        self.lb_dsp = QLabel("")
+        self.lb_dsp.setWordWrap(True)
+        self.lb_dsp.setObjectName("hint")
+        l1.addWidget(self.lb_dsp)
+        v.addWidget(g1)
+
+        g2 = QGroupBox("Plugins VST2 (.dll) e VST3 (opcional) — aplicados depois da predefinição")
+        l2 = QVBoxLayout(g2)
+        t = QLabel("Equalizador, compressor, limiter, de-esser, exciter… Os plugins rodam num processo separado: a "
+                   "janela do plugin abre sem travar o programa e, se um plugin falhar, a transmissão continua. "
+                   "Ligue e desligue durante a transmissão.")
+        t.setWordWrap(True)
+        t.setObjectName("hint")
+        l2.addWidget(t)
+        self.chk_vst = QCheckBox("Ativar plugins")
+        self.chk_vst.toggled.connect(lambda on: self.chain.set_master(on))
+        l2.addWidget(self.chk_vst)
+        self.vst_list = QListWidget()
+        self.vst_list.setMaximumHeight(120)
+        self.vst_list.itemChanged.connect(self._vst_toggled)
+        self.vst_list.itemDoubleClicked.connect(lambda *_: self._vst_edit())
+        l2.addWidget(self.vst_list)
+        self.lb_vst_busy = QLabel("")
+        self.lb_vst_busy.setObjectName("hint")
+        l2.addWidget(self.lb_vst_busy)
+        r1, r2 = QHBoxLayout(), QHBoxLayout()
+        self.vst_btns = []
+        for text, fn, row in [("Procurar instalados…", self._vst_scan, r1), ("Adicionar plugin (.dll / .vst3)…", self._vst_add_file, r1),
+                              ("Adicionar pasta .vst3…", self._vst_add_dir, r1),
+                              ("Abrir janela do plugin", self._vst_edit, r2), ("▲", lambda: self._vst_move(-1), r2),
+                              ("▼", lambda: self._vst_move(1), r2), ("Remover", self._vst_remove, r2)]:
+            bt = QPushButton(text)
+            bt.clicked.connect(fn)
+            row.addWidget(bt)
+            self.vst_btns.append(bt)
+        l2.addLayout(r1)
+        l2.addLayout(r2)
+        w2 = QLabel("Só plugins de 64 bits funcionam (o programa é de 64 bits). Dê dois cliques num plugin da lista "
+                    "para abrir a janela dele e ajustar enquanto transmite; os ajustes ficam salvos.")
+        w2.setObjectName("hint")
+        w2.setWordWrap(True)
+        l2.addWidget(w2)
+        v.addWidget(g2)
+
+        g3 = QGroupBox("Plugins DSP do Winamp (dsp_*.dll) — experimental")
+        l3 = QVBoxLayout(g3)
+        t3 = QLabel("Só funcionam DLLs de 64 bits (a maioria dos plugins antigos é de 32 bits e não pode ser "
+                    "carregada aqui). Um plugin com defeito pode fechar o programa. Se o seu DSP tem versão VST3, "
+                    "prefira o VST3.")
+        t3.setWordWrap(True)
+        t3.setObjectName("hint")
+        l3.addWidget(t3)
+        self.wa_list = QListWidget()
+        self.wa_list.setMaximumHeight(80)
+        self.wa_list.itemChanged.connect(self._wa_toggled)
+        l3.addWidget(self.wa_list)
+        r3 = QHBoxLayout()
+        for text, fn in (("Adicionar DLL…", self._wa_add), ("Configurar", self._wa_config),
+                         ("▲", lambda: self._wa_move(-1)), ("▼", lambda: self._wa_move(1)), ("Remover", self._wa_remove)):
+            b = QPushButton(text)
+            b.clicked.connect(fn)
+            r3.addWidget(b)
+        l3.addLayout(r3)
+        v.addWidget(g3)
+        v.addStretch()
+        return w
+
+    # ---------------------------------------------------------------- RDS
+    def _build_rds_tab(self):
+        w = QWidget()
+        self.rform = f = QFormLayout(w)
+        intro = QLabel("Envia a todas as transmissões o título da música que está no ar (aparece nos players, apps e "
+                       "diretórios). Acentos funcionam: o programa entende UTF-8, UTF-16 e ANSI automaticamente. "
+                       "Pode ser alterado a qualquer momento, com as transmissões no ar.")
+        intro.setWordWrap(True)
+        f.addRow(intro)
+        self.cb_rds = QComboBox()
+        self.cb_rds.addItem("Digitar o texto manualmente", "manual")
+        self.cb_rds.addItem("Ler de um arquivo (.txt, .xml, .json)", "file")
+        self.cb_rds.addItem("Ler de um endereço (URL)", "url")
+        self.cb_rds.currentIndexChanged.connect(self._rds_mode_changed)
+        f.addRow("Fonte do título", self.cb_rds)
+        self.e_rds_file = QLineEdit()
+        self.e_rds_file.setPlaceholderText(r"C:\Automacao\nowplaying.txt")
+        self.e_rds_file.editingFinished.connect(self._apply_meta)
+        bf = QPushButton("Procurar…")
+        bf.clicked.connect(self._rds_pick_file)
+        self.row_file = QWidget()
+        hl = QHBoxLayout(self.row_file)
+        hl.setContentsMargins(0, 0, 0, 0)
+        hl.addWidget(self.e_rds_file, 1)
+        hl.addWidget(bf)
+        f.addRow("Arquivo", self.row_file)
+        self.e_rds_url = QLineEdit()
+        self.e_rds_url.setPlaceholderText("http://servidor/nowplaying.txt")
+        self.e_rds_url.editingFinished.connect(self._apply_meta)
+        f.addRow("Endereço", self.e_rds_url)
+        self.cb_prog = QComboBox()
+        for name, *_ in rds.PROGRAMS:
+            self.cb_prog.addItem(name)
+        self.cb_prog.activated.connect(self._rds_program_chosen)
+        f.addRow("Programa de automação", self.cb_prog)
+        self.lb_prog_hint = QLabel("")
+        self.lb_prog_hint.setObjectName("hint")
+        self.lb_prog_hint.setWordWrap(True)
+        f.addRow(self.lb_prog_hint)
+        self.cb_rfmt = QComboBox()
+        for t, d in rds.FORMATS:
+            self.cb_rfmt.addItem(t, d)
+        self.cb_rfmt.activated.connect(self._rds_format_edited)
+        f.addRow("Formato do conteúdo", self.cb_rfmt)
+        self.e_rds_tpl = QLineEdit()
+        self.e_rds_tpl.editingFinished.connect(self._apply_meta)
+        f.addRow("Modelo (opcional)", self.e_rds_tpl)
+        self.e_rds_sep = QLineEdit()
+        self.e_rds_sep.setMaximumWidth(80)
+        self.e_rds_sep.setPlaceholderText("~")
+        self.e_rds_sep.editingFinished.connect(self._apply_meta)
+        f.addRow("Separador de colunas", self.e_rds_sep)
+        self.sp_rds_int = QSpinBox()
+        self.sp_rds_int.setRange(2, 300)
+        self.sp_rds_int.setSuffix(" s")
+        self.sp_rds_int.valueChanged.connect(self._apply_meta)
+        f.addRow("Verificar a cada", self.sp_rds_int)
+        self.e_rds_fb = QLineEdit()
+        self.e_rds_fb.setPlaceholderText("opcional – usado quando a fonte estiver vazia (ex.: nome da rádio)")
+        self.e_rds_fb.editingFinished.connect(self._apply_meta)
+        f.addRow("Texto padrão", self.e_rds_fb)
+        self.lb_rds_prev = QLabel("")
+        self.lb_rds_prev.setWordWrap(True)
+        bt = QPushButton("Testar leitura agora")
+        bt.clicked.connect(self._rds_test)
+        f.addRow(bt, self.lb_rds_prev)
+        h = QLabel("Se a fonte tiver duas linhas (Artista / Música), elas são unidas como “Artista - Música”. "
+                   "O título só é reenviado quando muda.")
+        h.setObjectName("hint")
+        h.setWordWrap(True)
+        f.addRow(h)
+        return w
+
+    _TPL_HINT = {
+        "auto": "opcional – só se o título não for achado. Ex.: {TRACK[ARTIST]} - {TRACK[TITLE]}",
+        "xml": "XML: {TRACK[ARTIST]} - {TRACK[TITLE]}  ou  {Nó\\Subnó}  (vazio = detecta)",
+        "json": "JSON: {now_playing.song.artist} - {now_playing.song.title}  (vazio = detecta)",
+        "columns": "Colunas: {2} - {3}  (vazio = junta todas)",
+        "lines": "Linhas: {1} - {2} || {3}   ( || = alternativa se o anterior estiver vazio )",
+        "text": "",
+    }
+
+    def _rds_mode_changed(self, *_):
+        m = self.cb_rds.currentData()
+        ext = m != "manual"
+        fmt = self.cb_rfmt.currentData()
+        for wdg in (self.cb_prog, self.lb_prog_hint, self.cb_rfmt, self.sp_rds_int):
+            self.rform.setRowVisible(wdg, ext)
+        self.rform.setRowVisible(self.row_file, m == "file")
+        self.rform.setRowVisible(self.e_rds_url, m == "url")
+        self.rform.setRowVisible(self.e_rds_tpl, ext and fmt != "text")
+        self.rform.setRowVisible(self.e_rds_sep, ext and fmt == "columns")
+        self.e_rds_tpl.setPlaceholderText(self._TPL_HINT.get(fmt, ""))
+        self.e_now.setReadOnly(ext)
+        self.btn_title.setEnabled(not ext)
+        self._apply_meta()
+
+    def _rds_program_chosen(self, idx):
+        _, fmt, tpl, hint = rds.PROGRAMS[idx]
+        if fmt != "keep":
+            self.cb_rfmt.setCurrentIndex(max(0, self.cb_rfmt.findData(fmt)))
+            self.e_rds_tpl.setText(tpl)
+        self.lb_prog_hint.setText(hint + ("  (menus podem variar conforme a versão)"
+                                          if idx not in (0, len(rds.PROGRAMS) - 1) else ""))
+        self._rds_mode_changed()
+
+    def _rds_format_edited(self, *_):
+        self.cb_prog.setCurrentIndex(len(rds.PROGRAMS) - 1)
+        self.lb_prog_hint.setText(rds.PROGRAMS[-1][3])
+        self._rds_mode_changed()
+
+    def _rds_pick_file(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Escolher arquivo", "",
+                                           "Texto, XML ou JSON (*.txt *.xml *.json *.csv *.log *.html);;Todos (*)")
+        if p:
+            self.e_rds_file.setText(p)
+            self._apply_meta()
+
+    def _meta_dict(self):
+        return {"mode": self.cb_rds.currentData(), "file": self.e_rds_file.text().strip(),
+                "url": self.e_rds_url.text().strip(), "format": self.cb_rfmt.currentData(),
+                "template": self.e_rds_tpl.text().strip(), "separator": self.e_rds_sep.text() or "~",
+                "interval": self.sp_rds_int.value(), "fallback": self.e_rds_fb.text(),
+                "manual": self.engine.meta_cfg.get("manual", "")}
+
+    def _apply_meta(self, *_):
+        if self._loading:
+            return
+        self.engine.meta_cfg = self._meta_dict()
+        self.engine.refresh_meta()
+
+    def _rds_test(self):
+        c = self._meta_dict()
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            c["manual"] = self.e_now.text()
+            txt = rds.fetch(c)
+            self.lb_rds_prev.setText(f"Lido: “{txt}”" if txt else "A fonte está vazia.")
+        except Exception as ex:
+            self.lb_rds_prev.setText(f"Erro: {ex}")
+        finally:
+            QApplication.restoreOverrideCursor()
+
+    # ---------------------------------------------------------------- opções
+    def _build_options_tab(self):
+        w = QWidget()
+        f = QFormLayout(w)
+        self.chk_auto = QCheckBox("Iniciar as transmissões automaticamente ao detectar sinal de áudio")
+        self.chk_auto.toggled.connect(self._apply_auto)
+        self.sp_thr = QSpinBox()
+        self.sp_thr.setRange(-80, -10)
+        self.sp_thr.setSuffix(" dB")
+        self.sp_thr.valueChanged.connect(self._apply_auto)
+        self.sp_hold = QSpinBox()
+        self.sp_hold.setRange(100, 10000)
+        self.sp_hold.setSingleStep(100)
+        self.sp_hold.setSuffix(" ms")
+        self.sp_hold.valueChanged.connect(self._apply_auto)
+        f.addRow(self.chk_auto)
+        f.addRow("Sensibilidade (limite do sinal)", self.sp_thr)
+        f.addRow("Sinal contínuo por pelo menos", self.sp_hold)
+        h = QLabel("A linha branca no medidor mostra o limite. Depois de parar manualmente, o app só dispara de novo "
+                   "após ~1 s de silêncio. Só entram as transmissões marcadas com “Incluir em Iniciar todas”.")
+        h.setObjectName("hint")
+        h.setWordWrap(True)
+        f.addRow(h)
+        self.chk_open = QCheckBox("Iniciar as transmissões ao abrir o programa")
+        self.chk_light = QCheckBox("Modo leve (para computadores mais fracos): atualiza a tela com menos frequência")
+        self.chk_light.toggled.connect(self._light_toggled)
+        self.chk_win = QCheckBox("Iniciar o programa junto com o Windows")
+        self.chk_min = QCheckBox("Iniciar minimizado na bandeja do sistema")
+        self.chk_tray = QCheckBox("Ao minimizar, enviar para a bandeja (ícones ocultos perto do relógio)")
+        self.chk_win.toggled.connect(self._apply_startup)
+        self.chk_min.toggled.connect(self._apply_startup)
+        for c in (self.chk_light, self.chk_open, self.chk_win, self.chk_min, self.chk_tray):
+            f.addRow(c)
+        bt = QPushButton("Restaurar o tamanho padrão da janela")
+        bt.clicked.connect(self._reset_window)
+        f.addRow(bt)
+        t = QLabel("O Windows decide se o ícone fica visível ou nos ícones ocultos (seta ^ ao lado do relógio). "
+                   "Para deixá-lo sempre visível, arraste-o para a barra.")
+        t.setObjectName("hint")
+        t.setWordWrap(True)
+        f.addRow(t)
+        return w
+
+    def _build_tray(self):
+        self.tray = QSystemTrayIcon(make_icon(False), self)
+        m = QMenu()
+        a_open = QAction("Abrir", self)
+        a_open.triggered.connect(self._show_window)
+        a_start = QAction("Iniciar todas", self)
+        a_start.triggered.connect(lambda: self.start_all(auto=False))
+        a_stop = QAction("Parar todas", self)
+        a_stop.triggered.connect(self.stop_all)
+        a_quit = QAction("Sair", self)
+        a_quit.triggered.connect(self.quit_app)
+        for a in (a_open, a_start, a_stop):
+            m.addAction(a)
+        m.addSeparator()
+        m.addAction(a_quit)
+        self._tray_menu = m
+        self.tray.setContextMenu(m)
+        self.tray.activated.connect(lambda r: self._show_window() if r == QSystemTrayIcon.Trigger else None)
+        self.tray.setToolTip("MGA Encoder")
+        self.tray.show()
+        self.setWindowIcon(make_icon(False))
+
+    # ================================================================ config <-> UI
+    def write_ui(self):
+        c, self._loading = self.cfg, True
+        if sys.platform == "win32":                      # o registro manda (o instalador também grava lá)
+            on, minimized = get_windows_startup()
+            c["start_with_windows"] = on
+            if on:
+                c["start_minimized"] = minimized
+        self.cb_theme.setCurrentIndex(max(0, self.cb_theme.findText(c.get("theme") or themes.DEFAULT_THEME)))
+        self.rb_out.setChecked(c["input_source"] == "output")
+        self.rb_in.setChecked(c["input_source"] != "output")
+        self._refresh_devices(restart=False)
+        self.sp_gain.setValue(float(c["input_gain_db"]))
+        i = self.cb_dsp.findText(c["dsp_preset"])
+        self.cb_dsp.setCurrentIndex(max(0, i))
+        self.chk_auto.setChecked(bool(c["auto_start_on_signal"]))
+        self.sp_thr.setValue(int(c["signal_threshold_db"]))
+        self.sp_hold.setValue(int(c["signal_hold_ms"]))
+        self.chk_win.setChecked(bool(c["start_with_windows"]))
+        self.chk_min.setChecked(bool(c["start_minimized"]))
+        self.chk_tray.setChecked(bool(c["minimize_to_tray"]))
+        if c.get("light_mode") is None:                         # automático: computadores com poucos núcleos usam o modo leve
+            c["light_mode"] = (os.cpu_count() or 2) <= 2
+        self.chk_light.setChecked(bool(c["light_mode"]))
+        self.chk_open.setChecked(bool(c["connect_on_open"]))
+        self.chk_vst.setChecked(bool(c["vst_enabled"]))
+        self.e_now.setText(c["now_playing"])
+        self.cb_rds.setCurrentIndex(max(0, self.cb_rds.findData(c["rds_mode"])))
+        self.e_rds_file.setText(c["rds_file"])
+        self.e_rds_url.setText(c["rds_url"])
+        self.cb_prog.setCurrentIndex(max(0, self.cb_prog.findText(c["rds_program"])))
+        self.cb_rfmt.setCurrentIndex(max(0, self.cb_rfmt.findData(c["rds_format"])))
+        self.e_rds_tpl.setText(c["rds_template"])
+        self.e_rds_sep.setText(c["rds_separator"])
+        self.sp_rds_int.setValue(int(c["rds_interval"]))
+        self.e_rds_fb.setText(c["rds_fallback"])
+        self.lb_prog_hint.setText(rds.PROGRAMS[self.cb_prog.currentIndex()][3])
+        self._loading = False
+        self.engine.meta_cfg["manual"] = c["now_playing"]
+        self._rds_mode_changed()
+        self._apply_auto()
+
+    def read_ui(self):
+        c = self.cfg
+        c.update(
+            theme=self.cb_theme.currentText(),
+            input_source="output" if self.rb_out.isChecked() else "input",
+            input_device=self.cb_device.currentText(), output_device=self.cb_outdev.currentText(),
+            input_gain_db=self.sp_gain.value(), dsp_preset=self.cb_dsp.currentText(),
+            auto_start_on_signal=self.chk_auto.isChecked(), signal_threshold_db=self.sp_thr.value(),
+            signal_hold_ms=self.sp_hold.value(), start_with_windows=self.chk_win.isChecked(),
+            start_minimized=self.chk_min.isChecked(), minimize_to_tray=self.chk_tray.isChecked(),
+            connect_on_open=self.chk_open.isChecked(), light_mode=self.chk_light.isChecked(), vst_enabled=self.chk_vst.isChecked(),
+            now_playing=self.engine.meta_cfg.get("manual", ""),
+            rds_mode=self.cb_rds.currentData(), rds_file=self.e_rds_file.text().strip(),
+            rds_url=self.e_rds_url.text().strip(), rds_program=self.cb_prog.currentText(),
+            rds_format=self.cb_rfmt.currentData(), rds_template=self.e_rds_tpl.text().strip(),
+            rds_separator=self.e_rds_sep.text() or "~", rds_interval=self.sp_rds_int.value(),
+            rds_fallback=self.e_rds_fb.text(),
+        )
+
+    def save(self):
+        self.read_ui()
+        self.cfg["vst_plugins"] = self.chain.to_config()
+        self.cfg["winamp_plugins"] = self.winamp.to_config()
+        try:
+            self.cfg["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode()
+        except Exception:
+            pass
+        self.s.save()
+
+    # ================================================================ aparência
+    def _theme_chosen(self):
+        name = self.cb_theme.currentText()
+        self.cfg["theme"] = name
+        self.theme = themes.apply_theme(QApplication.instance(), name)
+        self.meter.bg = QColor(self.theme["meter_bg"])
+        self.meter.update()
+        self._update_table_cells()
+        self._update_status(force=True)
+        self.s.save()
+
+    def _default_rect(self):
+        a = QGuiApplication.primaryScreen().availableGeometry()
+        w = min(1000, int(a.width() * 0.9))
+        h = min(900, int(a.height() * 0.9))
+        return QRect(a.x() + (a.width() - w) // 2, a.y() + (a.height() - h) // 2, w, h)
+
+    def _reset_window(self):
+        if self.isMaximized() or self.isFullScreen():
+            self.showNormal()
+        self.setGeometry(self._default_rect())
+
+    def _restore_geometry(self):
+        """Janela já abre num tamanho que cabe na tela, com todo o conteúdo acessível (há rolagem se precisar)."""
+        saved = self.cfg.get("window_geometry", "")
+        ok = False
+        if saved:
+            try:
+                ok = self.restoreGeometry(QByteArray.fromBase64(saved.encode()))
+            except Exception:
+                ok = False
+            fg = self.frameGeometry()
+            screens = [sc.availableGeometry() for sc in QGuiApplication.screens()]
+            if not any(a.intersects(fg) for a in screens) or (not self.isMaximized() and fg.height() > max(a.height() for a in screens) + 40):
+                ok = False
+        if not ok:
+            self.setGeometry(self._default_rect())
+
+    # ================================================================ fonte de áudio / processamento
+    def _refresh_devices(self, restart=True):
+        cur_in = self.cfg.get("input_device") or self.cb_device.currentText()
+        cur_out = self.cfg.get("output_device") or self.cb_outdev.currentText()
+        self.cb_device.clear()
+        for label, _ in list_input_devices():
+            self.cb_device.addItem(label)
+        self.cb_outdev.clear()
+        for label, _ in list_output_devices():
+            self.cb_outdev.addItem(label)
+        for cb, cur in ((self.cb_device, cur_in), (self.cb_outdev, cur_out)):
+            i = cb.findText(cur)
+            if i >= 0:
+                cb.setCurrentIndex(i)
+        ok = loopback_available() and self.cb_outdev.count() > 0
+        self.rb_out.setEnabled(ok)
+        self.cb_outdev.setEnabled(ok)
+        if not ok:
+            self.lb_out_note.setText("Captura da saída indisponível nesta instalação (precisa do Windows e do "
+                                     "componente PyAudioWPatch). Use uma entrada como “Mixagem estéreo” ou um cabo virtual.")
+            if self.rb_out.isChecked():
+                self.rb_in.setChecked(True)
+        if restart:
+            self._apply_source()
+
+    def _apply_source(self, *_):
+        """Troca a fonte de áudio ao vivo, sem parar as transmissões."""
+        if self._loading:
+            return
+        kind = "output" if self.rb_out.isChecked() else "input"
+        label = self.cb_outdev.currentText() if kind == "output" else self.cb_device.currentText()
+        self.cb_device.setEnabled(kind == "input")
+        self.cb_outdev.setEnabled(kind == "output" and loopback_available() and self.cb_outdev.count() > 0)
+        try:
+            self.engine.start_capture(kind, label)
+        except Exception as e:
+            self.engine.stop_capture()
+            self.log.appendPlainText(f"Fonte de áudio indisponível: {e}")
+
+    def _apply_gain(self, *_):
+        self.engine.proc.set_gain_db(self.sp_gain.value())
+
+    def _apply_dsp(self, user=False):
+        name = self.cb_dsp.currentText()
+        self.engine.proc.set_preset(name)
+        self.engine.proc.set_gain_db(self.sp_gain.value())
+        self.lb_dsp.setText(dsp.PRESETS.get(name, ("", []))[0])
+        if user:
+            self.log.appendPlainText(f"Predefinição de áudio: {name}")
+
+    def _apply_auto(self, *_):
+        thr = float(self.sp_thr.value())
+        self.engine.auto_cfg = {"enabled": self.chk_auto.isChecked(), "threshold": thr,
+                                "hold": self.sp_hold.value() / 1000.0}
+        self.meter.threshold = thr if self.chk_auto.isChecked() else None
+
+    def _light_toggled(self, on):
+        if not self._loading:
+            self.cfg["light_mode"] = bool(on)
+            self._apply_timer_interval()
+
+    def _apply_startup(self, *_):
+        if self._loading:
+            return
+        ok, err = set_windows_startup(self.chk_win.isChecked(), self.chk_min.isChecked())
+        if not ok:
+            QMessageBox.warning(self, "Início com o Windows", f"Não foi possível configurar: {err}")
+
+    # ================================================================ transmissões (lista)
+    def _dests(self):
+        return self.cfg["destinations"]
+
+    def _sel_row(self):
+        r = self.tbl.currentRow()
+        return r if 0 <= r < len(self._dests()) else -1
+
+    def _refresh_table(self):
+        self._tbl_loading = True
+        self.tbl.setRowCount(0)
+        for c in self._dests():
+            r = self.tbl.rowCount()
+            self.tbl.insertRow(r)
+            it = QTableWidgetItem(c["name"])
+            it.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            it.setCheckState(Qt.Unchecked)
+            self.tbl.setItem(r, 0, it)
+            for col in range(1, 6):
+                self.tbl.setItem(r, col, QTableWidgetItem(""))
+        self._tbl_loading = False
+        self._update_table_cells()
+
+    @staticmethod
+    def _srv_text(c):
+        s = f"{SERVER_SHORT.get(c['server_type'], c['server_type'])} · {c['host']}:{c['port']}"
+        return s + (c["mount"] if c["server_type"] == "icecast" else "")
+
+    @staticmethod
+    def _fmt_text(c):
+        return f"{FORMAT_SHORT.get(c['format'], c['format'])} {c['bitrate']} kbps {'mono' if c['channels'] == 1 else 'estéreo'}"
+
+    def _update_table_cells(self):
+        self._tbl_loading = True
+        for r, c in enumerate(self._dests()):
+            if r >= self.tbl.rowCount():
+                break
+            d = self.engine.dests.get(c["id"])
+            running = bool(d and d.running)
+            want = Qt.Checked if running else Qt.Unchecked
+            if self.tbl.item(r, 0).checkState() != want:
+                self.tbl.item(r, 0).setCheckState(want)
+            state = "Parada" if not running else ("No ar" if d.connected else d.status)
+            color = self.theme["good"] if running and d.connected else (self.theme["warn"] if running else self.theme["muted"])
+            texts = (c["name"], self._srv_text(c), self._fmt_text(c), state,
+                     "—" if not running or d.listeners is None else str(d.listeners),
+                     str(c.get("peak", 0)) if c.get("peak") else "—")
+            for col, txt in enumerate(texts):
+                it = self.tbl.item(r, col)
+                if it.text() != txt:
+                    it.setText(txt)
+            st = self.tbl.item(r, 3)
+            if st.data(Qt.UserRole) != color:
+                st.setData(Qt.UserRole, color)
+                st.setForeground(QColor(color))
+        self._tbl_loading = False
+
+    def _add_dest(self):
+        dlg = DestDialog(new_destination(self._dests()), parent=self)
+        if dlg.exec():
+            self._dests().append(dlg.result_cfg())
+            self.s.save()
+            self._refresh_table()
+
+    def _edit_dest(self):
+        r = self._sel_row()
+        if r < 0:
+            return
+        c = self._dests()[r]
+        d = self.engine.dests.get(c["id"])
+        running = bool(d and d.running)
+        dlg = DestDialog(c, running=running, parent=self)
+        if dlg.exec():
+            new = dlg.result_cfg()
+            new["peak"] = c.get("peak", 0)
+            self._dests()[r] = new
+            msg = self.engine.apply_dest(new) if running else "Salvo."
+            self.log.appendPlainText(f"[{new['name']}] {msg}")
+            self.statusBar().showMessage(msg, 10000)
+            self.s.save()
+            self._refresh_table()
+
+    def _dup_dest(self):
+        r = self._sel_row()
+        if r < 0:
+            return
+        c = dict(self._dests()[r])
+        c.update(id=new_destination()["id"], name=c["name"] + " (cópia)", peak=0)
+        self._dests().insert(r + 1, c)
+        self.s.save()
+        self._refresh_table()
+
+    def _remove_dest(self):
+        r = self._sel_row()
+        if r < 0:
+            return
+        c = self._dests()[r]
+        if QMessageBox.question(self, "Remover", f"Remover a transmissão “{c['name']}”?") != QMessageBox.Yes:
+            return
+        self.engine.remove_dest(c["id"])
+        del self._dests()[r]
+        self.s.save()
+        self._refresh_table()
+
+    def _dest_checked(self, item):
+        if self._tbl_loading or item.column() != 0:
+            return
+        r = item.row()
+        if not 0 <= r < len(self._dests()):
+            return
+        c = self._dests()[r]
+        d = self.engine.dests.get(c["id"])
+        running = bool(d and d.running)
+        want = item.checkState() == Qt.Checked
+        if want and not running:
+            if not self._start_dest(c):
+                self._update_table_cells()
+        elif not want and running:
+            self.engine.stop_dest(c["id"])
+        self._update_table_cells()
+
+    def _start_dest(self, c, auto=False):
+        warn = self._auto_fail if auto else self._warn
+        err = validate_dest(c)
+        if err:
+            warn(f"[{c['name']}] {err}")
+            return False
+        if not self.engine.capturing:
+            self._apply_source()
+            if not self.engine.capturing:
+                warn("Nenhuma entrada de áudio disponível. Verifique a aba “Fonte de áudio”.")
+                return False
+        try:
+            self.engine.start_dest(c)
+        except FileNotFoundError:
+            warn("FFmpeg não encontrado. Reinstale o aplicativo.")
+            return False
+        except Exception as e:
+            warn(f"Não foi possível iniciar “{c['name']}”: {e}")
+            return False
+        return True
+
+    def start_all(self, auto=False):
+        started = 0
+        self.read_ui()
+        for c in self._dests():
+            d = self.engine.dests.get(c["id"])
+            if c.get("auto_start", True) and not (d and d.running):
+                started += bool(self._start_dest(c, auto=auto))
+        if not self._dests():
+            (self._auto_fail if auto else self._warn)("Adicione uma transmissão primeiro (botão Adicionar).")
+        self.s.save()
+        self._update_table_cells()
+
+    def stop_all(self):
+        self.engine.stop_all(manual=True)
+        self._update_table_cells()
+
+    def _send_title(self):
+        if self.cb_rds.currentData() != "manual":
+            return
+        self.engine.meta_cfg["manual"] = self.e_now.text().strip()
+        self.cfg["now_playing"] = self.engine.meta_cfg["manual"]
+        self.engine.refresh_meta()
+        if not self.engine.streaming:
+            self.log.appendPlainText("Título guardado — será enviado quando as transmissões estiverem no ar.")
+
+    def _auto_fail(self, msg):
+        self.log.appendPlainText("Início automático não realizado: " + msg)
+        self.tray.showMessage("MGA Encoder", "Início automático falhou: " + msg, QSystemTrayIcon.Warning, 4000)
+
+    def _warn(self, msg):
+        QMessageBox.warning(self, "MGA Encoder", msg)
+
+    # ================================================================ loop de atualização
+    def _ui_visible(self):
+        return self.isVisible() and not self.isMinimized()
+
+    def _apply_timer_interval(self):
+        if not hasattr(self, "timer"):
+            return
+        """Janela visível: atualiza rápido; escondida na bandeja: quase nada (deixa o computador livre)."""
+        if not self._ui_visible():
+            ms = 1000
+        else:
+            ms = 250 if self.cfg.get("light_mode") else 100
+        if self.timer.interval() != ms:
+            self.timer.setInterval(ms)
+
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        self._apply_timer_interval()
+        while self._log_backlog:
+            self.log.appendPlainText(self._log_backlog.popleft())
+
+    def hideEvent(self, ev):
+        super().hideEvent(ev)
+        self._apply_timer_interval()
+
+    def _tick(self):
+        e = self.engine
+        visible = self._ui_visible()
+        # ---- sempre (barato): tarefas em segundo plano, vigilância dos plugins, início automático, bandeja
+        while True:
+            try:
+                cb, res = self._bg_done.get_nowait()
+            except queue.Empty:
+                break
+            cb(res)
+        now = time.time()
+        if now - self._last_maint > 2.0:
+            self._last_maint = now
+            self.chain.maintain()
+            ed = any(it.get("editor_open") for it in self.chain.items)
+            if ed != self._ed_prev:
+                self._ed_prev = ed
+                if visible:
+                    self._vst_refresh(select=self.vst_list.currentRow())
+        run = [d for d in e.dests.values() if d.running]
+        live = [d for d in run if d.connected]
+        total = sum(d.listeners for d in run if d.listeners is not None)
+        have = any(d.listeners is not None for d in run)
+        for c in self._dests():
+            d = e.dests.get(c["id"])
+            if d and d.running:
+                c["peak"] = max(c.get("peak", 0), d.listeners or 0, d.server_peak or 0)
+        best = max(self.cfg["peak_listeners"], total)
+        self.cfg["peak_listeners"] = best
+        self._sample_rates()
+        state = (bool(run), len(live))
+        if state != self._live_prev:
+            self._live_prev = state
+            ic = make_icon(bool(live))
+            self.tray.setIcon(ic)
+            self.setWindowIcon(ic)
+            self.tray.setToolTip(f"MGA Encoder — {len(live)} de {len(run)} transmissões no ar" if run
+                                 else "MGA Encoder — parado")
+        if e.auto_start_request:
+            e.auto_start_request = False
+            if not e.streaming:
+                self._log_line("Sinal de áudio detectado — iniciando as transmissões.")
+                self.start_all(auto=True)
+        if not visible:                                   # escondida: guarda o log e não desenha nada
+            while True:
+                try:
+                    self._log_backlog.append(e.log_q.get_nowait())
+                except queue.Empty:
+                    break
+            return
+        # ---- só com a janela visível
+        while True:
+            try:
+                self.log.appendPlainText(e.log_q.get_nowait())
+            except queue.Empty:
+                break
+        self.meter.set_levels(*e.level)
+        self.sp_gain.set_level(max(e.in_level))
+        if self.cb_rds.currentData() != "manual" and self.e_now.text() != e.now_playing:
+            self.e_now.setText(e.now_playing)
+        if run:
+            self.lb_state.setText("● AO VIVO" if live else "● CONECTANDO")
+            self.lb_state.setStyleSheet(f"color:{self.theme['bad'] if live else self.theme['warn']}")
+            self.lb_status.setText(run[0].status if len(run) == 1 else f"{len(live)} de {len(run)} transmissões no ar")
+            s = int(now - min(d.started_at for d in run if d.started_at))
+            self.lb_uptime.setText(f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}")
+        else:
+            self.lb_state.setText("● PARADO")
+            self.lb_state.setStyleSheet(f"color:{self.theme['muted']}")
+            waiting = e.auto_cfg["enabled"] and e.armed and e.capturing
+            self.lb_status.setText("Aguardando sinal de áudio…" if waiting else
+                                   ("" if e.capturing else "Sem entrada de áudio"))
+            self.lb_uptime.setText("00:00:00")
+        self.lb_listeners.setText(str(total) if have else "—")
+        self.lb_peak.setText(str(best) if best else "—")
+        self._update_table_cells()
+        if self.tabs.currentIndex() == 0:
+            self._update_status()
+        if now - self._cpu_prev[1] >= 2.0:                # uso de CPU do próprio programa (ajuda a diagnosticar)
+            pt = time.process_time()
+            pct = (pt - self._cpu_prev[0]) / (now - self._cpu_prev[1]) * 100
+            self._cpu_prev = (pt, now)
+            self.lb_cpu.setText(f"CPU do programa: {pct:.0f}% de um núcleo")
+
+    def _log_line(self, text):
+        if self._ui_visible():
+            self.log.appendPlainText(text)
+        else:
+            self._log_backlog.append(text)
+
+    def _reset_peak(self):
+        self.cfg["peak_listeners"] = 0
+        for c in self._dests():
+            c["peak"] = 0
+
+    # ================================================================ plugins VST2 / VST3
+    def _run_bg(self, work, done):
+        """Executa 'work' numa thread e chama 'done(resultado)' na interface (a janela não trava)."""
+        def run():
+            try:
+                res = work()
+            except Exception as ex:                       # nunca deixa a thread morrer em silêncio
+                res = ex
+            self._bg_done.put((done, res))
+        threading.Thread(target=run, daemon=True).start()
+
+    def _set_vst_busy(self, text):
+        self.lb_vst_busy.setText(text)
+        for b in self.vst_btns:
+            b.setEnabled(not text)
+
+    def _load_plugins(self):
+        entries = list(self.cfg.get("vst_plugins", []))
+        self.chain.set_master(bool(self.cfg["vst_enabled"]))
+        if entries:
+            self._set_vst_busy("Carregando plugins…")
+
+            def work():
+                for entry in entries:
+                    try:
+                        self.chain.add(entry["path"], entry.get("enabled", True), entry.get("state"))
+                    except Exception as ex:
+                        self.chain.add_failed(entry, str(ex))
+            self._run_bg(work, lambda _: (self._set_vst_busy(""), self._vst_refresh()))
+        self._vst_refresh()
+        for entry in self.cfg.get("winamp_plugins", []):
+            try:
+                self.winamp.add(entry["path"], entry.get("index", 0), entry.get("enabled", True))
+            except Exception as ex:
+                self.winamp.add_failed(entry, str(ex))
+        self._wa_refresh()
+
+    def _vst_refresh(self, select=None):
+        self._loading = True
+        self.vst_list.clear()
+        for it in self.chain.items:
+            tag = f"[{it['kind']}] " if it.get("kind") else ""
+            extra = "   ⚠ " + it["error"] if it["error"] else ("   (janela aberta)" if it.get("editor_open") else "")
+            li = QListWidgetItem(f"{tag}{it['name']}{extra}")
+            li.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            li.setCheckState(Qt.Checked if it["enabled"] else Qt.Unchecked)
+            li.setToolTip(it["path"])
+            self.vst_list.addItem(li)
+        if select is not None:
+            self.vst_list.setCurrentRow(select)
+        self._loading = False
+
+    def _vst_toggled(self, item):
+        if not self._loading:
+            self.chain.set_enabled(self.vst_list.row(item), item.checkState() == Qt.Checked)
+
+    def _vst_add_paths(self, paths):
+        if not paths:
+            return
+        self._set_vst_busy(f"Carregando {len(paths)} plugin(s)… (o programa continua funcionando)")
+
+        def work():
+            errs = []
+            for p in paths:
+                try:
+                    self.chain.add(p)
+                except Exception as ex:
+                    errs.append(f"{p}\n  → {ex}")
+            return errs
+
+        def done(errs):
+            self._set_vst_busy("")
+            self._vst_refresh()
+            if isinstance(errs, Exception):
+                errs = [str(errs)]
+            if errs:
+                self._warn("Não foi possível carregar:\n\n" + "\n\n".join(errs))
+        self._run_bg(work, done)
+
+    def _vst_scan(self):
+        self._set_vst_busy("Procurando plugins instalados…")
+
+        def done(found):
+            self._set_vst_busy("")
+            if isinstance(found, Exception) or not found:
+                return self._warn("Nenhum plugin de 64 bits foi encontrado nas pastas padrão. "
+                                  "Use “Adicionar plugin…” para escolher o arquivo.")
+            dlg = QDialog(self)
+            dlg.setWindowTitle("Plugins instalados (64 bits)")
+            dlg.resize(620, 460)
+            lay = QVBoxLayout(dlg)
+            lw = QListWidget()
+            lw.setSelectionMode(QListWidget.ExtendedSelection)
+            for p, kind in found:
+                li = QListWidgetItem(f"[{kind}] " + p.replace("\\", "/").split("/")[-1])
+                li.setData(Qt.UserRole, p)
+                li.setToolTip(p)
+                lw.addItem(li)
+            lay.addWidget(lw)
+            bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+            bb.accepted.connect(dlg.accept)
+            bb.rejected.connect(dlg.reject)
+            lay.addWidget(bb)
+            if dlg.exec():
+                self._vst_add_paths([i.data(Qt.UserRole) for i in lw.selectedItems()])
+        self._run_bg(vstchain.scan_installed, done)
+
+    def _vst_add_file(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Escolher plugin VST2 ou VST3", "",
+                                                "Plugins VST (*.dll *.vst3);;Todos (*)")
+        self._vst_add_paths(paths)
+
+    def _vst_add_dir(self):
+        d = QFileDialog.getExistingDirectory(self, "Escolher a pasta do plugin (.vst3)")
+        if d:
+            self._vst_add_paths([d])
+
+    def _vst_edit(self):
+        i = self.vst_list.currentRow()
+        if i < 0:
+            return self._warn("Selecione um plugin da lista e clique em “Abrir janela do plugin”.")
+        try:
+            self.chain.show_editor(i)             # abre a janela no processo de plugins e volta na hora
+        except Exception as ex:
+            return self._warn(f"Não foi possível abrir a janela do plugin: {ex}")
+        self._vst_refresh(select=i)
+
+    def _vst_move(self, d):
+        i = self.vst_list.currentRow()
+        if i >= 0:
+            self._vst_refresh(select=self.chain.move(i, d))
+
+    def _vst_remove(self):
+        i = self.vst_list.currentRow()
+        if i >= 0:
+            self._set_vst_busy("Removendo…")
+            self._run_bg(lambda: self.chain.remove(i), lambda _: (self._set_vst_busy(""), self._vst_refresh()))
+
+    # ================================================================ DSP do Winamp
+    def _wa_refresh(self, select=None):
+        self._loading = True
+        self.wa_list.clear()
+        for it in self.winamp.items:
+            li = QListWidgetItem(it["name"] + (f"   ⚠ {it['error']}" if it["error"] else ""))
+            li.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
+            li.setCheckState(Qt.Checked if it["enabled"] else Qt.Unchecked)
+            li.setToolTip(it["path"])
+            self.wa_list.addItem(li)
+        if select is not None:
+            self.wa_list.setCurrentRow(select)
+        self._loading = False
+
+    def _wa_toggled(self, item):
+        if not self._loading:
+            self.winamp.set_enabled(self.wa_list.row(item), item.checkState() == Qt.Checked)
+
+    def _wa_add(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Escolher plugin DSP do Winamp", "", "Plugin DSP (dsp_*.dll *.dll)")
+        if not path:
+            return
+        try:
+            _, _, names = winamp_dsp.list_modules(path)
+            idx = 0
+            if len(names) > 1:
+                choice, ok = QInputDialog.getItem(self, "Módulo do plugin", "Este arquivo tem vários módulos:", names, 0, False)
+                if not ok:
+                    return
+                idx = names.index(choice)
+            self.winamp.add(path, idx)
+        except Exception as ex:
+            return self._warn(f"Não foi possível carregar o plugin:\n\n{ex}")
+        self._wa_refresh()
+
+    def _wa_config(self):
+        i = self.wa_list.currentRow()
+        if i >= 0:
+            try:
+                self.winamp.configure(i)
+            except Exception as ex:
+                self._warn(f"Não foi possível abrir a configuração: {ex}")
+
+    def _wa_move(self, d):
+        i = self.wa_list.currentRow()
+        if i >= 0:
+            self._wa_refresh(select=self.winamp.move(i, d))
+
+    def _wa_remove(self):
+        i = self.wa_list.currentRow()
+        if i >= 0:
+            self.winamp.remove(i)
+            self._wa_refresh()
+
+    # ================================================================ perfis
+    def _refresh_profiles(self, select=None):
+        self.cb_profile.clear()
+        self.cb_profile.addItem("— configuração atual —")
+        for n in sorted(self.s.profiles):
+            self.cb_profile.addItem(n)
+        if select:
+            self.cb_profile.setCurrentText(select)
+
+    def _profile_save(self):
+        name, ok = QInputDialog.getText(self, "Salvar perfil", "Nome do perfil:")
+        if ok and name.strip():
+            self.save()
+            self.s.save_profile(name.strip())
+            self.s.save()
+            self._refresh_profiles(select=name.strip())
+
+    def _profile_selected(self, idx):
+        name = self.cb_profile.currentText()
+        if idx <= 0:
+            return
+        if self.engine.streaming:
+            return self._warn("Pare as transmissões antes de trocar de perfil.")
+        self.s.load_profile(name)
+        self.cfg = self.s.data
+        for _ in list(self.chain.items):
+            self.chain.remove(0)
+        for _ in list(self.winamp.items):
+            self.winamp.remove(0)
+        self.write_ui()
+        self._load_plugins()
+        self._refresh_table()
+        self._apply_dsp()
+        self._apply_source()
+
+    def _profile_delete(self):
+        name = self.cb_profile.currentText()
+        if self.cb_profile.currentIndex() > 0:
+            self.s.delete_profile(name)
+            self.s.save()
+            self._refresh_profiles()
+
+    # ================================================================ janela / bandeja
+    def _show_window(self):
+        self.showNormal()
+        self.raise_()
+        self.activateWindow()
+
+    def changeEvent(self, ev):
+        super().changeEvent(ev)
+        if (ev.type() == QEvent.WindowStateChange and self.isMinimized()
+                and self.cfg.get("minimize_to_tray", True) and self.tray.isVisible()):
+            QTimer.singleShot(120, self._to_tray)     # espera a animação do Windows terminar antes de esconder
+
+    def _to_tray(self):
+        if self.isMinimized():
+            self.hide()
+            self.setWindowState(Qt.WindowNoState)     # ao reabrir volta normal (não "minimizada fantasma")
+
+    def closeEvent(self, ev):
+        if not self._quitting and self.engine.streaming and self.tray.isVisible():
+            ev.ignore()
+            self.hide()
+            if not self._tray_told:
+                self._tray_told = True
+                self.tray.showMessage("MGA Encoder", "As transmissões continuam na bandeja do sistema.",
+                                      QSystemTrayIcon.Information, 3000)
+            return
+        self._cleanup()
+        ev.accept()
+        QApplication.quit()
+
+    def quit_app(self):
+        if self.engine.streaming:
+            r = QMessageBox.question(self, "Sair", "Há transmissões no ar. Deseja realmente sair?")
+            if r != QMessageBox.Yes:
+                return
+        self._quitting = True
+        self._cleanup()
+        QApplication.quit()
+
+    def _cleanup(self):
+        try:
+            self.save()
+        finally:
+            self.engine.close()
+            self.tray.hide()

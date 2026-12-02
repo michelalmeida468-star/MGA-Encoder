@@ -1,0 +1,237 @@
+"""Configurações, predefinições de qualidade e início com o Windows."""
+import copy
+import json
+import os
+import sys
+import uuid
+from pathlib import Path
+
+APP = "MGAEncoder"
+LEGACY_APPS = ("RadioEncoder",)            # nome antigo: configurações e início com o Windows são aproveitados
+RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
+CUSTOM = "Personalizado"
+
+# (nome exibido, parâmetros)
+PRESETS = [
+    ("Economia – MP3 32 kbps mono", dict(format="mp3", bitrate=32, samplerate=22050, channels=1)),
+    ("Voz/Fala – MP3 64 kbps mono", dict(format="mp3", bitrate=64, samplerate=44100, channels=1)),
+    ("Voz/Fala – AAC 48 kbps mono", dict(format="aac", bitrate=48, samplerate=44100, channels=1)),
+    ("Padrão – MP3 128 kbps estéreo", dict(format="mp3", bitrate=128, samplerate=44100, channels=2)),
+    ("Boa – AAC 128 kbps estéreo", dict(format="aac", bitrate=128, samplerate=44100, channels=2)),
+    ("Alta – MP3 192 kbps estéreo", dict(format="mp3", bitrate=192, samplerate=44100, channels=2)),
+    ("Máxima – MP3 320 kbps estéreo", dict(format="mp3", bitrate=320, samplerate=44100, channels=2)),
+    ("Vorbis 128 kbps estéreo (Icecast)", dict(format="vorbis", bitrate=128, samplerate=44100, channels=2)),
+    ("Opus 64 kbps estéreo (Icecast)", dict(format="opus", bitrate=64, samplerate=48000, channels=2)),
+    ("Opus 128 kbps estéreo (Icecast)", dict(format="opus", bitrate=128, samplerate=48000, channels=2)),
+]
+PRESET_MAP = dict(PRESETS)
+
+DEST_DEFAULTS = {
+    "id": "",
+    "name": "Transmissão 1",
+    "auto_start": True,            # entra em "Iniciar todas" e no início automático por sinal
+    # servidor
+    "server_type": "icecast",      # icecast | shoutcast1 | shoutcast2
+    "host": "localhost",
+    "port": 8000,
+    "username": "source",
+    "password": "",
+    "mount": "/stream",
+    "sid": 1,
+    "admin_password": "",
+    "station_name": "Minha Rádio",
+    "genre": "Various",
+    "description": "",
+    "url": "",
+    "public": False,
+    # qualidade
+    "preset": "Padrão – MP3 128 kbps estéreo",
+    "format": "mp3",
+    "bitrate": 128,
+    "samplerate": 44100,
+    "channels": 2,
+    "peak": 0,
+}
+DEST_KEYS = tuple(k for k in DEST_DEFAULTS if k not in ("id", "name", "auto_start", "peak"))
+
+DEFAULTS = {
+    "destinations": [],
+    # fonte de áudio
+    "input_source": "input",       # input = entrada | output = saída (alto-falantes)
+    "input_device": "",
+    "output_device": "",
+    "input_gain_db": 0,
+    # processamento
+    "dsp_preset": "Neutro (sem processamento)",
+    "vst_enabled": True,
+    "vst_plugins": [],
+    "winamp_plugins": [],
+    # opções
+    "auto_start_on_signal": False,
+    "signal_threshold_db": -45,
+    "signal_hold_ms": 500,
+    "start_with_windows": False,
+    "start_minimized": False,
+    "minimize_to_tray": True,
+    "light_mode": None,            # None = automático (liga em computadores com 2 núcleos ou menos)
+    "connect_on_open": False,
+    "now_playing": "",
+    "theme": "Escuro (padrão)",
+    "window_geometry": "",
+    # RDS / título da música
+    "rds_mode": "manual",          # manual | file | url
+    "rds_file": "",
+    "rds_url": "",
+    "rds_program": "Automático (recomendado)",
+    "rds_format": "auto",          # auto | text | lines | columns | xml | json
+    "rds_template": "",
+    "rds_separator": "~",
+    "rds_interval": 5,
+    "rds_fallback": "",
+    # estatísticas
+    "peak_listeners": 0,
+}
+
+# não entram nos perfis
+NON_PROFILE = {"start_with_windows", "start_minimized", "peak_listeners", "minimize_to_tray", "connect_on_open",
+               "theme", "window_geometry", "light_mode"}
+
+
+def new_destination(existing=None, **over):
+    d = copy.deepcopy(DEST_DEFAULTS)
+    d["id"] = uuid.uuid4().hex[:8]
+    n = len(existing or []) + 1
+    d["name"] = f"Transmissão {n}"
+    d.update(over)
+    return d
+
+
+def data_dir() -> Path:
+    base = os.environ.get("APPDATA")
+    root = Path(base) if base else Path.home()
+    p = root / APP if base else root / ("." + APP.lower())
+    first_time = not p.exists()
+    p.mkdir(parents=True, exist_ok=True)
+    if first_time:                                   # primeira execução: traz as configurações da versão "Radio Encoder"
+        for legacy in LEGACY_APPS:
+            old = root / legacy if base else root / ("." + legacy.lower())
+            for name in ("config.json", "eventos.log"):
+                try:
+                    if (old / name).exists() and not (p / name).exists():
+                        (p / name).write_bytes((old / name).read_bytes())
+                except OSError:
+                    pass
+    return p
+
+
+class Settings:
+    def __init__(self, path=None):
+        self.path = Path(path) if path else data_dir() / "config.json"
+        self.data = copy.deepcopy(DEFAULTS)
+        self.profiles = {}
+        self.load()
+
+    def load(self):
+        try:
+            raw = json.loads(self.path.read_text(encoding="utf-8"))
+            cur = raw.get("current", {})
+            self.data.update(cur)
+            if cur.get("rds_json_field") and not self.data.get("rds_template"):
+                self.data["rds_template"] = cur["rds_json_field"]          # migração de versões anteriores
+            self.profiles = raw.get("profiles", {})
+            self.data["destinations"] = [self._complete(d) for d in self.data.get("destinations", [])]
+            if not self.data["destinations"] and "host" in cur:            # versão de servidor único
+                self.data["destinations"] = [self._from_legacy(cur)]
+            for name, prof in list(self.profiles.items()):
+                if not prof.get("destinations") and "host" in prof:
+                    prof["destinations"] = [self._from_legacy(prof)]
+                prof["destinations"] = [self._complete(d) for d in prof.get("destinations", [])]
+        except Exception:
+            pass
+
+    @staticmethod
+    def _complete(d):
+        out = copy.deepcopy(DEST_DEFAULTS)
+        out.update(d)
+        if not out["id"]:
+            out["id"] = uuid.uuid4().hex[:8]
+        return out
+
+    @staticmethod
+    def _from_legacy(old):
+        d = {k: old[k] for k in DEST_KEYS if k in old}
+        d.update(id=uuid.uuid4().hex[:8], name="Transmissão 1")
+        return Settings._complete(d)
+
+    def save(self):
+        try:
+            tmp = self.path.with_suffix(".tmp")
+            tmp.write_text(json.dumps({"current": self.data, "profiles": self.profiles},
+                                      ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.replace(self.path)
+        except Exception:
+            pass
+
+    def save_profile(self, name):
+        self.profiles[name] = {k: copy.deepcopy(v) for k, v in self.data.items() if k not in NON_PROFILE}
+
+    def load_profile(self, name):
+        if name in self.profiles:
+            self.data.update(copy.deepcopy(self.profiles[name]))
+
+    def delete_profile(self, name):
+        self.profiles.pop(name, None)
+
+
+# ---------------------------------------------------------------- Windows startup
+def _launch_command(minimized: bool) -> str:
+    if getattr(sys, "frozen", False):
+        cmd = f'"{sys.executable}"'
+    else:
+        py = sys.executable
+        pyw = py.replace("python.exe", "pythonw.exe")
+        script = os.path.abspath(sys.argv[0])
+        cmd = f'"{pyw if os.path.exists(pyw) else py}" "{script}"'
+    return cmd + (" --minimized" if minimized else "")
+
+
+def get_windows_startup() -> tuple[bool, bool]:
+    """(ligado, minimizado) conforme a chave Run do usuário (inclui o que o instalador gravou)."""
+    if sys.platform != "win32":
+        return False, False
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_READ) as key:
+            for name in (APP,) + LEGACY_APPS:
+                try:
+                    val, _ = winreg.QueryValueEx(key, name)
+                    return True, "--minimized" in str(val)
+                except FileNotFoundError:
+                    continue
+    except OSError:
+        pass
+    return False, False
+
+
+def set_windows_startup(enabled: bool, minimized: bool = True) -> tuple[bool, str]:
+    """Liga/desliga a inicialização junto com o Windows (chave HKCU\\...\\Run)."""
+    if sys.platform != "win32":
+        return False, "Disponível apenas no Windows."
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+            for legacy in LEGACY_APPS:                         # remove a entrada do nome antigo (evita abrir duas vezes)
+                try:
+                    winreg.DeleteValue(key, legacy)
+                except FileNotFoundError:
+                    pass
+            if enabled:
+                winreg.SetValueEx(key, APP, 0, winreg.REG_SZ, _launch_command(minimized))
+            else:
+                try:
+                    winreg.DeleteValue(key, APP)
+                except FileNotFoundError:
+                    pass
+        return True, ""
+    except Exception as e:
+        return False, str(e)

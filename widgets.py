@@ -1,0 +1,244 @@
+"""Componentes visuais: fader de mesa de som e proteção contra a roda do mouse mudar valores sem querer."""
+import time
+
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QWheelEvent
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QWidget
+
+
+class Fader(QWidget):
+    """Fader horizontal estilo mesa de som, com escala em dB e medidor de nível de entrada embaixo."""
+    valueChanged = Signal(float)
+    MARKS = (-60, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30)      # escala "de console": mais detalhe perto de 0 dB
+    SUB = 4                                                      # divisões menores entre as marcas
+    METER_MARKS = (-60, -40, -20, -10, -6, -3, 0)
+
+    def __init__(self):
+        super().__init__()
+        self._db = 0.0
+        self._drag = False
+        self._level = -90.0
+        self._clip_until = 0.0
+        self.setMinimumHeight(118)
+        self.setMinimumWidth(360)
+        self.setFocusPolicy(Qt.StrongFocus)
+        self.setToolTip("Arraste o botão para ajustar o nível de entrada.\nDuplo clique = 0 dB. Roda do mouse = ajuste fino.")
+
+    # ---------------------------------------------------------------- escala
+    def _x0(self):
+        return 22.0
+
+    def _x1(self):
+        return max(self._x0() + 100.0, self.width() - 118.0)
+
+    def db_to_x(self, db):
+        m = self.MARKS
+        db = max(m[0], min(m[-1], db))
+        seg = len(m) - 1
+        for i in range(len(m) - 1):
+            if db <= m[i + 1]:
+                t = (db - m[i]) / (m[i + 1] - m[i])
+                pos = (i + t) / seg
+                break
+        else:
+            pos = 1.0
+        return self._x0() + pos * (self._x1() - self._x0())
+
+    def x_to_db(self, x):
+        m = self.MARKS
+        pos = max(0.0, min(1.0, (x - self._x0()) / (self._x1() - self._x0())))
+        f = pos * (len(m) - 1)
+        i = min(int(f), len(m) - 2)
+        return m[i] + (f - i) * (m[i + 1] - m[i])
+
+    # ---------------------------------------------------------------- valor
+    def value(self):
+        return self._db
+
+    def setValue(self, db, emit=False):
+        db = round(max(self.MARKS[0], min(self.MARKS[-1], float(db))) * 10) / 10
+        if abs(db) < 0.4:
+            db = 0.0                                    # "ímã" no 0 dB (ganho unitário)
+        if db != self._db:
+            self._db = db
+            self.update()
+            if emit:
+                self.valueChanged.emit(db)
+
+    def set_level(self, db):
+        """Nível de entrada (dBFS) depois do fader; acende CLIP se encostar no máximo."""
+        if db > -1.0:
+            self._clip_until = time.time() + 1.5
+        if abs(db - self._level) > 0.4 or (self._clip_until and time.time() > self._clip_until):
+            self._level = db
+            self.update()
+
+    # ---------------------------------------------------------------- mouse / teclado
+    def _knob_x(self):
+        return self.db_to_x(self._db)
+
+    def mousePressEvent(self, ev):
+        if ev.button() == Qt.LeftButton:
+            self._drag = True
+            self.setFocus()
+            self.setValue(self.x_to_db(ev.position().x()), emit=True)
+
+    def mouseMoveEvent(self, ev):
+        if self._drag:
+            self.setValue(self.x_to_db(ev.position().x()), emit=True)
+
+    def mouseReleaseEvent(self, ev):
+        self._drag = False
+
+    def mouseDoubleClickEvent(self, ev):
+        self.setValue(0.0, emit=True)
+
+    def wheelEvent(self, ev):
+        step = 0.1 if ev.modifiers() & Qt.ShiftModifier else (2.0 if ev.modifiers() & Qt.ControlModifier else 0.5)
+        self.setValue(self._db + (1 if ev.angleDelta().y() > 0 else -1) * step, emit=True)
+        ev.accept()
+
+    def keyPressEvent(self, ev):
+        k = ev.key()
+        if k in (Qt.Key_Left, Qt.Key_Down):
+            self.setValue(self._db - 0.5, emit=True)
+        elif k in (Qt.Key_Right, Qt.Key_Up):
+            self.setValue(self._db + 0.5, emit=True)
+        elif k == Qt.Key_PageDown:
+            self.setValue(self._db - 5, emit=True)
+        elif k == Qt.Key_PageUp:
+            self.setValue(self._db + 5, emit=True)
+        elif k == Qt.Key_Home:
+            self.setValue(0.0, emit=True)
+        else:
+            super().keyPressEvent(ev)
+
+    # ---------------------------------------------------------------- desenho
+    def paintEvent(self, _):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        pal = self.palette()
+        txt, hl = pal.windowText().color(), pal.highlight().color()
+        base = pal.base().color()
+        dim = QColor(txt)
+        dim.setAlpha(120)
+        x0, x1 = self._x0(), self._x1()
+        small = QFont(self.font())
+        small.setPointSizeF(max(7.0, self.font().pointSizeF() - 1.5))
+
+        # escala (números em dB, como numa mesa de som)
+        p.setFont(small)
+        m = self.MARKS
+        for i, mk in enumerate(m):
+            x = self.db_to_x(mk)
+            zero = (mk == 0)
+            p.setPen(QPen(hl if zero else txt, 2 if zero else 1))
+            p.drawLine(QPointF(x, 22), QPointF(x, 31))
+            label = "0" if zero else (f"+{mk}" if mk > 0 else f"{mk}".replace("-", "−"))
+            p.setPen(hl if zero else txt)
+            p.drawText(QRectF(x - 20, 4, 40, 15), Qt.AlignCenter, label)
+            if i < len(m) - 1:
+                p.setPen(QPen(dim, 1))
+                for s in range(1, self.SUB):
+                    xs = x + (self.db_to_x(m[i + 1]) - x) * s / self.SUB
+                    p.drawLine(QPointF(xs, 25), QPointF(xs, 31))
+
+        # canaleta + preenchimento até o botão
+        cy = 44.0
+        groove = QRectF(x0 - 8, cy - 5, (x1 - x0) + 16, 10)
+        p.setPen(QPen(QColor(0, 0, 0, 90), 1))
+        p.setBrush(base.darker(130))
+        p.drawRoundedRect(groove, 5, 5)
+        kx = self._knob_x()
+        fill = QColor(hl)
+        fill.setAlpha(190)
+        p.setPen(Qt.NoPen)
+        p.setBrush(fill)
+        p.drawRoundedRect(QRectF(x0 - 8, cy - 5, kx - (x0 - 8), 10), 5, 5)
+
+        # botão do fader (metálico, com marca central)
+        kw, kh = 24.0, 40.0
+        kr = QRectF(kx - kw / 2, cy - kh / 2, kw, kh)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(0, 0, 0, 70))
+        p.drawRoundedRect(kr.translated(1.5, 2.5), 5, 5)                     # sombra
+        g = QLinearGradient(kr.left(), 0, kr.right(), 0)
+        g.setColorAt(0.0, QColor("#8f93a3"))
+        g.setColorAt(0.45, QColor("#eef0f6"))
+        g.setColorAt(1.0, QColor("#9a9eae"))
+        p.setPen(QPen(hl if self.hasFocus() else QColor("#4a4f5e"), 1.6))
+        p.setBrush(g)
+        p.drawRoundedRect(kr, 5, 5)
+        p.setPen(QPen(QColor("#3b3f4c"), 1))
+        for dy in (-12, -7, 7, 12):
+            p.drawLine(QPointF(kr.left() + 4, cy + dy), QPointF(kr.right() - 4, cy + dy))
+        p.setPen(QPen(QColor("#e8392f"), 2.4))
+        p.drawLine(QPointF(kx, kr.top() + 3), QPointF(kx, kr.bottom() - 3))
+
+        # medidor do nível de entrada (depois do fader)
+        mx0, mx1, my, mh = x0 - 8, x1 + 8, 70.0, 11.0
+        p.setPen(Qt.NoPen)
+        p.setBrush(base.darker(130))
+        p.drawRoundedRect(QRectF(mx0, my, mx1 - mx0, mh), 3, 3)
+        frac = max(0.0, min(1.0, (self._level + 60.0) / 60.0))
+        gm = QLinearGradient(mx0, 0, mx1, 0)
+        gm.setColorAt(0.0, QColor(0, 200, 80))
+        gm.setColorAt(0.78, QColor(230, 200, 0))
+        gm.setColorAt(1.0, QColor(230, 40, 40))
+        p.setBrush(gm)
+        p.drawRoundedRect(QRectF(mx0, my, (mx1 - mx0) * frac, mh), 3, 3)
+        p.setFont(small)
+        for mk in self.METER_MARKS:
+            xm = mx0 + (mx1 - mx0) * (mk + 60) / 60.0
+            p.setPen(QPen(dim, 1))
+            p.drawLine(QPointF(xm, my + mh), QPointF(xm, my + mh + 4))
+            p.setPen(dim)
+            p.drawText(QRectF(xm - 18, my + mh + 4, 36, 13), Qt.AlignCenter, f"{mk}".replace("-", "−"))
+
+        # mostrador do valor + luz de CLIP
+        bx = x1 + 30
+        box = QRectF(bx, 14, self.width() - bx - 8, 40)
+        p.setPen(QPen(QColor(0, 0, 0, 90), 1))
+        p.setBrush(base.darker(125))
+        p.drawRoundedRect(box, 7, 7)
+        f = QFont(self.font())
+        f.setPointSizeF(self.font().pointSizeF() + 4)
+        f.setBold(True)
+        p.setFont(f)
+        p.setPen(hl if self._db == 0 else txt)
+        val = "−∞" if self._db <= self.MARKS[0] else f"{self._db:+.1f}".replace("-", "−")
+        p.drawText(box, Qt.AlignCenter, f"{val} dB")
+        clip_on = time.time() < self._clip_until
+        led = QRectF(bx, 64, 58, 22)
+        p.setPen(QPen(QColor(0, 0, 0, 90), 1))
+        p.setBrush(QColor("#ff2d3d") if clip_on else QColor("#4a1f24"))
+        p.drawRoundedRect(led, 5, 5)
+        p.setFont(small)
+        p.setPen(QColor("white") if clip_on else QColor("#a06a70"))
+        p.drawText(led, Qt.AlignCenter, "CLIP")
+        p.setPen(dim)
+        p.drawText(QRectF(bx, 88, max(10, self.width() - bx - 6), 14), Qt.AlignLeft | Qt.AlignVCenter, "nível de entrada")
+
+
+class WheelGuard(QObject):
+    """A roda do mouse ROLA a página. Só muda combo/número/fader se você tiver CLICADO nele e o mouse ainda estiver em cima."""
+    TYPES = (QComboBox, QAbstractSpinBox, Fader)
+
+    def eventFilter(self, obj, ev):
+        if not isinstance(obj, self.TYPES):
+            return False
+        t = ev.type()
+        if t == QEvent.MouseButtonPress:
+            obj.setProperty("wheelOk", True)
+        elif t in (QEvent.Leave, QEvent.FocusOut):
+            obj.setProperty("wheelOk", False)
+        elif t == QEvent.Wheel and not obj.property("wheelOk"):
+            parent = obj.parent()
+            while parent is not None and not isinstance(parent, QScrollArea):
+                parent = parent.parent()
+            if parent is not None:
+                fwd = QWheelEvent(ev.position(), ev.globalPosition(), ev.pixelDelta(), ev.angleDelta(),
+                                  ev.buttons(), ev.modifiers(), ev.phase(), ev.inverted())
+                QApplication.sendEvent(parent.viewport(), fwd)
+            return True
+        return False
