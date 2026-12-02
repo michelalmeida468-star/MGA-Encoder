@@ -1,0 +1,94 @@
+name: Gerar MGA Encoder
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, master]
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+env:
+  # Opcional: certificado de assinatura (veja LEIA-ME). Sem isso o instalador sai sem assinatura.
+  CERT_B64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+  CERT_PASS: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Instalar dependências
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Baixar FFmpeg
+        shell: pwsh
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          Invoke-WebRequest 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile ffmpeg.zip
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp -Force
+          Get-ChildItem ffmpeg_tmp -Recurse -Filter ffmpeg.exe | Select-Object -First 1 | Copy-Item -Destination .\ffmpeg.exe
+          if (-not (Test-Path .\ffmpeg.exe)) { throw "ffmpeg.exe não encontrado" }
+
+      - name: Instalar captura da saída (opcional)
+        continue-on-error: true
+        run: pip install PyAudioWPatch
+
+      - name: Gerar o programa (pasta)
+        shell: pwsh
+        run: |
+          $extra = @()
+          python -c "import pyaudiowpatch" 2>$null
+          if ($LASTEXITCODE -eq 0) { $extra += @("--collect-all", "pyaudiowpatch") }
+          else { Write-Host "PyAudioWPatch ausente: a captura da saída (alto-falantes) ficará indisponível." }
+          pyinstaller --noconfirm --clean --onedir --windowed --name MGAEncoder --icon icon.ico --add-binary "ffmpeg.exe;." --add-data "icon.png;." --collect-all pedalboard --collect-all sounddevice --collect-all _sounddevice_data @extra main.py
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao gerar o programa" }
+
+      - name: Assinar o programa (opcional)
+        if: env.CERT_B64 != ''
+        shell: pwsh
+        run: |
+          [IO.File]::WriteAllBytes("cert.pfx", [Convert]::FromBase64String($env:CERT_B64))
+          $st = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\x64\\" } | Sort-Object FullName | Select-Object -Last 1
+          & $st.FullName sign /f cert.pfx /p $env:CERT_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 dist\MGAEncoder\MGAEncoder.exe
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao assinar" }
+
+      - name: Instalar o Inno Setup
+        shell: pwsh
+        run: choco install innosetup -y --no-progress
+
+      - name: Criar o instalador
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          if (-not (Test-Path $iscc)) { $iscc = (Get-Command iscc -ErrorAction SilentlyContinue).Source }
+          & $iscc "/DAppVersion=1.0.${{ github.run_number }}" installer.iss
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao criar o instalador" }
+
+      - name: Assinar o instalador (opcional)
+        if: env.CERT_B64 != ''
+        shell: pwsh
+        run: |
+          $st = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin" -Recurse -Filter signtool.exe -ErrorAction SilentlyContinue | Where-Object { $_.FullName -match "\\x64\\" } | Sort-Object FullName | Select-Object -Last 1
+          & $st.FullName sign /f cert.pfx /p $env:CERT_PASS /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 installer_out\MGAEncoder-Setup.exe
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao assinar o instalador" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MGAEncoder-Instalador
+          path: installer_out/MGAEncoder-Setup.exe
+
+      - name: Publicar em Releases (apenas em tags v*)
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: installer_out/MGAEncoder-Setup.exe
