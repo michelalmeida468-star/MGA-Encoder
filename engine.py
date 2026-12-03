@@ -420,6 +420,7 @@ class Engine:
         self.auto_cfg = {"enabled": False, "threshold": -45.0, "hold": 0.5}
         self.armed = True
         self.auto_start_request = False
+        self.process_when_idle = True      # a interface liga/desliga: com a janela visível o áudio passa pela predefinição e pelos plugins mesmo sem transmitir
         self._cap = None
         self._gen = 0
         self._aq = queue.Queue(maxsize=100)
@@ -594,7 +595,7 @@ class Engine:
             pre = self._peaks(blk)
             self.in_level = pre
             streaming = self.streaming
-            if streaming or self.chain.editor_open:      # com a janela de um plugin aberta o áudio passa por ele
+            if streaming or self.chain.editor_open or self.process_when_idle:   # o VU de saída mostra o efeito do plugin
                 out = blk
                 if self.proc.active():
                     try:
@@ -604,9 +605,7 @@ class Engine:
                         self._log(f"Erro no processamento de áudio — desativado: {e}")
                 if streaming:
                     self._write_all((np.clip(out, -1.0, 1.0) * 32767.0).astype("<i2").tobytes())
-                    self.level = self._peaks(out)
-                else:
-                    self.level = pre
+                self.level = self._peaks(out) if out is not blk else pre      # VU de SAÍDA: depois da predefinição e dos plugins
             else:
                 self.level = pre
             self._auto_logic(max(pre))

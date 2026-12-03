@@ -74,23 +74,75 @@ def pe_machine(path):
         return None
 
 
-def looks_like_vst2(path, limit=40 * 1024 * 1024):
-    """Procura o símbolo exportado VSTPluginMain dentro do arquivo (barato e suficiente para filtrar a lista)."""
+def pe_exports(path):
+    """Nomes exportados por uma DLL do Windows, lendo só a tabela de exportações (rápido, mesmo em DLL de 100 MB).
+    Devolve None se o arquivo não for um executável do Windows."""
     try:
         with open(path, "rb") as f:
-            tail = b""
-            read = 0
-            while read < limit:
-                chunk = f.read(1 << 20)
-                if not chunk:
-                    return False
-                if b"VSTPluginMain" in tail + chunk:
-                    return True
-                tail = chunk[-16:]
-                read += len(chunk)
-    except OSError:
-        pass
-    return False
+            dos = f.read(64)
+            if dos[:2] != b"MZ":
+                return None
+            f.seek(struct.unpack_from("<I", dos, 60)[0])
+            hdr = f.read(24)
+            if hdr[:4] != b"PE\0\0":
+                return None
+            _machine, nsec, _ts, _ptr, _nsyms, optsize, _chars = struct.unpack_from("<HHIIIHH", hdr, 4)
+            opt = f.read(optsize)
+            magic = struct.unpack_from("<H", opt, 0)[0]
+            dd = 96 if magic == 0x10B else 112                    # PE32 ou PE32+
+            exp_rva, _exp_size = struct.unpack_from("<II", opt, dd)
+            sections = []
+            for _ in range(nsec):
+                sec = f.read(40)
+                _n, vsize, vaddr, rawsize, rawptr = struct.unpack_from("<8sIIII", sec, 0)
+                sections.append((vaddr, max(vsize, rawsize), rawptr))
+
+            def to_off(rva):
+                for va, size, ptr in sections:
+                    if va <= rva < va + size:
+                        return rva - va + ptr
+                return None
+            if exp_rva == 0:
+                return set()
+            off = to_off(exp_rva)
+            if off is None:
+                return set()
+            f.seek(off)
+            ed = f.read(40)
+            n_names, names_rva = struct.unpack_from("<I", ed, 24)[0], struct.unpack_from("<I", ed, 32)[0]
+            f.seek(to_off(names_rva))
+            ptrs = struct.unpack(f"<{n_names}I", f.read(4 * n_names))
+            out = set()
+            for rva in ptrs:
+                o = to_off(rva)
+                if o is None:
+                    continue
+                f.seek(o)
+                name = b""
+                while len(name) < 128:
+                    ch = f.read(1)
+                    if not ch or ch == b"\0":
+                        break
+                    name += ch
+                out.add(name.decode("latin-1"))
+            return out
+    except (OSError, struct.error, TypeError):
+        return None
+
+
+def is_vst2_candidate(path):
+    """True se a DLL exporta o ponto de entrada de um plugin VST2 (VSTPluginMain ou o antigo 'main')."""
+    exp = pe_exports(path)
+    if exp is None:                                  # não é PE (ex.: testes no Linux): procura o nome no arquivo
+        try:
+            with open(path, "rb") as f:
+                return b"VSTPluginMain" in f.read(64 * 1024 * 1024)
+        except OSError:
+            return False
+    return "VSTPluginMain" in exp or "main" in exp
+
+
+looks_like_vst2 = is_vst2_candidate                 # nome antigo, mantido por compatibilidade
 
 
 class Vst2Plugin:
@@ -119,7 +171,8 @@ class Vst2Plugin:
             except AttributeError:
                 continue
         if entry is None:
-            raise RuntimeError("Esta DLL não é um plugin VST2 (não tem VSTPluginMain).")
+            raise RuntimeError("Esta DLL não é um plugin VST2: ela não exporta VSTPluginMain nem main. "
+                               "(Se for o Stereo Tool, use o arquivo vst_stereo_tool_*.dll da pasta VST do download.)")
         entry.restype = POINTER(AEffect)
         entry.argtypes = [MASTER_T]
         self._timeinfo = VstTimeInfo()

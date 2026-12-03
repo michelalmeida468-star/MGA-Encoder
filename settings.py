@@ -66,6 +66,9 @@ DEFAULTS = {
     "vst_enabled": True,
     "vst_plugins": [],
     "winamp_plugins": [],
+    "plugin_folders": [],          # pastas de plugins escolhidas pelo usuário
+    "splitter_sizes": [],
+    "page_geoms": {},              # posição/tamanho de cada janela de configuração
     # opções
     "auto_start_on_signal": False,
     "signal_threshold_db": -45,
@@ -94,7 +97,7 @@ DEFAULTS = {
 
 # não entram nos perfis
 NON_PROFILE = {"start_with_windows", "start_minimized", "peak_listeners", "minimize_to_tray", "connect_on_open",
-               "theme", "window_geometry", "light_mode"}
+               "theme", "window_geometry", "light_mode", "splitter_sizes", "plugin_folders", "page_geoms"}
 
 
 def new_destination(existing=None, **over):

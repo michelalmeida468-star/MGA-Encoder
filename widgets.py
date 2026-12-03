@@ -2,7 +2,7 @@
 import time
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QWheelEvent
+from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QWidget
 
 
@@ -13,13 +13,15 @@ class Fader(QWidget):
     SUB = 4                                                      # divisões menores entre as marcas
     METER_MARKS = (-60, -40, -20, -10, -6, -3, 0)
 
-    def __init__(self):
+    def __init__(self, compact=False):
         super().__init__()
+        self.compact = compact          # compacto: sem medidor próprio (usa o VU da tela principal), só escala, botão e CLIP
         self._db = 0.0
         self._drag = False
         self._level = -90.0
         self._clip_until = 0.0
-        self.setMinimumHeight(118)
+        self._clip_drawn = False
+        self.setMinimumHeight(84 if compact else 118)
         self.setMinimumWidth(360)
         self.setFocusPolicy(Qt.StrongFocus)
         self.setToolTip("Arraste o botão para ajustar o nível de entrada.\nDuplo clique = 0 dB. Roda do mouse = ajuste fino.")
@@ -71,7 +73,11 @@ class Fader(QWidget):
             self._clip_until = time.time() + 1.5
         if abs(db - self._level) > 0.4 or (self._clip_until and time.time() > self._clip_until):
             self._level = db
-            self.update()
+            if self.compact:
+                if (time.time() < self._clip_until) != self._clip_drawn:   # só repinta quando a luz CLIP muda
+                    self.update(int(self._x1()) + 24, 46, self.width(), 34)
+            else:
+                self.update(0, 64, self.width(), 26)           # só a faixa do medidor e a luz CLIP
 
     # ---------------------------------------------------------------- mouse / teclado
     def _knob_x(self):
@@ -114,22 +120,28 @@ class Fader(QWidget):
             super().keyPressEvent(ev)
 
     # ---------------------------------------------------------------- desenho
-    def paintEvent(self, _):
-        p = QPainter(self)
+    # A escala (números, marcas, molduras) é desenhada UMA vez e guardada; a cada atualização só o que se mexe é redesenhado.
+    def _fonts(self):
+        small = QFont(self.font())
+        small.setPointSizeF(max(7.0, self.font().pointSizeF() - 1.5))
+        return small
+
+    def _build_static(self):
+        dpr = self.devicePixelRatioF()
+        pm = QPixmap(int(self.width() * dpr), int(self.height() * dpr))
+        pm.setDevicePixelRatio(dpr)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
         p.setRenderHint(QPainter.Antialiasing)
         pal = self.palette()
-        txt, hl = pal.windowText().color(), pal.highlight().color()
-        base = pal.base().color()
+        txt, hl, base = pal.windowText().color(), pal.highlight().color(), pal.base().color()
         dim = QColor(txt)
         dim.setAlpha(120)
         x0, x1 = self._x0(), self._x1()
-        small = QFont(self.font())
-        small.setPointSizeF(max(7.0, self.font().pointSizeF() - 1.5))
-
-        # escala (números em dB, como numa mesa de som)
+        small = self._fonts()
         p.setFont(small)
         m = self.MARKS
-        for i, mk in enumerate(m):
+        for i, mk in enumerate(m):                      # escala em dB, como numa mesa de som
             x = self.db_to_x(mk)
             zero = (mk == 0)
             p.setPen(QPen(hl if zero else txt, 2 if zero else 1))
@@ -139,29 +151,56 @@ class Fader(QWidget):
             p.drawText(QRectF(x - 20, 4, 40, 15), Qt.AlignCenter, label)
             if i < len(m) - 1:
                 p.setPen(QPen(dim, 1))
-                for s in range(1, self.SUB):
-                    xs = x + (self.db_to_x(m[i + 1]) - x) * s / self.SUB
+                for s_ in range(1, self.SUB):
+                    xs = x + (self.db_to_x(m[i + 1]) - x) * s_ / self.SUB
                     p.drawLine(QPointF(xs, 25), QPointF(xs, 31))
-
-        # canaleta + preenchimento até o botão
-        cy = 44.0
-        groove = QRectF(x0 - 8, cy - 5, (x1 - x0) + 16, 10)
-        p.setPen(QPen(QColor(0, 0, 0, 90), 1))
+        p.setPen(QPen(QColor(0, 0, 0, 90), 1))          # canaleta
         p.setBrush(base.darker(130))
-        p.drawRoundedRect(groove, 5, 5)
-        kx = self._knob_x()
-        fill = QColor(hl)
+        p.drawRoundedRect(QRectF(x0 - 8, 39.0, (x1 - x0) + 16, 10), 5, 5)
+        if not self.compact:
+            mx0, mx1, my, mh = x0 - 8, x1 + 8, 70.0, 11.0   # fundo do medidor + números
+            p.setPen(Qt.NoPen)
+            p.drawRoundedRect(QRectF(mx0, my, mx1 - mx0, mh), 3, 3)
+            p.setFont(small)
+            for mk in self.METER_MARKS:
+                xm = mx0 + (mx1 - mx0) * (mk + 60) / 60.0
+                p.setPen(QPen(dim, 1))
+                p.drawLine(QPointF(xm, my + mh), QPointF(xm, my + mh + 4))
+                p.setPen(dim)
+                p.drawText(QRectF(xm - 18, my + mh + 4, 36, 13), Qt.AlignCenter, f"{mk}".replace("-", "−"))
+        bx = x1 + 30                                    # moldura do mostrador + legenda
+        ry, rh = (8, 38) if self.compact else (14, 40)
+        p.setPen(QPen(QColor(0, 0, 0, 90), 1))
+        p.setBrush(base.darker(125))
+        p.drawRoundedRect(QRectF(bx, ry, self.width() - bx - 8, rh), 7, 7)
+        if not self.compact:
+            p.setPen(dim)
+            p.drawText(QRectF(bx, 88, max(10, self.width() - bx - 6), 14), Qt.AlignLeft | Qt.AlignVCenter, "nível de entrada")
+        p.end()
+        return pm
+
+    def paintEvent(self, ev):
+        key = (self.width(), self.height(), self.devicePixelRatioF(), self.palette().cacheKey(), self.font().key())
+        if getattr(self, "_static_key", None) != key:
+            self._static, self._static_key = self._build_static(), key
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        p.drawPixmap(0, 0, self._static)
+        pal = self.palette()
+        txt, hl, base = pal.windowText().color(), pal.highlight().color(), pal.base().color()
+        x0, x1 = self._x0(), self._x1()
+        cy, kx = 44.0, self._knob_x()
+
+        fill = QColor(hl)                                # preenchimento da canaleta até o botão
         fill.setAlpha(190)
         p.setPen(Qt.NoPen)
         p.setBrush(fill)
         p.drawRoundedRect(QRectF(x0 - 8, cy - 5, kx - (x0 - 8), 10), 5, 5)
 
-        # botão do fader (metálico, com marca central)
-        kw, kh = 24.0, 40.0
+        kw, kh = 24.0, 40.0                              # botão metálico
         kr = QRectF(kx - kw / 2, cy - kh / 2, kw, kh)
-        p.setPen(Qt.NoPen)
         p.setBrush(QColor(0, 0, 0, 70))
-        p.drawRoundedRect(kr.translated(1.5, 2.5), 5, 5)                     # sombra
+        p.drawRoundedRect(kr.translated(1.5, 2.5), 5, 5)
         g = QLinearGradient(kr.left(), 0, kr.right(), 0)
         g.setColorAt(0.0, QColor("#8f93a3"))
         g.setColorAt(0.45, QColor("#eef0f6"))
@@ -175,32 +214,20 @@ class Fader(QWidget):
         p.setPen(QPen(QColor("#e8392f"), 2.4))
         p.drawLine(QPointF(kx, kr.top() + 3), QPointF(kx, kr.bottom() - 3))
 
-        # medidor do nível de entrada (depois do fader)
-        mx0, mx1, my, mh = x0 - 8, x1 + 8, 70.0, 11.0
-        p.setPen(Qt.NoPen)
-        p.setBrush(base.darker(130))
-        p.drawRoundedRect(QRectF(mx0, my, mx1 - mx0, mh), 3, 3)
-        frac = max(0.0, min(1.0, (self._level + 60.0) / 60.0))
-        gm = QLinearGradient(mx0, 0, mx1, 0)
-        gm.setColorAt(0.0, QColor(0, 200, 80))
-        gm.setColorAt(0.78, QColor(230, 200, 0))
-        gm.setColorAt(1.0, QColor(230, 40, 40))
-        p.setBrush(gm)
-        p.drawRoundedRect(QRectF(mx0, my, (mx1 - mx0) * frac, mh), 3, 3)
-        p.setFont(small)
-        for mk in self.METER_MARKS:
-            xm = mx0 + (mx1 - mx0) * (mk + 60) / 60.0
-            p.setPen(QPen(dim, 1))
-            p.drawLine(QPointF(xm, my + mh), QPointF(xm, my + mh + 4))
-            p.setPen(dim)
-            p.drawText(QRectF(xm - 18, my + mh + 4, 36, 13), Qt.AlignCenter, f"{mk}".replace("-", "−"))
+        if not self.compact:
+            mx0, mx1, my, mh = x0 - 8, x1 + 8, 70.0, 11.0    # nível de entrada
+            frac = max(0.0, min(1.0, (self._level + 60.0) / 60.0))
+            gm = QLinearGradient(mx0, 0, mx1, 0)
+            gm.setColorAt(0.0, QColor(0, 200, 80))
+            gm.setColorAt(0.78, QColor(230, 200, 0))
+            gm.setColorAt(1.0, QColor(230, 40, 40))
+            p.setPen(Qt.NoPen)
+            p.setBrush(gm)
+            p.drawRoundedRect(QRectF(mx0, my, (mx1 - mx0) * frac, mh), 3, 3)
 
-        # mostrador do valor + luz de CLIP
-        bx = x1 + 30
-        box = QRectF(bx, 14, self.width() - bx - 8, 40)
-        p.setPen(QPen(QColor(0, 0, 0, 90), 1))
-        p.setBrush(base.darker(125))
-        p.drawRoundedRect(box, 7, 7)
+        bx = x1 + 30                                     # valor e luz de CLIP
+        ry, rh, ly = (8, 38, 52) if self.compact else (14, 40, 64)
+        box = QRectF(bx, ry, self.width() - bx - 8, rh)
         f = QFont(self.font())
         f.setPointSizeF(self.font().pointSizeF() + 4)
         f.setBold(True)
@@ -209,15 +236,14 @@ class Fader(QWidget):
         val = "−∞" if self._db <= self.MARKS[0] else f"{self._db:+.1f}".replace("-", "−")
         p.drawText(box, Qt.AlignCenter, f"{val} dB")
         clip_on = time.time() < self._clip_until
-        led = QRectF(bx, 64, 58, 22)
+        self._clip_drawn = clip_on
+        led = QRectF(bx, ly, 58, 22)
         p.setPen(QPen(QColor(0, 0, 0, 90), 1))
         p.setBrush(QColor("#ff2d3d") if clip_on else QColor("#4a1f24"))
         p.drawRoundedRect(led, 5, 5)
-        p.setFont(small)
+        p.setFont(self._fonts())
         p.setPen(QColor("white") if clip_on else QColor("#a06a70"))
         p.drawText(led, Qt.AlignCenter, "CLIP")
-        p.setPen(dim)
-        p.drawText(QRectF(bx, 88, max(10, self.width() - bx - 6), 14), Qt.AlignLeft | Qt.AlignVCenter, "nível de entrada")
 
 
 class WheelGuard(QObject):

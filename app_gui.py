@@ -7,13 +7,13 @@ import threading
 import time
 
 from PySide6.QtCore import QEvent, QByteArray, QRect, Qt, QTimer, QUrl
-from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QGuiApplication, QIcon, QLinearGradient,
+from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
                            QPainter, QPixmap)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
-    QRadioButton, QScrollArea, QSpinBox, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QRadioButton, QScrollArea, QSplitter, QSpinBox, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 import dsp
@@ -66,36 +66,50 @@ def validate_dest(c):
 
 
 class LevelMeter(QWidget):
+    """Medidor estéreo duplo: ENTRADA (depois do fader) e SAÍDA (depois da predefinição e dos plugins)."""
+
     def __init__(self):
         super().__init__()
-        self.setMinimumHeight(30)
-        self.l = self.r = -90.0
+        self.setMinimumHeight(54)
+        self.il = self.ir = self.l = self.r = -90.0
         self.threshold = None
         self.bg = QColor(38, 42, 52)
 
-    def set_levels(self, l, r):
-        nl, nr = max(l, self.l - 2.0), max(r, self.r - 2.0)       # queda suave
-        if abs(nl - self.l) > 0.4 or abs(nr - self.r) > 0.4:
-            self.l, self.r = nl, nr
+    def set_levels(self, out_l, out_r, in_l=None, in_r=None):
+        in_l = out_l if in_l is None else in_l
+        in_r = out_r if in_r is None else in_r
+        n = [max(out_l, self.l - 2.0), max(out_r, self.r - 2.0), max(in_l, self.il - 2.0), max(in_r, self.ir - 2.0)]
+        old = [self.l, self.r, self.il, self.ir]
+        if any(abs(a - b) > 0.4 for a, b in zip(n, old)):
+            self.l, self.r, self.il, self.ir = n
             self.update()
 
     def paintEvent(self, _):
         p = QPainter(self)
         w, h = self.width(), self.height()
-        bh = (h - 6) // 2
-        grad = QLinearGradient(0, 0, w, 0)
+        lab = 58
+        bw = max(10, w - lab)
+        bh = (h - 9) // 4
+        grad = QLinearGradient(lab, 0, w, 0)
         grad.setColorAt(0.0, QColor(0, 200, 80))
         grad.setColorAt(0.75, QColor(230, 200, 0))
         grad.setColorAt(1.0, QColor(230, 40, 40))
-        for i, v in enumerate((self.l, self.r)):
-            y = 2 + i * (bh + 2)
-            p.fillRect(0, y, w, bh, self.bg)
+        f = QFont(self.font())
+        f.setPointSizeF(max(7.0, f.pointSizeF() - 1.5))
+        p.setFont(f)
+        rows = ((self.il, 0), (self.ir, 1), (self.l, 2), (self.r, 3))
+        for v, i in rows:
+            y = 2 + i * (bh + 1) + (4 if i >= 2 else 0)
+            p.fillRect(lab, y, bw, bh, self.bg)
             frac = max(0.0, min(1.0, (v + 60.0) / 60.0))
-            p.fillRect(0, y, int(w * frac), bh, QBrush(grad))
+            p.fillRect(lab, y, int(bw * frac), bh, QBrush(grad))
+        p.setPen(self.palette().windowText().color())
+        p.drawText(QRect(0, 2, lab - 4, 2 * bh), Qt.AlignRight | Qt.AlignVCenter, "ENTRADA")
+        p.drawText(QRect(0, 2 + 2 * (bh + 1) + 4, lab - 4, 2 * bh), Qt.AlignRight | Qt.AlignVCenter, "SAÍDA")
         if self.threshold is not None:
-            x = int(w * max(0.0, min(1.0, (self.threshold + 60.0) / 60.0)))
+            x = lab + int(bw * max(0.0, min(1.0, (self.threshold + 60.0) / 60.0)))
             p.setPen(QColor(255, 255, 255, 170))
-            p.drawLine(x, 0, x, h)
+            p.drawLine(x, 0, x, 2 * (bh + 1) + 2)
 
 
 # =============================================================================== diálogo de transmissão
@@ -335,6 +349,18 @@ class MainWindow(QMainWindow):
         pr.addWidget(self.cb_theme)
         v.addLayout(pr)
 
+        # botões que abrem as janelas de configuração
+        sr = QHBoxLayout()
+        self._page_buttons = {}
+        for key, text in (("source", "Fonte de áudio"), ("proc", "Processamento"), ("rds", "RDS / Título"),
+                          ("opts", "Opções"), ("status", "Status"), ("log", "Log")):
+            btn = QPushButton(text)
+            btn.setMinimumHeight(30)
+            btn.clicked.connect(lambda _=False, k=key: self.open_page(k))
+            sr.addWidget(btn)
+            self._page_buttons[key] = btn
+        v.addLayout(sr)
+
         card = QFrame()
         card.setObjectName("card")
         g = QGridLayout(card)
@@ -363,8 +389,20 @@ class MainWindow(QMainWindow):
         g.addWidget(reset, 2, 3, Qt.AlignBottom)
         v.addWidget(card)
 
+        # VU + fader logo abaixo: o fader controla o medidor ENTRADA
+        mix = QFrame()
+        mix.setObjectName("card")
+        ml = QVBoxLayout(mix)
+        ml.setSpacing(2)
         self.meter = LevelMeter()
-        v.addWidget(self.meter)
+        ml.addWidget(self.meter)
+        cap = QLabel("FADER DE ENTRADA — ajusta o nível do medidor ENTRADA, logo acima")
+        cap.setObjectName("cap")
+        ml.addWidget(cap)
+        self.sp_gain = Fader(compact=True)
+        self.sp_gain.valueChanged.connect(self._apply_gain)
+        ml.addWidget(self.sp_gain)
+        v.addWidget(mix)
 
         row = QHBoxLayout()
         self.btn_start = QPushButton("▶  INICIAR TODAS")
@@ -386,7 +424,7 @@ class MainWindow(QMainWindow):
         self.tbl.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.tbl.verticalHeader().setVisible(False)
-        self.tbl.setMinimumHeight(110)
+        self.tbl.setMinimumHeight(60)
         hh = self.tbl.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
         hh.setSectionResizeMode(1, QHeaderView.Stretch)
@@ -403,7 +441,7 @@ class MainWindow(QMainWindow):
             br.addWidget(b)
         br.addStretch()
         bl.addLayout(br)
-        v.addWidget(box)
+        v.addWidget(box, 1)
 
         np_row = QHBoxLayout()
         np_row.addWidget(QLabel("Tocando agora:"))
@@ -416,17 +454,54 @@ class MainWindow(QMainWindow):
         np_row.addWidget(self.btn_title)
         v.addLayout(np_row)
 
-        self.tabs = QTabWidget()
-        v.addWidget(self.tabs, 1)
-        self.tabs.addTab(self._scrolled(self._build_status_tab()), "Status das transmissões")
-        self.tabs.addTab(self._scrolled(self._build_source_tab()), "Fonte de áudio")
-        self.tabs.addTab(self._scrolled(self._build_proc_tab()), "Processamento")
-        self.tabs.addTab(self._scrolled(self._build_rds_tab()), "RDS / Título")
-        self.tabs.addTab(self._scrolled(self._build_options_tab()), "Opções")
+        self._build_pages()
+
+    def _build_pages(self):
+        """Cada configuração vive na sua própria janela (abre pelos botões do alto da tela principal)."""
         self.log = QPlainTextEdit()
         self.log.setReadOnly(True)
         self.log.setMaximumBlockCount(500)
-        self.tabs.addTab(self.log, "Log")
+        self._pages = {}
+        specs = (("source", "Fonte de áudio", self._build_source_tab(), (660, 440)),
+                 ("proc", "Processamento — predefinições e plugins", self._build_proc_tab(), (800, 760)),
+                 ("rds", "RDS / Título da música", self._build_rds_tab(), (800, 600)),
+                 ("opts", "Opções", self._build_options_tab(), (700, 580)),
+                 ("status", "Status das transmissões", self._build_status_tab(), (780, 680)),
+                 ("log", "Log", self.log, (800, 500)))
+        for key, title, page, size in specs:
+            dlg = QDialog(self)
+            dlg.setWindowTitle(f"MGA Encoder — {title}")
+            dlg.setSizeGripEnabled(True)
+            dlg.setModal(False)
+            lay = QVBoxLayout(dlg)
+            lay.setContentsMargins(0, 0, 0, 0)
+            lay.addWidget(page if key == "log" else self._scrolled(page))
+            dlg.resize(*size)
+            self._pages[key] = dlg
+
+    def open_page(self, key):
+        dlg = self._pages[key]
+        if not dlg.isVisible():
+            saved = self.cfg.get("page_geoms", {}).get(key)
+            if saved:
+                try:
+                    dlg.restoreGeometry(QByteArray.fromBase64(saved.encode()))
+                except Exception:
+                    pass
+            else:                                           # primeira vez: ao lado da principal se couber (não cobre o VU)
+                a = QGuiApplication.primaryScreen().availableGeometry()
+                fg = self.frameGeometry()
+                x = fg.right() + 8
+                if x + dlg.width() > a.right():
+                    x = max(a.left(), fg.left() - dlg.width() - 8)
+                if x < a.left():
+                    x = min(fg.left() + 60, a.right() - dlg.width())
+                dlg.move(x, fg.top() + 30)
+        dlg.show()
+        dlg.raise_()
+        dlg.activateWindow()
+        if key == "status":
+            self._update_status(force=True)
 
     @staticmethod
     def _scrolled(page):
@@ -613,15 +688,9 @@ class MainWindow(QMainWindow):
         rb = QPushButton("Atualizar lista de dispositivos")
         rb.clicked.connect(lambda: self._refresh_devices(restart=True))
         v.addWidget(rb, 0, Qt.AlignLeft)
-        f3 = QFormLayout()
-        self.sp_gain = Fader()
-        self.sp_gain.valueChanged.connect(self._apply_gain)
-        f3.addRow("Nível de entrada\n(fader)", self.sp_gain)
-        v.addLayout(f3)
-        h = QLabel("Áudio entrando muito alto ou estourando? Arraste o fader para a esquerda até a luz CLIP parar de "
-                   "acender (o medidor de baixo mostra o nível já com o fader). O ideal é ficar no verde/amarelo, com "
-                   "picos perto do vermelho só de vez em quando. Duplo clique volta para 0 dB. Funciona com as "
-                   "transmissões no ar.")
+        h = QLabel("O nível de entrada é ajustado pelo FADER da tela principal, logo abaixo do VU. Áudio entrando "
+                   "alto demais ou estourando? Arraste o fader para a esquerda até a luz CLIP parar de acender. "
+                   "A fonte e o fader podem ser trocados com as transmissões no ar.")
         h.setObjectName("hint")
         h.setWordWrap(True)
         v.addWidget(h)
@@ -632,6 +701,11 @@ class MainWindow(QMainWindow):
     def _build_proc_tab(self):
         w = QWidget()
         v = QVBoxLayout(w)
+        gm = QGroupBox("Medidores (os mesmos da tela principal — veja o efeito enquanto ajusta)")
+        lm = QVBoxLayout(gm)
+        self.meter2 = LevelMeter()
+        lm.addWidget(self.meter2)
+        v.addWidget(gm)
         g1 = QGroupBox("Predefinição de áudio do programa (não precisa de plugins)")
         l1 = QVBoxLayout(g1)
         self.cb_dsp = QComboBox()
@@ -657,17 +731,20 @@ class MainWindow(QMainWindow):
         self.chk_vst.toggled.connect(lambda on: self.chain.set_master(on))
         l2.addWidget(self.chk_vst)
         self.vst_list = QListWidget()
-        self.vst_list.setMaximumHeight(120)
+        self.vst_list.setMinimumHeight(110)
         self.vst_list.itemChanged.connect(self._vst_toggled)
         self.vst_list.itemDoubleClicked.connect(lambda *_: self._vst_edit())
         l2.addWidget(self.vst_list)
         self.lb_vst_busy = QLabel("")
         self.lb_vst_busy.setObjectName("hint")
         l2.addWidget(self.lb_vst_busy)
+        self.lb_vst_state = QLabel("")
+        self.lb_vst_state.setWordWrap(True)
+        l2.addWidget(self.lb_vst_state)
         r1, r2 = QHBoxLayout(), QHBoxLayout()
         self.vst_btns = []
         for text, fn, row in [("Procurar instalados…", self._vst_scan, r1), ("Adicionar plugin (.dll / .vst3)…", self._vst_add_file, r1),
-                              ("Adicionar pasta .vst3…", self._vst_add_dir, r1),
+                              ("Ler uma pasta de plugins…", self._vst_scan_folder, r1),
                               ("Abrir janela do plugin", self._vst_edit, r2), ("▲", lambda: self._vst_move(-1), r2),
                               ("▼", lambda: self._vst_move(1), r2), ("Remover", self._vst_remove, r2)]:
             bt = QPushButton(text)
@@ -676,8 +753,9 @@ class MainWindow(QMainWindow):
             self.vst_btns.append(bt)
         l2.addLayout(r1)
         l2.addLayout(r2)
-        w2 = QLabel("Só plugins de 64 bits funcionam (o programa é de 64 bits). Dê dois cliques num plugin da lista "
-                    "para abrir a janela dele e ajustar enquanto transmite; os ajustes ficam salvos.")
+        w2 = QLabel("Só plugins de 64 bits funcionam. “Ler uma pasta de plugins…” varre a pasta que você escolher (e as "
+                    "subpastas) e mostra todos os plugins VST2 (.dll) e VST3 que achar. Dê dois cliques num plugin da lista "
+                    "para abrir a janela dele; o efeito aparece no medidor SAÍDA mesmo sem transmitir, e os ajustes ficam salvos.")
         w2.setObjectName("hint")
         w2.setWordWrap(True)
         l2.addWidget(w2)
@@ -692,7 +770,7 @@ class MainWindow(QMainWindow):
         t3.setObjectName("hint")
         l3.addWidget(t3)
         self.wa_list = QListWidget()
-        self.wa_list.setMaximumHeight(80)
+        self.wa_list.setMinimumHeight(70)
         self.wa_list.itemChanged.connect(self._wa_toggled)
         l3.addWidget(self.wa_list)
         r3 = QHBoxLayout()
@@ -980,6 +1058,7 @@ class MainWindow(QMainWindow):
         self.cfg["vst_plugins"] = self.chain.to_config()
         self.cfg["winamp_plugins"] = self.winamp.to_config()
         try:
+            self.cfg["page_geoms"] = {k: bytes(d.saveGeometry().toBase64()).decode() for k, d in self._pages.items()}
             self.cfg["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode()
         except Exception:
             pass
@@ -990,22 +1069,24 @@ class MainWindow(QMainWindow):
         name = self.cb_theme.currentText()
         self.cfg["theme"] = name
         self.theme = themes.apply_theme(QApplication.instance(), name)
-        self.meter.bg = QColor(self.theme["meter_bg"])
-        self.meter.update()
+        for m in (self.meter, self.meter2):
+            m.bg = QColor(self.theme["meter_bg"])
+            m.update()
         self._update_table_cells()
         self._update_status(force=True)
         self.s.save()
 
     def _default_rect(self):
         a = QGuiApplication.primaryScreen().availableGeometry()
-        w = min(1000, int(a.width() * 0.9))
-        h = min(900, int(a.height() * 0.9))
+        w = min(960, int(a.width() * 0.9))
+        h = min(800, int(a.height() * 0.9))
         return QRect(a.x() + (a.width() - w) // 2, a.y() + (a.height() - h) // 2, w, h)
 
     def _reset_window(self):
         if self.isMaximized() or self.isFullScreen():
             self.showNormal()
         self.setGeometry(self._default_rect())
+
 
     def _restore_geometry(self):
         """Janela já abre num tamanho que cabe na tela, com todo o conteúdo acessível (há rolagem se precisar)."""
@@ -1022,6 +1103,7 @@ class MainWindow(QMainWindow):
                 ok = False
         if not ok:
             self.setGeometry(self._default_rect())
+
 
     # ================================================================ fonte de áudio / processamento
     def _refresh_devices(self, restart=True):
@@ -1279,6 +1361,7 @@ class MainWindow(QMainWindow):
             ms = 250 if self.cfg.get("light_mode") else 100
         if self.timer.interval() != ms:
             self.timer.setInterval(ms)
+        self.engine.process_when_idle = self._ui_visible()      # escondida na bandeja e sem transmitir: não gasta CPU à toa
 
     def showEvent(self, ev):
         super().showEvent(ev)
@@ -1346,7 +1429,9 @@ class MainWindow(QMainWindow):
                 self.log.appendPlainText(e.log_q.get_nowait())
             except queue.Empty:
                 break
-        self.meter.set_levels(*e.level)
+        self.meter.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
+        if self._pages["proc"].isVisible():
+            self.meter2.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
         self.sp_gain.set_level(max(e.in_level))
         if self.cb_rds.currentData() != "manual" and self.e_now.text() != e.now_playing:
             self.e_now.setText(e.now_playing)
@@ -1365,8 +1450,16 @@ class MainWindow(QMainWindow):
             self.lb_uptime.setText("00:00:00")
         self.lb_listeners.setText(str(total) if have else "—")
         self.lb_peak.setText(str(best) if best else "—")
+        if self.chain.active():
+            self.lb_vst_state.setText(f"<span style='color:{self.theme['good']}'>● Plugins processando o áudio ao vivo — "
+                                      f"compare os medidores ENTRADA e SAÍDA.</span>")
+        elif any(it.get("hid") for it in self.chain.items):
+            self.lb_vst_state.setText(f"<span style='color:{self.theme['warn']}'>○ Plugins carregados, mas desligados "
+                                      f"(marque a caixinha de cada plugin e “Ativar plugins”).</span>")
+        else:
+            self.lb_vst_state.setText("")
         self._update_table_cells()
-        if self.tabs.currentIndex() == 0:
+        if self._pages["status"].isVisible():
             self._update_status()
         if now - self._cpu_prev[1] >= 2.0:                # uso de CPU do próprio programa (ajuda a diagnosticar)
             pt = time.process_time()
@@ -1464,43 +1557,72 @@ class MainWindow(QMainWindow):
                 self._warn("Não foi possível carregar:\n\n" + "\n\n".join(errs))
         self._run_bg(work, done)
 
+    def _show_found(self, found, info, title):
+        """Lista os plugins achados para o usuário marcar quais adicionar."""
+        extra = []
+        if info.get("x86"):
+            extra.append(f"{info['x86']} plugin(s) de 32 bits ignorado(s) (o programa é de 64 bits)")
+        if info.get("outras"):
+            extra.append(f"{info['outras']} DLL(s) que não são plugins ignorada(s)")
+        if not found:
+            return self._warn("Nenhum plugin de 64 bits foi encontrado.\n\n" + ("\n".join(extra) if extra else
+                              "Confira se a pasta tem plugins VST2 (.dll) ou VST3 (.vst3) de 64 bits."))
+        dlg = QDialog(self)
+        dlg.setWindowTitle(title)
+        dlg.resize(680, 480)
+        lay = QVBoxLayout(dlg)
+        lay.addWidget(QLabel(f"{len(found)} plugin(s) encontrado(s). Marque os que quer adicionar:"))
+        lw = QListWidget()
+        lw.setSelectionMode(QListWidget.ExtendedSelection)
+        for p, kind in found:
+            li = QListWidgetItem(f"[{kind}] " + p.replace("\\", "/").split("/")[-1])
+            li.setData(Qt.UserRole, p)
+            li.setToolTip(p)
+            lw.addItem(li)
+        lay.addWidget(lw)
+        if extra:
+            n = QLabel(" · ".join(extra))
+            n.setObjectName("hint")
+            n.setWordWrap(True)
+            lay.addWidget(n)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.accepted.connect(dlg.accept)
+        bb.rejected.connect(dlg.reject)
+        lay.addWidget(bb)
+        if dlg.exec():
+            self._vst_add_paths([i.data(Qt.UserRole) for i in lw.selectedItems()])
+
     def _vst_scan(self):
         self._set_vst_busy("Procurando plugins instalados…")
+        folders = list(self.cfg.get("plugin_folders", []))
 
-        def done(found):
+        def done(res):
             self._set_vst_busy("")
-            if isinstance(found, Exception) or not found:
-                return self._warn("Nenhum plugin de 64 bits foi encontrado nas pastas padrão. "
-                                  "Use “Adicionar plugin…” para escolher o arquivo.")
-            dlg = QDialog(self)
-            dlg.setWindowTitle("Plugins instalados (64 bits)")
-            dlg.resize(620, 460)
-            lay = QVBoxLayout(dlg)
-            lw = QListWidget()
-            lw.setSelectionMode(QListWidget.ExtendedSelection)
-            for p, kind in found:
-                li = QListWidgetItem(f"[{kind}] " + p.replace("\\", "/").split("/")[-1])
-                li.setData(Qt.UserRole, p)
-                li.setToolTip(p)
-                lw.addItem(li)
-            lay.addWidget(lw)
-            bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-            bb.accepted.connect(dlg.accept)
-            bb.rejected.connect(dlg.reject)
-            lay.addWidget(bb)
-            if dlg.exec():
-                self._vst_add_paths([i.data(Qt.UserRole) for i in lw.selectedItems()])
-        self._run_bg(vstchain.scan_installed, done)
+            if isinstance(res, Exception):
+                return self._warn(f"Falha ao procurar: {res}")
+            self._show_found(res[0], res[1], "Plugins encontrados (64 bits)")
+        self._run_bg(lambda: vstchain.scan_installed(folders), done)
+
+    def _vst_scan_folder(self):
+        d = QFileDialog.getExistingDirectory(self, "Escolha a pasta onde estão os plugins (VST2 .dll ou VST3)")
+        if not d:
+            return
+        folders = self.cfg.setdefault("plugin_folders", [])
+        if d not in folders:
+            folders.append(d)                                 # lembra a pasta: “Procurar instalados” também a varre
+        self._set_vst_busy("Lendo a pasta…")
+
+        def done(res):
+            self._set_vst_busy("")
+            if isinstance(res, Exception):
+                return self._warn(f"Falha ao ler a pasta: {res}")
+            self._show_found(res[0], res[1], "Plugins nesta pasta")
+        self._run_bg(lambda: vstchain.scan_folder(d), done)
 
     def _vst_add_file(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Escolher plugin VST2 ou VST3", "",
                                                 "Plugins VST (*.dll *.vst3);;Todos (*)")
         self._vst_add_paths(paths)
-
-    def _vst_add_dir(self):
-        d = QFileDialog.getExistingDirectory(self, "Escolher a pasta do plugin (.vst3)")
-        if d:
-            self._vst_add_paths([d])
 
     def _vst_edit(self):
         i = self.vst_list.currentRow()

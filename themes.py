@@ -68,5 +68,7 @@ def apply_theme(app, name):
         QTableWidget {{ gridline-color:{t['border']}; }}
         QScrollArea {{ background:transparent; border:0; }}
         QPushButton {{ padding:5px 10px; }}
+        QSplitter::handle:vertical {{ background:{t['border']}; margin:3px 40px; border-radius:3px; }}
+        QSplitter::handle:vertical:hover {{ background:{t['highlight']}; }}
     """)
     return t

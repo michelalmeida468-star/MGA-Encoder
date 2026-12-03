@@ -17,11 +17,11 @@ import time
 import numpy as np
 
 from pluginhost import HDR, read_frame
-from vst2host import looks_like_vst2, pe_machine
+from vst2host import is_vst2_candidate, pe_machine
 
 AVAILABLE = True
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
-PROCESS_TIMEOUT = 0.08           # se o auxiliar demorar mais que isso num bloco, o bloco passa sem o plugin
+PROCESS_TIMEOUT = 0.12           # se o auxiliar demorar mais que isso num bloco, o bloco passa sem o plugin
 
 
 class VstChain:
@@ -204,8 +204,6 @@ class VstChain:
             mach = pe_machine(path)
             if mach == "x86":
                 raise ValueError("Este plugin é de 32 bits e o MGA Encoder é de 64 bits. Use a versão de 64 bits.")
-            if not looks_like_vst2(path):
-                raise ValueError("Esta DLL não parece ser um plugin VST2 (não tem VSTPluginMain).")
         self._ensure_host()
         r = self._request({"cmd": "load", "path": path, "state": state_b64}, timeout=90)
         if not r.get("ok"):
@@ -355,37 +353,58 @@ class VstChain:
             self._stop_host()
 
 
-def scan_installed():
-    """Procura plugins instalados: [(caminho, 'VST3' | 'VST2')]. DLLs de 32 bits e DLLs que não são plugins são ignoradas."""
-    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
-    cf = os.environ.get("CommonProgramFiles", r"C:\Program Files\Common Files")
-    la = os.environ.get("LOCALAPPDATA", "")
-    vst3_roots = [os.path.join(cf, "VST3"), os.path.join(la, "Programs", "Common", "VST3")]
-    vst2_roots = [os.path.join(pf, "VSTPlugins"), os.path.join(pf, "Steinberg", "VSTPlugins"),
-                  os.path.join(cf, "VST2"), os.path.join(cf, "Steinberg", "VST2"), os.path.join(pf, "VST2"),
-                  os.path.join(pf, "Common Files", "VST2")]
-    found = []
-    for root in vst3_roots:
-        if root and os.path.isdir(root):
-            for dirpath, dirnames, filenames in os.walk(root):
-                for d in list(dirnames):
-                    if d.lower().endswith(".vst3"):
-                        found.append((os.path.join(dirpath, d), "VST3"))
-                        dirnames.remove(d)
-                found += [(os.path.join(dirpath, f), "VST3") for f in filenames if f.lower().endswith(".vst3")]
-    for root in vst2_roots:
-        if root and os.path.isdir(root):
-            for dirpath, dirnames, filenames in os.walk(root):
-                if dirpath[len(root):].count(os.sep) > 3:
-                    dirnames[:] = []
-                for f in filenames:
-                    if f.lower().endswith(".dll"):
-                        p = os.path.join(dirpath, f)
-                        if pe_machine(p) in ("x64", None) and looks_like_vst2(p):
-                            found.append((p, "VST2"))
+def _walk_plugins(root, found, info, max_depth=4):
+    """Procura plugins dentro de 'root': VST3 (.vst3) e DLLs de VST2 de 64 bits. Conta o que ignorou (para explicar ao usuário)."""
+    base_depth = root.rstrip("\\/").count(os.sep)
+    for dirpath, dirnames, filenames in os.walk(root):
+        if dirpath.rstrip("\\/").count(os.sep) - base_depth >= max_depth:
+            dirnames[:] = []
+        for d in list(dirnames):
+            if d.lower().endswith(".vst3"):
+                found.append((os.path.join(dirpath, d), "VST3"))
+                dirnames.remove(d)
+        for f in filenames:
+            low = f.lower()
+            p = os.path.join(dirpath, f)
+            if low.endswith(".vst3"):
+                found.append((p, "VST3"))
+            elif low.endswith(".dll"):
+                mach = pe_machine(p)
+                if mach == "x86":
+                    info["x86"] = info.get("x86", 0) + 1                 # plugin de 32 bits: não serve neste programa
+                elif is_vst2_candidate(p):
+                    found.append((p, "VST2"))
+                else:
+                    info["outras"] = info.get("outras", 0) + 1           # DLL de apoio, não é plugin
+
+
+def _dedupe(found):
     seen, out = set(), []
     for p, k in sorted(found, key=lambda t: os.path.basename(t[0]).lower()):
         if p.lower() not in seen:
             seen.add(p.lower())
             out.append((p, k))
     return out
+
+
+def scan_folder(folder):
+    """Lê UMA pasta (e as subpastas) como o RadioCaster: devolve ([(caminho, 'VST2'|'VST3')], info)."""
+    found, info = [], {}
+    if folder and os.path.isdir(folder):
+        _walk_plugins(folder, found, info)
+    return _dedupe(found), info
+
+
+def scan_installed(extra_folders=()):
+    """Plugins nas pastas padrão do Windows + as pastas que o usuário já escolheu. Devolve ([(caminho, tipo)], info)."""
+    pf = os.environ.get("ProgramFiles", r"C:\Program Files")
+    cf = os.environ.get("CommonProgramFiles", r"C:\Program Files\Common Files")
+    la = os.environ.get("LOCALAPPDATA", "")
+    roots = [os.path.join(cf, "VST3"), os.path.join(la, "Programs", "Common", "VST3"),
+             os.path.join(pf, "VSTPlugins"), os.path.join(pf, "Steinberg", "VSTPlugins"), os.path.join(cf, "VST2"),
+             os.path.join(cf, "Steinberg", "VST2"), os.path.join(pf, "VST2")] + list(extra_folders)
+    found, info = [], {}
+    for root in roots:
+        if root and os.path.isdir(root):
+            _walk_plugins(root, found, info)
+    return _dedupe(found), info

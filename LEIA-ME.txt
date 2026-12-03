@@ -31,12 +31,17 @@ No seu próprio computador: clique com o botão direito no instalador > Propried
 > OK (ou, no aviso azul: Mais informações > Executar assim mesmo).
 
 JANELA, TEMAS E STATUS
+- TELA PRINCIPAL: mostra só o essencial — estatísticas, os medidores ENTRADA e SAÍDA, o FADER de entrada logo
+  abaixo deles, os botões Iniciar/Parar todas, a lista de transmissões e o campo "Tocando agora".
+  Cada configuração abre na SUA PRÓPRIA JANELA, pelos botões do alto: Fonte de áudio, Processamento, RDS / Título,
+  Opções, Status e Log. As janelas são independentes: podem ficar várias abertas ao mesmo tempo (ex.: Processamento
+  ao lado da principal) e o programa continua funcionando. Posição e tamanho de cada uma ficam salvos.
 - A janela abre num tamanho que cabe na sua tela e pode ser diminuída ou aumentada por qualquer lado ou
-  canto. Se ficar pequena, o conteúdo ganha barras de rolagem. A aba Opções tem "Restaurar o tamanho padrão
+  canto. Se ficar pequena, o conteúdo ganha barras de rolagem. A janela Opções tem "Restaurar o tamanho padrão
   da janela". O tamanho e a posição ficam salvos.
 - Tema: no canto superior direito há 7 temas de cores (Escuro padrão, Claro, Azul-noite, Esmeralda, Violeta,
   Pôr do sol e Alto contraste). A troca é imediata e fica salva.
-- Aba "Status das transmissões": escolha uma transmissão para ver estado, servidor, formato, hora em que
+- Janela "Status": escolha uma transmissão para ver estado, servidor, formato, hora em que
   iniciou, tempo no ar, hora em que parou, dados enviados, taxa de envio (atual e média, com estimativa de
   MB por hora), ouvintes e pico, reconexões, tentativas, último erro e o histórico de eventos (iniciou,
   conectou, erro, reconectou, parou). Tudo também é gravado em eventos.log (pasta %APPDATA%\MGAEncoder).
@@ -62,23 +67,28 @@ COMO USAR
     desconectar. Trocar servidor, senha, mountpoint ou formato reconecta SÓ aquela transmissão (os ouvintes dela
     têm uma breve interrupção, porque o servidor exige uma nova conexão). Nome/gênero da rádio só mudam
     na próxima conexão.
-- Nível de entrada (fader): na aba "Fonte de áudio" há um fader de mesa de som, com escala em dB (-60 a +30) e
-  medidor do nível de entrada. Se o áudio entra alto demais e estoura, arraste para a esquerda até a luz CLIP
+- Nível de entrada (fader): na tela principal, logo abaixo dos medidores, há um fader de mesa de som, com escala em
+  dB (-60 a +30) e luz CLIP; ele controla o medidor ENTRADA. Se o áudio entra alto demais e estoura, arraste para a esquerda até a luz CLIP
   parar de acender. Duplo clique volta a 0 dB; roda do mouse (depois de clicar) e setas do teclado ajustam fino.
   Vale com as transmissões no ar.
 - Fonte de áudio: ENTRADA (microfone, linha, mesa, "Mixagem estéreo", cabo virtual) ou SAÍDA do computador
   (captura o que está tocando nos alto-falantes, para quando não há áudio entrando). A fonte pode ser trocada
   ao vivo. Se o áudio sumir, o programa envia silêncio e a conexão com o servidor continua aberta.
-- Processamento (aba "Processamento"):
+- Processamento (janela "Processamento", que também tem os medidores ENTRADA/SAÍDA):
   * Predefinições do próprio programa, sem precisar de plugins: Voz clara (locução), Música clara,
     Locução + música (misto), Rádio streaming (volume constante), FM (forte e encorpado), Só proteção
     (limiter) e Neutro. Cada uma combina equalizador, compressor e limitador. Foram ajustadas para um sinal
     de entrada em torno de -18 dBFS: use o "Ganho de entrada" e o medidor para chegar perto disso.
-  * Plugins VST2 (.dll) e VST3 (efeitos: equalizador, compressor, limiter...): botão "Adicionar plugin" ou
-    "Procurar instalados". Eles rodam num PROCESSO SEPARADO: a janela do plugin abre (dois cliques no plugin ou
+  * Plugins VST2 (.dll) e VST3 (efeitos: equalizador, compressor, limiter...): botão "Adicionar plugin",
+    "Procurar instalados" ou "Ler uma pasta de plugins..." (como no RadioCaster: escolha a pasta onde baixou as
+    DLLs e o programa varre ela e as subpastas, mostra todos os plugins de 64 bits e você marca os que quer; a
+    pasta fica lembrada). DLLs de 32 bits e DLLs que não são plugins são ignoradas (com aviso do quanto). Eles rodam num PROCESSO SEPARADO: a janela do plugin abre (dois cliques no plugin ou
     "Abrir janela do plugin") sem travar o programa, dá para ajustar enquanto transmite, os ajustes ficam salvos,
     e se um plugin falhar a transmissão continua e o processo de plugins é reiniciado sozinho. Plugins lentos
     não atrasam o áudio: se demorarem, o áudio passa sem eles por alguns segundos. Só plugins de 64 bits.
+  * Medidores: na tela principal há dois medidores, ENTRADA (depois do fader) e SAÍDA (depois da predefinição e dos
+    plugins). Tudo o que você mexer num plugin ou numa predefinição aparece no medidor SAÍDA na hora, mesmo sem
+    transmitir (com a janela escondida na bandeja e sem transmitir o programa não processa, para poupar CPU).
   * Plugins DSP do Winamp (dsp_*.dll): EXPERIMENTAL; só DLLs de 64 bits (a maioria dos plugins antigos é de
     32 bits e não carrega). Ordem do sinal: fader > predefinição interna > VST2/VST3 > DSP do Winamp.
 - Opções: início automático ao detectar sinal, iniciar as transmissões ao abrir o programa, iniciar com o
@@ -88,7 +98,7 @@ COMO USAR
 - Fechar a janela durante a transmissão mantém o app rodando na bandeja do sistema.
 - Perfis: salvam toda a configuração (transmissões, fonte, processamento, RDS) para trocar com um clique.
 
-RDS / TÍTULO DA MÚSICA (aba "RDS / Título")
+RDS / TÍTULO DA MÚSICA (janela "RDS / Título")
 - Em rádio pela Internet o "RDS" é o título da música enviado ao servidor; aparece nos players,
   apps e diretórios.
 - Fonte: texto digitado, arquivo (.txt, .xml, .json) ou endereço (URL). O app verifica a cada X segundos
@@ -120,7 +130,7 @@ RDS / TÍTULO DA MÚSICA (aba "RDS / Título")
 - "Texto padrão" é também usado quando a fonte está vazia (ex.: o nome da rádio).
 - Por segurança, XML com DOCTYPE/ENTITY é recusado.
 - Shoutcast v1 só aceita caracteres ANSI: símbolos como ♪ viram "?" (Icecast e Shoutcast v2 aceitam tudo).
-- Shoutcast v2: para enviar o título é preciso informar a senha de admin na aba Servidor.
+- Shoutcast v2: para enviar o título é preciso informar a senha de admin na janela da transmissão (botão Editar).
 
 OUVINTES E PICO
 - Icecast: lidos de /status-json.xsl. Shoutcast: lidos de /7.html (precisa estar habilitado no servidor).
