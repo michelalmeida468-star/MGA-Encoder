@@ -6,6 +6,48 @@ from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixma
 from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QWidget
 
 
+# ===== Escala única (em dB) usada pelo fader E pelos medidores: o mesmo número fica na mesma posição horizontal =====
+SCALE_MARKS = (-60, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30)      # mais detalhe perto de 0 dB, como numa mesa de som
+SCALE_LEFT = 22.0
+SCALE_RIGHT_MARGIN = 118.0                                         # reservado ao mostrador do valor
+
+
+def scale_x0():
+    return SCALE_LEFT
+
+
+def scale_x1(width):
+    return max(SCALE_LEFT + 100.0, width - SCALE_RIGHT_MARGIN)
+
+
+def scale_db_to_x(db, width):
+    m = SCALE_MARKS
+    db = max(m[0], min(m[-1], db))
+    x0, x1 = scale_x0(), scale_x1(width)
+    seg = len(m) - 1
+    for i in range(seg):
+        if db <= m[i + 1]:
+            return x0 + ((i + (db - m[i]) / (m[i + 1] - m[i])) / seg) * (x1 - x0)
+    return x1
+
+
+def scale_x_to_db(x, width):
+    m = SCALE_MARKS
+    x0, x1 = scale_x0(), scale_x1(width)
+    f = max(0.0, min(1.0, (x - x0) / (x1 - x0))) * (len(m) - 1)
+    i = min(int(f), len(m) - 2)
+    return m[i] + (f - i) * (m[i + 1] - m[i])
+
+
+# cores vivas dos medidores (estilo LED)
+VU_GREEN, VU_YELLOW, VU_RED = QColor("#00e676"), QColor("#ffea00"), QColor("#ff1744")
+
+
+def zone_color(db):
+    """Verde até -12 dB, amarelo de -12 a -1 dB e vermelho a partir de -1 dB (perto de estourar / estourando)."""
+    return VU_GREEN if db < -12.0 else (VU_YELLOW if db < -1.0 else VU_RED)
+
+
 class Fader(QWidget):
     """Fader horizontal estilo mesa de som, com escala em dB e medidor de nível de entrada embaixo."""
     valueChanged = Signal(float)
@@ -28,30 +70,16 @@ class Fader(QWidget):
 
     # ---------------------------------------------------------------- escala
     def _x0(self):
-        return 22.0
+        return scale_x0()
 
     def _x1(self):
-        return max(self._x0() + 100.0, self.width() - 118.0)
+        return scale_x1(self.width())
 
     def db_to_x(self, db):
-        m = self.MARKS
-        db = max(m[0], min(m[-1], db))
-        seg = len(m) - 1
-        for i in range(len(m) - 1):
-            if db <= m[i + 1]:
-                t = (db - m[i]) / (m[i + 1] - m[i])
-                pos = (i + t) / seg
-                break
-        else:
-            pos = 1.0
-        return self._x0() + pos * (self._x1() - self._x0())
+        return scale_db_to_x(db, self.width())
 
     def x_to_db(self, x):
-        m = self.MARKS
-        pos = max(0.0, min(1.0, (x - self._x0()) / (self._x1() - self._x0())))
-        f = pos * (len(m) - 1)
-        i = min(int(f), len(m) - 2)
-        return m[i] + (f - i) * (m[i + 1] - m[i])
+        return scale_x_to_db(x, self.width())
 
     # ---------------------------------------------------------------- valor
     def value(self):
@@ -244,6 +272,126 @@ class Fader(QWidget):
         p.setFont(self._fonts())
         p.setPen(QColor("white") if clip_on else QColor("#a06a70"))
         p.drawText(led, Qt.AlignCenter, "CLIP")
+
+
+class LevelMeter(QWidget):
+    """Medidores estéreo ENTRADA e SAÍDA em segmentos de LED, com a MESMA escala em dB do fader (de −60 a +30).
+    Acima de 0 dB é a zona de estouro: o medidor mostra quanto passou do limite."""
+    RULER_H, ROW_H, GAP = 16, 9, 1
+    SEG, SEG_GAP = 4, 1
+
+    def __init__(self):
+        super().__init__()
+        self.setMinimumHeight(70)
+        self.il = self.ir = self.l = self.r = -90.0
+        self.hold = [(-90.0, 0.0)] * 4                 # (nível, instante) do marcador de pico de cada barra
+        self.threshold = None
+        self.bg = QColor(38, 42, 52)
+        self._key = None
+
+    def set_levels(self, out_l, out_r, in_l=None, in_r=None):
+        in_l = out_l if in_l is None else in_l
+        in_r = out_r if in_r is None else in_r
+        n = [max(in_l, self.il - 2.0), max(in_r, self.ir - 2.0), max(out_l, self.l - 2.0), max(out_r, self.r - 2.0)]
+        old = [self.il, self.ir, self.l, self.r]
+        now = time.time()
+        for i, v in enumerate((in_l, in_r, out_l, out_r)):          # marcador de pico: sobe na hora, desce depois de 1,5 s
+            hv, ht = self.hold[i]
+            if v >= hv or now - ht > 1.5:
+                self.hold[i] = (v, now) if v >= hv else (max(v, hv - 6.0), now - 1.4)
+        if any(abs(a - b) > 0.4 for a, b in zip(n, old)):
+            self.il, self.ir, self.l, self.r = n
+            self.update()
+
+    def _row_y(self, i):
+        return self.RULER_H + i * (self.ROW_H + self.GAP) + (5 if i >= 2 else 0)
+
+    def _build(self):
+        """Desenha uma vez só a parte fixa (régua, LEDs apagados e acesos) para a repintura ser barata."""
+        dpr = self.devicePixelRatioF()
+        w, h = self.width(), self.height()
+        bx0, bx1 = scale_x0() - 8, scale_x1(w) + 8
+        bw = int(bx1 - bx0)
+        bg = self.bg
+        pal = self.palette()
+        txt = pal.windowText().color()
+        dim_txt = QColor(txt)
+        dim_txt.setAlpha(140)
+
+        def bars(lit):
+            pm = QPixmap(int(bw * dpr), int(self.ROW_H * dpr))
+            pm.setDevicePixelRatio(dpr)
+            pm.fill(bg if not lit else Qt.transparent)
+            p = QPainter(pm)
+            step = self.SEG + self.SEG_GAP
+            for k in range(int(bw // step)):
+                x = k * step
+                col = QColor(zone_color(scale_x_to_db(bx0 + x + self.SEG / 2, w)))
+                if not lit:
+                    col.setAlpha(60)                                  # LED apagado: a cor da zona bem fraquinha
+                p.fillRect(QRectF(x, 0, self.SEG, self.ROW_H), col)
+            p.end()
+            return pm
+        dim, lit = bars(False), bars(True)
+
+        st = QPixmap(int(w * dpr), int(h * dpr))
+        st.setDevicePixelRatio(dpr)
+        st.fill(Qt.transparent)
+        p = QPainter(st)
+        p.setRenderHint(QPainter.Antialiasing)
+        small = QFont(self.font())
+        small.setPointSizeF(max(7.0, self.font().pointSizeF() - 1.5))
+        p.setFont(small)
+        for mk in SCALE_MARKS:                                        # régua em dB (os mesmos números do fader)
+            x = scale_db_to_x(mk, w)
+            zero = (mk == 0)
+            p.setPen(QPen(VU_RED if zero else txt, 2 if zero else 1))
+            p.drawLine(QPointF(x, self.RULER_H - 5), QPointF(x, self.RULER_H - 1))
+            label = "0" if zero else (f"+{mk}" if mk > 0 else f"{mk}".replace("-", "−"))
+            p.setPen(QColor("#ff5c7a") if mk > 0 else (QColor("#ff1744") if zero else txt))
+            p.drawText(QRectF(x - 20, 0, 40, self.RULER_H - 5), Qt.AlignCenter, label)
+        for i, ch in enumerate("LRLR"):
+            y = self._row_y(i)
+            p.drawPixmap(QPointF(bx0, y), dim)
+            p.setPen(dim_txt)
+            p.drawText(QRectF(0, y - 1, 14, self.ROW_H + 2), Qt.AlignCenter, ch)
+        px = scale_x1(w) + 30                                         # legendas à direita
+        p.setPen(dim_txt)
+        p.drawText(QRectF(px, self._row_y(0), 90, 10), Qt.AlignLeft | Qt.AlignVCenter, "ENTRADA")
+        p.drawText(QRectF(px, self._row_y(2), 90, 10), Qt.AlignLeft | Qt.AlignVCenter, "SAÍDA")
+        p.end()
+        self._static, self._lit, self._key = st, lit, (w, h, dpr, self.bg.name(), pal.cacheKey())
+
+    def paintEvent(self, _):
+        w, h = self.width(), self.height()
+        if self._key != (w, h, self.devicePixelRatioF(), self.bg.name(), self.palette().cacheKey()):
+            self._build()
+        p = QPainter(self)
+        p.drawPixmap(0, 0, self._static)
+        bx0 = scale_x0() - 8
+        for i, v in enumerate((self.il, self.ir, self.l, self.r)):     # LEDs acesos até o nível atual
+            y = self._row_y(i)
+            lw = int(scale_db_to_x(v, w) - bx0) if v > -59.5 else 0
+            lw -= lw % (self.SEG + self.SEG_GAP)
+            if lw > 0:
+                p.drawPixmap(QRectF(bx0, y, lw, self.ROW_H), self._lit, QRectF(0, 0, lw, self.ROW_H))
+            hv, _t = self.hold[i]
+            if hv > -59.5:
+                p.fillRect(QRectF(scale_db_to_x(hv, w) - 1, y, 2, self.ROW_H), QColor(255, 255, 255, 235))
+        if self.threshold is not None:                                 # limite do início automático
+            x = scale_db_to_x(self.threshold, w)
+            p.setPen(QPen(QColor(255, 255, 255, 190), 1, Qt.DashLine))
+            p.drawLine(QPointF(x, self.RULER_H), QPointF(x, self._row_y(1) + self.ROW_H))
+        f = QFont(self.font())
+        f.setBold(True)
+        p.setFont(f)
+        px = scale_x1(w) + 30
+        for row, vals in ((0, (self.il, self.ir)), (2, (self.l, self.r))):          # valor numérico do pico
+            v = max(vals)
+            p.setPen(zone_color(v) if v > -59.5 else QColor(150, 150, 150))
+            txt = "−∞" if v <= -59.5 else f"{v:+.1f}".replace("-", "−")
+            p.drawText(QRectF(px, self._row_y(row) + 10, 90, 11), Qt.AlignLeft | Qt.AlignVCenter, f"{txt} dB")
+
 
 
 class WheelGuard(QObject):

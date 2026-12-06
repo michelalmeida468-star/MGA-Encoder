@@ -4,6 +4,8 @@ import json
 import os
 import sys
 import uuid
+
+import secure
 from pathlib import Path
 
 APP = "MGAEncoder"
@@ -91,13 +93,36 @@ DEFAULTS = {
     "rds_separator": "~",
     "rds_interval": 5,
     "rds_fallback": "",
+    # avisos (alertas)
+    "alerts_enabled": False,
+    "alert_grace_s": 30,           # tempo fora do ar antes de avisar
+    "alert_recovered": True,       # avisar também quando voltar
+    "alert_repeat_min": 30,        # lembrete enquanto continuar fora do ar (0 = não repetir)
+    "alert_silence_min": 0,        # avisar se ficar sem áudio por X minutos (0 = desligado)
+    "alert_tray": True,
+    "alert_email": False,
+    "smtp_provider": "Outro (preencha os campos abaixo)",
+    "smtp_host": "",
+    "smtp_port": 465,
+    "smtp_security": "ssl",        # ssl | starttls | none
+    "smtp_user": "",
+    "smtp_pass": "",
+    "mail_from": "",
+    "mail_to": "",
+    "alert_tg": False,
+    "tg_token": "",
+    "tg_chat": "",
     # estatísticas
     "peak_listeners": 0,
 }
 
 # não entram nos perfis
 NON_PROFILE = {"start_with_windows", "start_minimized", "peak_listeners", "minimize_to_tray", "connect_on_open",
-               "theme", "window_geometry", "light_mode", "splitter_sizes", "plugin_folders", "page_geoms"}
+               "theme", "window_geometry", "light_mode", "splitter_sizes", "plugin_folders", "page_geoms"} | {
+    "alerts_enabled", "alert_grace_s", "alert_recovered", "alert_repeat_min", "alert_silence_min", "alert_tray",
+    "alert_email", "smtp_provider", "smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_pass", "mail_from",
+    "mail_to", "alert_tg", "tg_token", "tg_chat"}
+SECRET_KEYS = ("smtp_pass", "tg_token")        # guardados protegidos pelo Windows (DPAPI)
 
 
 def new_destination(existing=None, **over):
@@ -142,6 +167,8 @@ class Settings:
             if cur.get("rds_json_field") and not self.data.get("rds_template"):
                 self.data["rds_template"] = cur["rds_json_field"]          # migração de versões anteriores
             self.profiles = raw.get("profiles", {})
+            for k in SECRET_KEYS:
+                self.data[k] = secure.unprotect(self.data.get(k, ""))
             self.data["destinations"] = [self._complete(d) for d in self.data.get("destinations", [])]
             if not self.data["destinations"] and "host" in cur:            # versão de servidor único
                 self.data["destinations"] = [self._from_legacy(cur)]
@@ -169,7 +196,10 @@ class Settings:
     def save(self):
         try:
             tmp = self.path.with_suffix(".tmp")
-            tmp.write_text(json.dumps({"current": self.data, "profiles": self.profiles},
+            cur = dict(self.data)
+            for k in SECRET_KEYS:
+                cur[k] = secure.protect(cur.get(k, ""))
+            tmp.write_text(json.dumps({"current": cur, "profiles": self.profiles},
                                       ensure_ascii=False, indent=2), encoding="utf-8")
             tmp.replace(self.path)
         except Exception:

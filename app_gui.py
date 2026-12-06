@@ -16,14 +16,16 @@ from PySide6.QtWidgets import (
     QRadioButton, QScrollArea, QSplitter, QSpinBox, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
+import alerts
 import dsp
 import rds
 import themes
-from widgets import Fader, WheelGuard
+from version import AUTHOR, __version__
+from widgets import Fader, LevelMeter, WheelGuard
 import vstchain
 import winamp_dsp
 from engine import list_input_devices, list_output_devices, loopback_available
-from settings import (CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
+from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
                       set_windows_startup)
 
 SERVER_TYPES = [("Icecast 2 (2.4 ou superior)", "icecast"), ("Shoutcast v1", "shoutcast1"),
@@ -63,53 +65,6 @@ def validate_dest(c):
     if c["server_type"] != "icecast" and c["format"] in ("vorbis", "opus"):
         return "Shoutcast aceita apenas MP3 e AAC. Escolha outro formato ou use Icecast."
     return None
-
-
-class LevelMeter(QWidget):
-    """Medidor estéreo duplo: ENTRADA (depois do fader) e SAÍDA (depois da predefinição e dos plugins)."""
-
-    def __init__(self):
-        super().__init__()
-        self.setMinimumHeight(54)
-        self.il = self.ir = self.l = self.r = -90.0
-        self.threshold = None
-        self.bg = QColor(38, 42, 52)
-
-    def set_levels(self, out_l, out_r, in_l=None, in_r=None):
-        in_l = out_l if in_l is None else in_l
-        in_r = out_r if in_r is None else in_r
-        n = [max(out_l, self.l - 2.0), max(out_r, self.r - 2.0), max(in_l, self.il - 2.0), max(in_r, self.ir - 2.0)]
-        old = [self.l, self.r, self.il, self.ir]
-        if any(abs(a - b) > 0.4 for a, b in zip(n, old)):
-            self.l, self.r, self.il, self.ir = n
-            self.update()
-
-    def paintEvent(self, _):
-        p = QPainter(self)
-        w, h = self.width(), self.height()
-        lab = 58
-        bw = max(10, w - lab)
-        bh = (h - 9) // 4
-        grad = QLinearGradient(lab, 0, w, 0)
-        grad.setColorAt(0.0, QColor(0, 200, 80))
-        grad.setColorAt(0.75, QColor(230, 200, 0))
-        grad.setColorAt(1.0, QColor(230, 40, 40))
-        f = QFont(self.font())
-        f.setPointSizeF(max(7.0, f.pointSizeF() - 1.5))
-        p.setFont(f)
-        rows = ((self.il, 0), (self.ir, 1), (self.l, 2), (self.r, 3))
-        for v, i in rows:
-            y = 2 + i * (bh + 1) + (4 if i >= 2 else 0)
-            p.fillRect(lab, y, bw, bh, self.bg)
-            frac = max(0.0, min(1.0, (v + 60.0) / 60.0))
-            p.fillRect(lab, y, int(bw * frac), bh, QBrush(grad))
-        p.setPen(self.palette().windowText().color())
-        p.drawText(QRect(0, 2, lab - 4, 2 * bh), Qt.AlignRight | Qt.AlignVCenter, "ENTRADA")
-        p.drawText(QRect(0, 2 + 2 * (bh + 1) + 4, lab - 4, 2 * bh), Qt.AlignRight | Qt.AlignVCenter, "SAÍDA")
-        if self.threshold is not None:
-            x = lab + int(bw * max(0.0, min(1.0, (self.threshold + 60.0) / 60.0)))
-            p.setPen(QColor(255, 255, 255, 170))
-            p.drawLine(x, 0, x, 2 * (bh + 1) + 2)
 
 
 # =============================================================================== diálogo de transmissão
@@ -297,7 +252,7 @@ class MainWindow(QMainWindow):
         self._cpu_prev = (time.process_time(), time.time())
         self._ev_shown = (None, -1)
         self.theme = themes.get(self.cfg.get("theme"))
-        self.setWindowTitle("MGA Encoder")
+        self.setWindowTitle(f"MGA Encoder {__version__}")
         self.setMinimumSize(620, 400)               # pequeno de propósito: dá para diminuir em qualquer lado
         self._build_ui()
         self._build_tray()
@@ -308,6 +263,7 @@ class MainWindow(QMainWindow):
         self._apply_dsp()
         self._apply_source()
         self._restore_geometry()
+        self.alerts = alerts.AlertManager(self.engine, lambda: self.cfg, self._tray_alert, self._log_line)
         self.lb_cpu = QLabel("")
         self.lb_cpu.setObjectName("hint")
         self.statusBar().addPermanentWidget(self.lb_cpu)
@@ -347,13 +303,16 @@ class MainWindow(QMainWindow):
             self.cb_theme.addItem(name)
         self.cb_theme.activated.connect(lambda _: self._theme_chosen())
         pr.addWidget(self.cb_theme)
+        bl_ = QPushButton("Sobre")
+        bl_.clicked.connect(lambda: self.open_page("about"))
+        pr.addWidget(bl_)
         v.addLayout(pr)
 
         # botões que abrem as janelas de configuração
         sr = QHBoxLayout()
         self._page_buttons = {}
         for key, text in (("source", "Fonte de áudio"), ("proc", "Processamento"), ("rds", "RDS / Título"),
-                          ("opts", "Opções"), ("status", "Status"), ("log", "Log")):
+                          ("alerts", "Alertas"), ("opts", "Opções"), ("status", "Status"), ("log", "Log")):
             btn = QPushButton(text)
             btn.setMinimumHeight(30)
             btn.clicked.connect(lambda _=False, k=key: self.open_page(k))
@@ -465,6 +424,8 @@ class MainWindow(QMainWindow):
         specs = (("source", "Fonte de áudio", self._build_source_tab(), (660, 440)),
                  ("proc", "Processamento — predefinições e plugins", self._build_proc_tab(), (800, 760)),
                  ("rds", "RDS / Título da música", self._build_rds_tab(), (800, 600)),
+                 ("alerts", "Alertas — avisar quando a transmissão cair", self._build_alerts_tab(), (780, 800)),
+                 ("about", "Sobre o MGA Encoder", self._build_about_tab(), (680, 520)),
                  ("opts", "Opções", self._build_options_tab(), (700, 580)),
                  ("status", "Status das transmissões", self._build_status_tab(), (780, 680)),
                  ("log", "Log", self.log, (800, 500)))
@@ -502,6 +463,7 @@ class MainWindow(QMainWindow):
         dlg.activateWindow()
         if key == "status":
             self._update_status(force=True)
+
 
     @staticmethod
     def _scrolled(page):
@@ -927,6 +889,187 @@ class MainWindow(QMainWindow):
         finally:
             QApplication.restoreOverrideCursor()
 
+    # ---------------------------------------------------------------- alertas
+    SMTP_SEC = (("SSL (porta 465)", "ssl"), ("STARTTLS (porta 587)", "starttls"), ("Nenhuma (não recomendado)", "none"))
+
+    def _build_alerts_tab(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        top = QGroupBox("Quando avisar")
+        f = QFormLayout(top)
+        self.chk_al_on = QCheckBox("Ativar os avisos")
+        self.sp_al_grace = QSpinBox()
+        self.sp_al_grace.setRange(5, 600)
+        self.sp_al_grace.setSuffix(" s")
+        self.chk_al_rec = QCheckBox("Avisar também quando a transmissão voltar ao ar")
+        self.sp_al_rep = QSpinBox()
+        self.sp_al_rep.setRange(0, 240)
+        self.sp_al_rep.setSuffix(" min   (0 = não repetir)")
+        self.sp_al_sil = QSpinBox()
+        self.sp_al_sil.setRange(0, 120)
+        self.sp_al_sil.setSuffix(" min   (0 = desligado)")
+        self.chk_al_tray = QCheckBox("Mostrar um aviso na tela do Windows (balão ao lado do relógio)")
+        f.addRow(self.chk_al_on)
+        f.addRow("Avisar se ficar fora do ar por", self.sp_al_grace)
+        f.addRow(self.chk_al_rec)
+        f.addRow("Repetir o lembrete a cada", self.sp_al_rep)
+        f.addRow("Avisar se ficar sem áudio por", self.sp_al_sil)
+        f.addRow(self.chk_al_tray)
+        h = QLabel("Se você parar a transmissão manualmente, nenhum aviso é enviado. O aviso só sai se a transmissão "
+                   "iniciada ficar sem conexão com o servidor além do tempo escolhido.")
+        h.setObjectName("hint")
+        h.setWordWrap(True)
+        f.addRow(h)
+        v.addWidget(top)
+
+        mail = QGroupBox("Avisar por e-mail")
+        fm = QFormLayout(mail)
+        self.chk_al_mail = QCheckBox("Enviar e-mail")
+        self.cb_smtp = QComboBox()
+        for name, *_ in alerts.SMTP_PRESETS:
+            self.cb_smtp.addItem(name)
+        self.cb_smtp.activated.connect(self._smtp_preset)
+        self.e_smtp_host = QLineEdit()
+        self.sp_smtp_port = QSpinBox()
+        self.sp_smtp_port.setRange(1, 65535)
+        self.cb_smtp_sec = QComboBox()
+        for t, d in self.SMTP_SEC:
+            self.cb_smtp_sec.addItem(t, d)
+        self.e_smtp_user = QLineEdit()
+        self.e_smtp_user.setPlaceholderText("normalmente o seu e-mail")
+        self.e_smtp_pass = QLineEdit()
+        self.e_smtp_pass.setEchoMode(QLineEdit.Password)
+        self.e_mail_from = QLineEdit()
+        self.e_mail_from.setPlaceholderText("opcional – se vazio usa o usuário")
+        self.e_mail_to = QLineEdit()
+        self.e_mail_to.setPlaceholderText("quem vai receber; separe vários com vírgula")
+        for label, wd in (("", self.chk_al_mail), ("Provedor", self.cb_smtp), ("Servidor (SMTP)", self.e_smtp_host),
+                          ("Porta", self.sp_smtp_port), ("Segurança", self.cb_smtp_sec), ("Usuário", self.e_smtp_user),
+                          ("Senha", self.e_smtp_pass), ("De", self.e_mail_from), ("Para", self.e_mail_to)):
+            fm.addRow(label, wd) if label else fm.addRow(wd)
+        hm = QLabel("No Gmail é preciso criar uma “senha de app” na sua conta Google e usá-la aqui (a senha normal não "
+                    "funciona). A senha fica guardada protegida pelo Windows, só para o seu usuário neste computador.")
+        hm.setObjectName("hint")
+        hm.setWordWrap(True)
+        fm.addRow(hm)
+        v.addWidget(mail)
+
+        tg = QGroupBox("Avisar pelo Telegram (opcional)")
+        ft = QFormLayout(tg)
+        self.chk_al_tg = QCheckBox("Enviar mensagem no Telegram")
+        self.e_tg_token = QLineEdit()
+        self.e_tg_token.setEchoMode(QLineEdit.Password)
+        self.e_tg_token.setPlaceholderText("token do seu bot (criado com o @BotFather)")
+        self.e_tg_chat = QLineEdit()
+        self.e_tg_chat.setPlaceholderText("ID do chat que vai receber")
+        ft.addRow(self.chk_al_tg)
+        ft.addRow("Token do bot", self.e_tg_token)
+        ft.addRow("ID do chat", self.e_tg_chat)
+        v.addWidget(tg)
+
+        row = QHBoxLayout()
+        bt = QPushButton("Enviar aviso de teste")
+        bt.clicked.connect(self._alerts_test)
+        row.addWidget(bt)
+        row.addStretch()
+        v.addLayout(row)
+        self.lb_al_res = QLabel("")
+        self.lb_al_res.setWordWrap(True)
+        v.addWidget(self.lb_al_res)
+        v.addStretch()
+        for wdg, sig in ((self.chk_al_on, "toggled"), (self.chk_al_rec, "toggled"), (self.chk_al_tray, "toggled"),
+                         (self.chk_al_mail, "toggled"), (self.chk_al_tg, "toggled"), (self.sp_al_grace, "valueChanged"),
+                         (self.sp_al_rep, "valueChanged"), (self.sp_al_sil, "valueChanged"), (self.sp_smtp_port, "valueChanged"),
+                         (self.cb_smtp_sec, "currentIndexChanged"), (self.e_smtp_host, "textChanged"),
+                         (self.e_smtp_user, "textChanged"), (self.e_smtp_pass, "textChanged"), (self.e_mail_from, "textChanged"),
+                         (self.e_mail_to, "textChanged"), (self.e_tg_token, "textChanged"), (self.e_tg_chat, "textChanged")):
+            getattr(wdg, sig).connect(self._read_alerts)
+        return w
+
+    def _smtp_preset(self, idx):
+        _name, host, port, sec = alerts.SMTP_PRESETS[idx]
+        if host:
+            self.e_smtp_host.setText(host)
+        self.sp_smtp_port.setValue(port)
+        self.cb_smtp_sec.setCurrentIndex(max(0, self.cb_smtp_sec.findData(sec)))
+        self._read_alerts()
+
+    def _read_alerts(self, *_):
+        if self._loading:
+            return
+        self.cfg.update(
+            alerts_enabled=self.chk_al_on.isChecked(), alert_grace_s=self.sp_al_grace.value(),
+            alert_recovered=self.chk_al_rec.isChecked(), alert_repeat_min=self.sp_al_rep.value(),
+            alert_silence_min=self.sp_al_sil.value(), alert_tray=self.chk_al_tray.isChecked(),
+            alert_email=self.chk_al_mail.isChecked(), smtp_provider=self.cb_smtp.currentText(),
+            smtp_host=self.e_smtp_host.text().strip(), smtp_port=self.sp_smtp_port.value(),
+            smtp_security=self.cb_smtp_sec.currentData(), smtp_user=self.e_smtp_user.text().strip(),
+            smtp_pass=self.e_smtp_pass.text(), mail_from=self.e_mail_from.text().strip(), mail_to=self.e_mail_to.text().strip(),
+            alert_tg=self.chk_al_tg.isChecked(), tg_token=self.e_tg_token.text().strip(), tg_chat=self.e_tg_chat.text().strip())
+
+    def _write_alerts(self):
+        c = self.cfg
+        self.chk_al_on.setChecked(bool(c["alerts_enabled"]))
+        self.sp_al_grace.setValue(int(c["alert_grace_s"]))
+        self.chk_al_rec.setChecked(bool(c["alert_recovered"]))
+        self.sp_al_rep.setValue(int(c["alert_repeat_min"]))
+        self.sp_al_sil.setValue(int(c["alert_silence_min"]))
+        self.chk_al_tray.setChecked(bool(c["alert_tray"]))
+        self.chk_al_mail.setChecked(bool(c["alert_email"]))
+        self.cb_smtp.setCurrentIndex(max(0, self.cb_smtp.findText(c["smtp_provider"])))
+        self.e_smtp_host.setText(c["smtp_host"])
+        self.sp_smtp_port.setValue(int(c["smtp_port"]))
+        self.cb_smtp_sec.setCurrentIndex(max(0, self.cb_smtp_sec.findData(c["smtp_security"])))
+        self.e_smtp_user.setText(c["smtp_user"])
+        self.e_smtp_pass.setText(c["smtp_pass"])
+        self.e_mail_from.setText(c["mail_from"])
+        self.e_mail_to.setText(c["mail_to"])
+        self.chk_al_tg.setChecked(bool(c["alert_tg"]))
+        self.e_tg_token.setText(c["tg_token"])
+        self.e_tg_chat.setText(c["tg_chat"])
+
+    def _alerts_test(self):
+        self._read_alerts()
+        self.lb_al_res.setText("Enviando o aviso de teste…")
+
+        def done(res):
+            if isinstance(res, Exception):
+                return self.lb_al_res.setText(f"Erro: {res}")
+            if not res:
+                return self.lb_al_res.setText("Nenhum canal ligado. Marque “Enviar e-mail” e/ou “Telegram”.")
+            ok = [f"<span style='color:{self.theme['good']}'>✔ {k}: {v[1]}</span>" if v[0] else
+                  f"<span style='color:{self.theme['bad']}'>✘ {k}: {v[1]}</span>" for k, v in res.items()]
+            self.lb_al_res.setText("<br>".join(ok))
+        self._run_bg(self.alerts.test, done)
+
+    # ---------------------------------------------------------------- sobre
+    def _build_about_tab(self):
+        w = QWidget()
+        v = QVBoxLayout(w)
+        t = QLabel(f"<h2>MGA Encoder {__version__}</h2>Desenvolvido por <b>{AUTHOR}</b>.<br><br>"
+                   "Programa de <b>uso livre</b>: você pode instalar, usar, copiar e compartilhar gratuitamente.")
+        t.setWordWrap(True)
+        v.addWidget(t)
+        box = QGroupBox("Componentes de terceiros usados neste programa")
+        bl = QVBoxLayout(box)
+        c = QLabel("• <b>FFmpeg</b> — codificação de áudio (ffmpeg.org)<br>"
+                   "• <b>pedalboard</b> (Spotify) — efeitos de áudio e plugins VST3 (licença GPL-3.0)<br>"
+                   "• <b>Qt / PySide6</b> — interface (licença LGPL)<br>"
+                   "• <b>sounddevice / PortAudio</b> — captura de áudio<br>"
+                   "• <b>PyAudioWPatch</b> — captura da saída (alto-falantes), quando disponível<br>"
+                   "• <b>NumPy</b> — cálculo de áudio<br><br>"
+                   "Plugins VST/VST2/VST3 são marcas e propriedade de seus respectivos donos. As predefinições de áudio "
+                   "são inspiradas em estilos conhecidos de processadores, mas não são cópias desses produtos.")
+        c.setWordWrap(True)
+        c.setObjectName("hint")
+        bl.addWidget(c)
+        v.addWidget(box)
+        f = QLabel("Os eventos e as configurações ficam em %APPDATA%\\MGAEncoder.")
+        f.setObjectName("hint")
+        v.addWidget(f)
+        v.addStretch()
+        return w
+
     # ---------------------------------------------------------------- opções
     def _build_options_tab(self):
         w = QWidget()
@@ -1029,12 +1172,14 @@ class MainWindow(QMainWindow):
         self.sp_rds_int.setValue(int(c["rds_interval"]))
         self.e_rds_fb.setText(c["rds_fallback"])
         self.lb_prog_hint.setText(rds.PROGRAMS[self.cb_prog.currentIndex()][3])
+        self._write_alerts()
         self._loading = False
         self.engine.meta_cfg["manual"] = c["now_playing"]
         self._rds_mode_changed()
         self._apply_auto()
 
     def read_ui(self):
+        self._read_alerts()
         c = self.cfg
         c.update(
             theme=self.cb_theme.currentText(),
@@ -1392,6 +1537,7 @@ class MainWindow(QMainWindow):
                 self._ed_prev = ed
                 if visible:
                     self._vst_refresh(select=self.vst_list.currentRow())
+        self.alerts.check()
         run = [d for d in e.dests.values() if d.running]
         live = [d for d in run if d.connected]
         total = sum(d.listeners for d in run if d.listeners is not None)
@@ -1466,6 +1612,9 @@ class MainWindow(QMainWindow):
             pct = (pt - self._cpu_prev[0]) / (now - self._cpu_prev[1]) * 100
             self._cpu_prev = (pt, now)
             self.lb_cpu.setText(f"CPU do programa: {pct:.0f}% de um núcleo")
+
+    def _tray_alert(self, title, body):
+        self.tray.showMessage(title, body, QSystemTrayIcon.Warning, 10000)
 
     def _log_line(self, text):
         if self._ui_visible():

@@ -4,14 +4,18 @@
 ; Autor (aparece na página "Sobre" do instalador)
 #define AutorNome "Michel Gomes"
 
-#ifndef AppVersion
-  #define AppVersion "1.0.0"
+; Versão do programa (mantenha igual a version.py). Ignora o valor enviado pelo GitHub para a versão ficar fixa.
+#ifdef AppVersion
+  #undef AppVersion
 #endif
+#define AppVersion "2.0.0"
 
 [Setup]
 AppId={{30F6AC73-FD20-4A40-883A-F4EB231DEC4A}
 AppName=MGA Encoder
 AppVersion={#AppVersion}
+VersionInfoVersion={#AppVersion}.0
+VersionInfoProductName=MGA Encoder
 AppPublisher={#AutorNome}
 DefaultDirName={autopf}\MGA Encoder
 DefaultGroupName=MGA Encoder

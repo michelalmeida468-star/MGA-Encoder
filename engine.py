@@ -179,6 +179,7 @@ class Destination:
         self.last_error = None
         self.last_error_t = None
         self.connected_since = None
+        self.disconnected_at = None          # instante em que ficou sem conexão (usado pelos avisos)
         self.stopped_at = None
         self._had_connection = False
         self._last_conn_err = (None, 0.0)
@@ -213,6 +214,7 @@ class Destination:
         self._had_connection = False
         self._last_conn_err = (None, 0.0)
         self.status = "Conectando ao servidor..."
+        self.disconnected_at = time.time()
         self.running = True
         self.event("info", "Iniciada")
         self._threads = [threading.Thread(target=self._sender, args=(self._stop,), daemon=True),
@@ -349,6 +351,7 @@ class Destination:
                 self._sock = sock
                 self.connected = True
                 self.connected_since = time.time()
+                self.disconnected_at = None
                 self.status = "No ar"
                 self._last_sent = None
                 self._last_conn_err = (None, 0.0)
@@ -368,6 +371,7 @@ class Destination:
                 sock = None
                 self.connected = False
                 self.connected_since = None
+                self.disconnected_at = time.time()
                 self.listeners = None
                 self.status = "Conexão perdida. Reconectando…"
                 next_try, need_restart = time.time() + 2, ogg

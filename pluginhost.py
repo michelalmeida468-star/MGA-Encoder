@@ -36,6 +36,14 @@ def read_frame(sock):
     return typ, (recv_exact(sock, n) if n else b"")
 
 
+def fit_window(win, w, h):
+    """O plugin informa o tamanho da janela em pixels REAIS da tela; o Qt trabalha em pixels lógicos, que mudam com a
+    escala do Windows (125%, 133%, 150%...). Dividir pela escala deixa a janela exatamente do tamanho do plugin,
+    sem sobra em branco nem corte. O tamanho é fixo: acompanha só o que o próprio plugin pedir."""
+    dpr = win.devicePixelRatioF() or 1.0
+    win.setFixedSize(max(1, int(round(w / dpr))), max(1, int(round(h / dpr))))
+
+
 class _Host:
     def __init__(self, sock, use_qt):
         self.sock, self.use_qt = sock, use_qt
@@ -153,7 +161,7 @@ class _Host:
     def _resize(self, pid, w, h):
         win = self.windows.get(pid)
         if win is not None and self.use_qt:
-            win.resize(int(w), int(h))
+            fit_window(win, int(w), int(h))
 
     def _open_editor(self, pid):
         ent = self.entries[pid]
@@ -188,12 +196,12 @@ class _Host:
         w = Win()
         w.setWindowTitle(f"{ent['name']} — MGA Encoder")
         size = pl.editor_rect() or (640, 400)
-        w.resize(*size)
+        fit_window(w, *size)
         w.show()
         self.windows[pid] = w
         got = pl.open_editor(int(w.winId()))
-        if got:
-            w.resize(*got)
+        if got:                                              # alguns plugins só informam o tamanho depois de abrir
+            fit_window(w, *got)
         self.event(ev="editor_opened", id=pid)
 
     # ---------------------------------------------------------------- comandos (thread principal)

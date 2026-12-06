@@ -1,5 +1,25 @@
-MGA ENCODER - encoder de rádio na Internet para Windows
+MGA ENCODER 2.0 - encoder de rádio na Internet para Windows (uso livre)
 =========================================================
+
+NOVIDADES DA VERSÃO 2.0
+- Janela do plugin (VST2/VST3) abre exatamente do tamanho do plugin, em qualquer escala do Windows (125%, 133%, 150%...).
+- 18 predefinições de áudio (11 novas de rádio moderno: Pop FM, Urbano/Funk, Sertanejo/Pagode, Rock, Gospel, Notícias/
+  Talk, Natural (estilo Breakaway), Denso e moderno (estilo Stereo Tool), Clássico/Jazz/MPB, AM/Comunitária e Noturno).
+  São inspiradas no estilo de processadores conhecidos (Omnia, Orban, Breakaway, Stereo Tool) usando blocos próprios do
+  programa: equalização, compressão em estágios, realce de graves/brilho e limitador. NÃO copiam esses produtos nem
+  substituem um processador multibanda profissional.
+- 19 temas de cores (todos testados quanto ao contraste/legibilidade).
+- ALERTAS (botão "Alertas"): avisa quando uma transmissão iniciada cair (e quando voltar) por balão do Windows, e-mail
+  e/ou Telegram. Escolha depois de quantos segundos fora do ar avisar, se repete o lembrete, e opcionalmente avisa
+  quando ficar sem áudio. Parar manualmente nunca gera aviso. A senha do e-mail e o token do Telegram ficam guardados
+  protegidos pelo Windows (DPAPI). No Gmail use uma "senha de app".
+- Janela "Sobre": versão 2.0.0, autor e componentes de terceiros.
+
+USO LIVRE
+- O MGA Encoder é de uso livre: pode ser instalado, usado, copiado e compartilhado gratuitamente. Não há licença, teste
+  limitado nem trava. A janela "Sobre" mostra a versão, o autor e os componentes de terceiros usados.
+- O programa usa a biblioteca pedalboard (GPL-3.0) e o FFmpeg (versão GPL). Ao distribuir o programa a outras pessoas,
+  mantenha o aviso desses componentes (a janela "Sobre" já os lista) e, se solicitado, forneça o código-fonte.
 
 INSTALADOR DO WINDOWS
 (O nome do autor da página "Sobre" do instalador está na linha 5 do installer.iss.)
@@ -86,8 +106,10 @@ COMO USAR
     "Abrir janela do plugin") sem travar o programa, dá para ajustar enquanto transmite, os ajustes ficam salvos,
     e se um plugin falhar a transmissão continua e o processo de plugins é reiniciado sozinho. Plugins lentos
     não atrasam o áudio: se demorarem, o áudio passa sem eles por alguns segundos. Só plugins de 64 bits.
-  * Medidores: na tela principal há dois medidores, ENTRADA (depois do fader) e SAÍDA (depois da predefinição e dos
-    plugins). Tudo o que você mexer num plugin ou numa predefinição aparece no medidor SAÍDA na hora, mesmo sem
+  * Medidores (VU em LED, estéreo L/R): na tela principal há dois medidores, ENTRADA (depois do fader) e SAÍDA (depois da
+    predefinição e dos plugins). Usam a MESMA escala em dB do fader (−60 a +30), na mesma posição: o número do VU e o do
+    fader são os mesmos. Cores: verde até −12 dB, amarelo de −12 a −1 dB, vermelho a partir de −1 dB (a faixa acima de 0 mostra
+    quanto o sinal passou do limite). Um traço branco marca o pico recente e o valor numérico aparece ao lado. Tudo o que você mexer num plugin ou numa predefinição aparece no medidor SAÍDA na hora, mesmo sem
     transmitir (com a janela escondida na bandeja e sem transmitir o programa não processa, para poupar CPU).
   * Plugins DSP do Winamp (dsp_*.dll): EXPERIMENTAL; só DLLs de 64 bits (a maioria dos plugins antigos é de
     32 bits e não carrega). Ordem do sinal: fader > predefinição interna > VST2/VST3 > DSP do Winamp.
