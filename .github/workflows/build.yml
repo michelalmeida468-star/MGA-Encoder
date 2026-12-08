@@ -30,14 +30,127 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Baixar FFmpeg
+      - name: Baixar FFmpeg (com tentativas e fonte alternativa)
         shell: pwsh
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
+          $ErrorActionPreference = 'Stop'
           $ProgressPreference = 'SilentlyContinue'
-          Invoke-WebRequest 'https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip' -OutFile ffmpeg.zip
-          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp -Force
-          Get-ChildItem ffmpeg_tmp -Recurse -Filter ffmpeg.exe | Select-Object -First 1 | Copy-Item -Destination .\ffmpeg.exe
-          if (-not (Test-Path .\ffmpeg.exe)) { throw "ffmpeg.exe não encontrado" }
+
+          function Test-FFmpegZip {
+            param([string]$Path)
+
+            if (-not (Test-Path $Path)) {
+              throw "O arquivo ZIP não foi criado."
+            }
+            if ((Get-Item $Path).Length -lt 1MB) {
+              throw "O arquivo baixado está vazio ou pequeno demais."
+            }
+
+            $archive = [System.IO.Compression.ZipFile]::OpenRead((Resolve-Path $Path).Path)
+            try {
+              $entry = $archive.Entries |
+                Where-Object { $_.FullName -match '(^|/)bin/ffmpeg\.exe$' } |
+                Select-Object -First 1
+              if (-not $entry) {
+                throw "O ZIP não contém bin/ffmpeg.exe."
+              }
+            }
+            finally {
+              $archive.Dispose()
+            }
+          }
+
+          function Download-And-Validate {
+            param([string]$Url, [string]$Output)
+
+            for ($attempt = 1; $attempt -le 3; $attempt++) {
+              try {
+                Write-Host "Download: tentativa $attempt de 3"
+                if (Test-Path $Output) { Remove-Item $Output -Force }
+
+                Invoke-WebRequest -Uri $Url -OutFile $Output -TimeoutSec 600 `
+                  -Headers @{ "User-Agent" = "MGAEncoder-GitHubActions" }
+
+                Test-FFmpegZip -Path $Output
+                Write-Host "Pacote FFmpeg baixado e validado."
+                return
+              }
+              catch {
+                Write-Warning "Tentativa ${attempt} falhou: $($_.Exception.Message)"
+                if (Test-Path $Output) { Remove-Item $Output -Force }
+                if ($attempt -lt 3) { Start-Sleep -Seconds (10 * $attempt) }
+              }
+            }
+            throw "Não foi possível baixar um pacote FFmpeg válido após três tentativas."
+          }
+
+          $zipPath = ".\ffmpeg.zip"
+          $downloaded = $false
+
+          # Fonte principal: Gyan.dev
+          try {
+            Write-Host "Tentando baixar o FFmpeg pela fonte principal (Gyan.dev)..."
+            Download-And-Validate `
+              -Url "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" `
+              -Output $zipPath
+            $downloaded = $true
+          }
+          catch {
+            Write-Warning "Gyan.dev não respondeu corretamente. Será usada a fonte alternativa."
+          }
+
+          # Fonte alternativa: builds estáticos para Windows publicados no GitHub.
+          if (-not $downloaded) {
+            Write-Host "Consultando a versão estável disponível no repositório FFmpeg-Builds..."
+
+            $headers = @{
+              "Accept" = "application/vnd.github+json"
+              "User-Agent" = "MGAEncoder-GitHubActions"
+              "X-GitHub-Api-Version" = "2022-11-28"
+              "Authorization" = "Bearer $env:GITHUB_TOKEN"
+            }
+
+            $release = Invoke-RestMethod `
+              -Uri "https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/tags/latest" `
+              -Headers $headers -TimeoutSec 60
+
+            $asset = $release.assets |
+              Where-Object { $_.name -match '^ffmpeg-n\d+\.\d+-latest-win64-gpl-\d+\.\d+\.zip$' } |
+              Select-Object -First 1
+
+            if (-not $asset) {
+              throw "A fonte alternativa não publicou o ZIP estável esperado para Windows x64."
+            }
+
+            Write-Host "Pacote alternativo selecionado: $($asset.name)"
+            Download-And-Validate -Url $asset.browser_download_url -Output $zipPath
+          }
+
+          # Extrai o executável para a pasta raiz do projeto.
+          if (Test-Path ".\ffmpeg_tmp") {
+            Remove-Item ".\ffmpeg_tmp" -Recurse -Force
+          }
+          Expand-Archive -Path $zipPath -DestinationPath ".\ffmpeg_tmp" -Force
+
+          $ffmpeg = Get-ChildItem ".\ffmpeg_tmp" -Recurse -Filter "ffmpeg.exe" |
+            Select-Object -First 1
+
+          if (-not $ffmpeg) {
+            throw "ffmpeg.exe não foi encontrado depois da extração."
+          }
+
+          Copy-Item $ffmpeg.FullName ".\ffmpeg.exe" -Force
+          if (-not (Test-Path ".\ffmpeg.exe")) {
+            throw "Não foi possível preparar ffmpeg.exe."
+          }
+
+          & ".\ffmpeg.exe" -version
+          if ($LASTEXITCODE -ne 0) {
+            throw "O FFmpeg foi encontrado, mas não conseguiu iniciar."
+          }
+          Write-Host "FFmpeg pronto para a compilação do MGA Encoder."
 
       - name: Instalar captura da saída (opcional)
         continue-on-error: true
