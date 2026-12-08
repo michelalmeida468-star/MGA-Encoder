@@ -12,7 +12,7 @@ SCALE_MARKS = (-60, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30)
 # fica compacta, evitando que a zona vermelha ocupe uma área exagerada.
 SCALE_POSITIONS = (0.00, 0.18, 0.32, 0.48, 0.66, 0.76, 0.84, 0.89, 0.93, 0.97, 1.00)
 SCALE_LEFT = 22.0
-SCALE_RIGHT_MARGIN = 118.0                                         # reservado ao mostrador do valor
+SCALE_RIGHT_MARGIN = 126.0                                         # reservado ao mostrador do valor e rótulos
 
 
 def scale_x0():
@@ -20,7 +20,7 @@ def scale_x0():
 
 
 def scale_x1(width):
-    return max(SCALE_LEFT + 100.0, width - SCALE_RIGHT_MARGIN)
+    return max(SCALE_LEFT + 72.0, width - SCALE_RIGHT_MARGIN)
 
 
 def scale_db_to_x(db, width):

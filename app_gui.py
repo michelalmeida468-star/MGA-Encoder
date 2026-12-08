@@ -255,7 +255,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"MGA Encoder {__version__}")
         # Permite redimensionar a janela também na vertical; os painéis internos
         # têm limites próprios para evitar que os controles sejam esmagados.
-        self.setMinimumSize(700, 640)
+        self.setMinimumSize(760, 590)
         self._build_ui()
         self._build_tray()
         self.write_ui()
@@ -322,6 +322,9 @@ class MainWindow(QMainWindow):
         card = QFrame()
         card.setObjectName("card")
         g = QGridLayout(card)
+        g.setContentsMargins(9, 5, 9, 5)
+        g.setHorizontalSpacing(12)
+        g.setVerticalSpacing(1)
         self.lb_state = QLabel("● PARADO")
         self.lb_state.setObjectName("state")
         g.addWidget(self.lb_state, 0, 0, 1, 2)
@@ -348,30 +351,52 @@ class MainWindow(QMainWindow):
         dashboard = QWidget()
         dashboard_layout = QVBoxLayout(dashboard)
         dashboard_layout.setContentsMargins(0, 0, 0, 0)
-        dashboard_layout.setSpacing(8)
+        dashboard_layout.setSpacing(4)
         dashboard_layout.addWidget(card)
 
         # VU e dois controles independentes: ganho de entrada e nível final enviado ao stream.
         mix = QFrame()
         mix.setObjectName("card")
-        ml = QVBoxLayout(mix)
-        ml.setSpacing(2)
+        ml = QHBoxLayout(mix)
+        ml.setContentsMargins(8, 4, 8, 4)
+        ml.setSpacing(10)
+
+        # Medidores ocupam a coluna esquerda; os dois faders ficam empilhados
+        # à direita. Assim o painel de monitoração usa menos altura e não
+        # sacrifica o espaço disponível para a lista de destinos.
         self.meter = LevelMeter()
-        ml.addWidget(self.meter)
-        cap_in = QLabel("FADER DE ENTRADA — ajusta o sinal capturado, antes do processamento")
+        self.meter.setMinimumWidth(300)
+        self.meter.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        ml.addWidget(self.meter, 3)
+
+        faders = QWidget()
+        faders_layout = QVBoxLayout(faders)
+        faders_layout.setContentsMargins(0, 0, 0, 0)
+        faders_layout.setSpacing(0)
+
+        cap_in = QLabel("ENTRADA · antes do processamento")
         cap_in.setObjectName("cap")
-        ml.addWidget(cap_in)
+        faders_layout.addWidget(cap_in)
         self.sp_gain = Fader(compact=True)
+        self.sp_gain.setMinimumWidth(300)
+        self.sp_gain.setMinimumHeight(72)
+        self.sp_gain.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.sp_gain.setToolTip("Ganho de entrada: ajusta o áudio capturado antes do DSP e dos plugins. Duplo clique = 0 dB.")
         self.sp_gain.valueChanged.connect(self._apply_gain)
-        ml.addWidget(self.sp_gain)
-        cap_out = QLabel("FADER DE SAÍDA — ajusta o nível final enviado às transmissões")
+        faders_layout.addWidget(self.sp_gain)
+
+        cap_out = QLabel("SAÍDA · nível enviado às transmissões")
         cap_out.setObjectName("cap")
-        ml.addWidget(cap_out)
+        faders_layout.addWidget(cap_out)
         self.sp_output_gain = Fader(compact=True)
+        self.sp_output_gain.setMinimumWidth(300)
+        self.sp_output_gain.setMinimumHeight(72)
+        self.sp_output_gain.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.sp_output_gain.setToolTip("Ganho de saída: ajusta o áudio depois do DSP e dos plugins, imediatamente antes do stream. Duplo clique = 0 dB.")
         self.sp_output_gain.valueChanged.connect(self._apply_output_gain)
-        ml.addWidget(self.sp_output_gain)
+        faders_layout.addWidget(self.sp_output_gain)
+
+        ml.addWidget(faders, 4)
         dashboard_layout.addWidget(mix)
 
         row = QHBoxLayout()
@@ -379,10 +404,10 @@ class MainWindow(QMainWindow):
         self.btn_stop = QPushButton("■  PARAR TODAS")
         for b, col, hover, pressed in ((self.btn_start, "#1f9d55", "#26b765", "#167a40"),
                                        (self.btn_stop, "#c0392b", "#df493b", "#962d23")):
-            b.setMinimumHeight(46)
+            b.setMinimumHeight(38)
             b.setCursor(Qt.PointingHandCursor)
             b.setStyleSheet(
-                f"QPushButton{{font-size:16px;font-weight:600;background:{col};color:white;border:1px solid transparent;border-radius:8px;padding:8px 12px;}}"
+                f"QPushButton{{font-size:15px;font-weight:600;background:{col};color:white;border:1px solid transparent;border-radius:8px;padding:8px 12px;}}"
                 f"QPushButton:hover{{background:{hover};border:1px solid rgba(255,255,255,150);}}"
                 f"QPushButton:pressed{{background:{pressed};border:1px solid rgba(0,0,0,100);padding-top:10px;padding-bottom:6px;}}"
                 f"QPushButton:disabled{{background:#666;color:#bbb;}}"
@@ -401,11 +426,13 @@ class MainWindow(QMainWindow):
         self.tbl.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.tbl.verticalHeader().setVisible(False)
-        self.tbl.setMinimumHeight(60)
+        self.tbl.setMinimumHeight(90)
+        self.tbl.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
+        self.tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         hh = self.tbl.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.Stretch)
         hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
-        self.tbl.verticalHeader().setDefaultSectionSize(32)
+        self.tbl.verticalHeader().setDefaultSectionSize(29)
         self.tbl.itemChanged.connect(self._dest_checked)
         self.tbl.itemDoubleClicked.connect(lambda *_: self._edit_dest())
         bl.addWidget(self.tbl)
@@ -423,17 +450,18 @@ class MainWindow(QMainWindow):
         self.splitter.setHandleWidth(12)
         self.splitter.setOpaqueResize(True)
 
-        # O tamanho mínimo fixo calculado pelo sizeHint bloqueava a divisória.
-        # Agora o painel superior pode ceder espaço sem travar o divisor.
-        dashboard.setMinimumHeight(390)
-        dashboard.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
-        box.setMinimumHeight(120)
+        # Painel superior compacto; a lista recebe todo o espaço restante.
+        # Os mínimos são menores que os da versão anterior, permitindo ao
+        # usuário ampliar bastante a lista sem cortar VUs ou faders.
+        dashboard.setMinimumHeight(245)
+        dashboard.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        box.setMinimumHeight(115)
         box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 
         self.splitter.addWidget(dashboard)
         self.splitter.addWidget(box)
-        self.splitter.setStretchFactor(0, 55)
-        self.splitter.setStretchFactor(1, 45)
+        self.splitter.setStretchFactor(0, 2)
+        self.splitter.setStretchFactor(1, 5)
         self.splitter.setCollapsible(0, False)
         self.splitter.setCollapsible(1, False)
 
@@ -441,10 +469,17 @@ class MainWindow(QMainWindow):
         if isinstance(saved_split, (list, tuple)) and len(saved_split) == 2 and sum(saved_split) > 0:
             initial_sizes = [int(saved_split[0]), int(saved_split[1])]
         else:
-            initial_sizes = [55, 45]
-        # Aplicar depois que o layout calcular a altura disponível evita que
-        # a posição inicial seja ignorada na primeira abertura.
-        QTimer.singleShot(0, lambda sizes=initial_sizes: self.splitter.setSizes(sizes))
+            initial_sizes = None
+
+        def apply_split_sizes():
+            available = max(1, self.splitter.height())
+            if initial_sizes and sum(initial_sizes) > 0:
+                self.splitter.setSizes(initial_sizes)
+            else:
+                # Primeira abertura: reservar cerca de 38% para o painel
+                # compacto e 62% para a lista de destinos.
+                self.splitter.setSizes([int(available * 0.38), int(available * 0.62)])
+        QTimer.singleShot(0, apply_split_sizes)
         self.splitter.splitterMoved.connect(self._splitter_moved)
         v.addWidget(self.splitter, 1)
 
