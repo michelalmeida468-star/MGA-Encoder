@@ -255,7 +255,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"MGA Encoder {__version__}")
         # Permite redimensionar a janela também na vertical; os painéis internos
         # têm limites próprios para evitar que os controles sejam esmagados.
-        self.setMinimumSize(760, 590)
+        self.setMinimumSize(760, 700)
         self._build_ui()
         self._build_tray()
         self.write_ui()
@@ -366,31 +366,37 @@ class MainWindow(QMainWindow):
         # sacrifica o espaço disponível para a lista de destinos.
         self.meter = LevelMeter()
         self.meter.setMinimumWidth(300)
-        self.meter.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.meter.setMinimumHeight(52)
+        self.meter.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         ml.addWidget(self.meter, 3)
 
         faders = QWidget()
         faders_layout = QVBoxLayout(faders)
         faders_layout.setContentsMargins(0, 0, 0, 0)
-        faders_layout.setSpacing(0)
+        faders_layout.setSpacing(2)
+        faders.setMinimumWidth(360)
 
-        cap_in = QLabel("ENTRADA · antes do processamento")
+        cap_in = QLabel("ENTRADA · PRÉ-DSP")
         cap_in.setObjectName("cap")
+        cap_in.setFixedHeight(18)
+        cap_in.setWordWrap(False)
         faders_layout.addWidget(cap_in)
         self.sp_gain = Fader(compact=True)
         self.sp_gain.setMinimumWidth(300)
-        self.sp_gain.setMinimumHeight(72)
+        self.sp_gain.setFixedHeight(84)
         self.sp_gain.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.sp_gain.setToolTip("Ganho de entrada: ajusta o áudio capturado antes do DSP e dos plugins. Duplo clique = 0 dB.")
         self.sp_gain.valueChanged.connect(self._apply_gain)
         faders_layout.addWidget(self.sp_gain)
 
-        cap_out = QLabel("SAÍDA · nível enviado às transmissões")
+        cap_out = QLabel("SAÍDA · PÓS-DSP")
         cap_out.setObjectName("cap")
+        cap_out.setFixedHeight(18)
+        cap_out.setWordWrap(False)
         faders_layout.addWidget(cap_out)
         self.sp_output_gain = Fader(compact=True)
         self.sp_output_gain.setMinimumWidth(300)
-        self.sp_output_gain.setMinimumHeight(72)
+        self.sp_output_gain.setFixedHeight(84)
         self.sp_output_gain.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.sp_output_gain.setToolTip("Ganho de saída: ajusta o áudio depois do DSP e dos plugins, imediatamente antes do stream. Duplo clique = 0 dB.")
         self.sp_output_gain.valueChanged.connect(self._apply_output_gain)
@@ -453,8 +459,8 @@ class MainWindow(QMainWindow):
         # Painel superior compacto; a lista recebe todo o espaço restante.
         # Os mínimos são menores que os da versão anterior, permitindo ao
         # usuário ampliar bastante a lista sem cortar VUs ou faders.
-        dashboard.setMinimumHeight(245)
-        dashboard.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+        dashboard.setMinimumHeight(390)
+        dashboard.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         box.setMinimumHeight(115)
         box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
 

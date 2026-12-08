@@ -10,7 +10,7 @@ from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScroll
 SCALE_MARKS = (-60, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30)
 # Distribuição não linear: 84% da régua vai de -60 a 0 dB; a faixa positiva
 # fica compacta, evitando que a zona vermelha ocupe uma área exagerada.
-SCALE_POSITIONS = (0.00, 0.18, 0.32, 0.48, 0.66, 0.76, 0.84, 0.89, 0.93, 0.97, 1.00)
+SCALE_POSITIONS = (0.00, 0.15, 0.27, 0.41, 0.57, 0.64, 0.70, 0.78, 0.85, 0.925, 1.00)
 SCALE_LEFT = 22.0
 SCALE_RIGHT_MARGIN = 126.0                                         # reservado ao mostrador do valor e rótulos
 
@@ -181,9 +181,11 @@ class Fader(QWidget):
             zero = (mk == 0)
             p.setPen(QPen(hl if zero else txt, 2 if zero else 1))
             p.drawLine(QPointF(x, 22), QPointF(x, 31))
+            if mk == 5:
+                continue                                # mantém a marca; omite o rótulo +5 para evitar colisão
             label = "0" if zero else (f"+{mk}" if mk > 0 else f"{mk}".replace("-", "−"))
             p.setPen(hl if zero else txt)
-            p.drawText(QRectF(x - 20, 4, 40, 15), Qt.AlignCenter, label)
+            p.drawText(QRectF(x - 15, 4, 30, 15), Qt.AlignCenter, label)
             if i < len(m) - 1:
                 p.setPen(QPen(dim, 1))
                 for s_ in range(1, self.SUB):
@@ -363,9 +365,11 @@ class LevelMeter(QWidget):
             zero = (mk == 0)
             p.setPen(QPen(VU_RED if zero else txt, 2 if zero else 1))
             p.drawLine(QPointF(x, self.RULER_H - 5), QPointF(x, self.RULER_H - 1))
+            if mk == 5:
+                continue                                               # mantém a marca, omite o rótulo que ficava colado
             label = "0" if zero else (f"+{mk}" if mk > 0 else f"{mk}".replace("-", "−"))
             p.setPen(QColor("#ff5c7a") if mk > 0 else (QColor("#ff1744") if zero else txt))
-            p.drawText(QRectF(x - 20, 0, 40, self.RULER_H - 5), Qt.AlignCenter, label)
+            p.drawText(QRectF(x - 15, 0, 30, self.RULER_H - 5), Qt.AlignCenter, label)
         for i, ch in enumerate("LRLR"):
             y = self._row_y(i)
             p.drawPixmap(QPointF(bx0, y), dim)
