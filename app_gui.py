@@ -255,7 +255,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"MGA Encoder {__version__}")
         # Permite redimensionar a janela também na vertical; os painéis internos
         # têm limites próprios para evitar que os controles sejam esmagados.
-        self.setMinimumSize(760, 700)
+        self.setMinimumSize(1000, 700)
         self._build_ui()
         self._build_tray()
         self.write_ui()
@@ -348,42 +348,44 @@ class MainWindow(QMainWindow):
         reset = QPushButton("zerar picos")
         reset.clicked.connect(self._reset_peak)
         g.addWidget(reset, 2, 3, Qt.AlignBottom)
+        # Coluna esquerda: indicadores, VU e faders empilhados.
         dashboard = QWidget()
+        dashboard.setObjectName("monitorColumn")
+        dashboard.setMinimumWidth(470)
+        dashboard.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         dashboard_layout = QVBoxLayout(dashboard)
         dashboard_layout.setContentsMargins(0, 0, 0, 0)
-        dashboard_layout.setSpacing(4)
+        dashboard_layout.setSpacing(7)
         dashboard_layout.addWidget(card)
 
-        # VU e dois controles independentes: ganho de entrada e nível final enviado ao stream.
+        # VU ocupa uma faixa própria, acima dos controles de ganho.
         mix = QFrame()
         mix.setObjectName("card")
-        ml = QHBoxLayout(mix)
-        ml.setContentsMargins(8, 4, 8, 4)
-        ml.setSpacing(10)
+        mix_layout = QVBoxLayout(mix)
+        mix_layout.setContentsMargins(8, 8, 8, 8)
+        mix_layout.setSpacing(8)
 
-        # Medidores ocupam a coluna esquerda; os dois faders ficam empilhados
-        # à direita. Assim o painel de monitoração usa menos altura e não
-        # sacrifica o espaço disponível para a lista de destinos.
         self.meter = LevelMeter()
-        self.meter.setMinimumWidth(300)
-        self.meter.setMinimumHeight(52)
+        self.meter.setMinimumWidth(0)
+        self.meter.setMinimumHeight(82)
         self.meter.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        ml.addWidget(self.meter, 3)
+        mix_layout.addWidget(self.meter)
 
+        # Faders ficam um abaixo do outro, mantendo escala e mostrador legíveis.
         faders = QWidget()
         faders_layout = QVBoxLayout(faders)
         faders_layout.setContentsMargins(0, 0, 0, 0)
-        faders_layout.setSpacing(2)
-        faders.setMinimumWidth(360)
+        faders_layout.setSpacing(5)
 
         cap_in = QLabel("ENTRADA · PRÉ-DSP")
         cap_in.setObjectName("cap")
         cap_in.setFixedHeight(18)
         cap_in.setWordWrap(False)
         faders_layout.addWidget(cap_in)
+
         self.sp_gain = Fader(compact=True)
-        self.sp_gain.setMinimumWidth(300)
-        self.sp_gain.setFixedHeight(84)
+        self.sp_gain.setMinimumWidth(0)
+        self.sp_gain.setFixedHeight(78)
         self.sp_gain.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.sp_gain.setToolTip("Ganho de entrada: ajusta o áudio capturado antes do DSP e dos plugins. Duplo clique = 0 dB.")
         self.sp_gain.valueChanged.connect(self._apply_gain)
@@ -394,37 +396,42 @@ class MainWindow(QMainWindow):
         cap_out.setFixedHeight(18)
         cap_out.setWordWrap(False)
         faders_layout.addWidget(cap_out)
+
         self.sp_output_gain = Fader(compact=True)
-        self.sp_output_gain.setMinimumWidth(300)
-        self.sp_output_gain.setFixedHeight(84)
+        self.sp_output_gain.setMinimumWidth(0)
+        self.sp_output_gain.setFixedHeight(78)
         self.sp_output_gain.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.sp_output_gain.setToolTip("Ganho de saída: ajusta o áudio depois do DSP e dos plugins, imediatamente antes do stream. Duplo clique = 0 dB.")
         self.sp_output_gain.valueChanged.connect(self._apply_output_gain)
         faders_layout.addWidget(self.sp_output_gain)
-
-        ml.addWidget(faders, 4)
+        mix_layout.addWidget(faders)
         dashboard_layout.addWidget(mix)
 
+        # Comandos de transmissão permanecem na coluna de monitoramento.
         row = QHBoxLayout()
+        row.setSpacing(6)
         self.btn_start = QPushButton("▶  INICIAR TODAS")
         self.btn_stop = QPushButton("■  PARAR TODAS")
         for b, col, hover, pressed in ((self.btn_start, "#1f9d55", "#26b765", "#167a40"),
                                        (self.btn_stop, "#c0392b", "#df493b", "#962d23")):
-            b.setMinimumHeight(38)
+            b.setMinimumHeight(42)
             b.setCursor(Qt.PointingHandCursor)
             b.setStyleSheet(
-                f"QPushButton{{font-size:15px;font-weight:600;background:{col};color:white;border:1px solid transparent;border-radius:8px;padding:8px 12px;}}"
+                f"QPushButton{{font-size:13px;font-weight:600;background:{col};color:white;border:1px solid transparent;border-radius:8px;padding:7px 8px;}}"
                 f"QPushButton:hover{{background:{hover};border:1px solid rgba(255,255,255,150);}}"
-                f"QPushButton:pressed{{background:{pressed};border:1px solid rgba(0,0,0,100);padding-top:10px;padding-bottom:6px;}}"
+                f"QPushButton:pressed{{background:{pressed};border:1px solid rgba(0,0,0,100);padding-top:9px;padding-bottom:5px;}}"
                 f"QPushButton:disabled{{background:#666;color:#bbb;}}"
             )
             row.addWidget(b)
         self.btn_start.clicked.connect(lambda: self.start_all(auto=False))
         self.btn_stop.clicked.connect(self.stop_all)
         dashboard_layout.addLayout(row)
+        dashboard_layout.addStretch(1)
 
-        # Lista simples de destinos; detalhes completos ficam nas opções de cada conexão.
+        # Coluna direita: lista independente, com rolagem própria.
         box = QGroupBox("Destinos de transmissão")
+        box.setMinimumWidth(340)
+        box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         bl = QVBoxLayout(box)
         self.tbl = QTableWidget(0, 2)
         self.tbl.setHorizontalHeaderLabels(["Destino", "Estado"])
@@ -432,7 +439,7 @@ class MainWindow(QMainWindow):
         self.tbl.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.tbl.verticalHeader().setVisible(False)
-        self.tbl.setMinimumHeight(90)
+        self.tbl.setMinimumHeight(120)
         self.tbl.setVerticalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         self.tbl.setHorizontalScrollBarPolicy(Qt.ScrollBarAsNeeded)
         hh = self.tbl.horizontalHeader()
@@ -441,8 +448,9 @@ class MainWindow(QMainWindow):
         self.tbl.verticalHeader().setDefaultSectionSize(29)
         self.tbl.itemChanged.connect(self._dest_checked)
         self.tbl.itemDoubleClicked.connect(lambda *_: self._edit_dest())
-        bl.addWidget(self.tbl)
+        bl.addWidget(self.tbl, 1)
         br = QHBoxLayout()
+        br.setSpacing(5)
         for text, fn in (("Adicionar", self._add_dest), ("Editar", self._edit_dest),
                          ("Duplicar", self._dup_dest), ("Remover", self._remove_dest)):
             b = QPushButton(text)
@@ -450,41 +458,32 @@ class MainWindow(QMainWindow):
             br.addWidget(b)
         br.addStretch()
         bl.addLayout(br)
-        self.splitter = QSplitter(Qt.Vertical)
-        self.splitter.setObjectName("mainVerticalSplitter")
+
+        # Divisor VERTICAL: duas colunas lado a lado (não mais painel em cima/baixo).
+        self.splitter = QSplitter(Qt.Horizontal)
+        self.splitter.setObjectName("mainColumnsSplitter")
         self.splitter.setChildrenCollapsible(False)
-        self.splitter.setHandleWidth(12)
+        self.splitter.setHandleWidth(8)
         self.splitter.setOpaqueResize(True)
-
-        # Painel superior compacto; a lista recebe todo o espaço restante.
-        # Os mínimos são menores que os da versão anterior, permitindo ao
-        # usuário ampliar bastante a lista sem cortar VUs ou faders.
-        dashboard.setMinimumHeight(390)
-        dashboard.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        box.setMinimumHeight(115)
-        box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
-
         self.splitter.addWidget(dashboard)
         self.splitter.addWidget(box)
-        self.splitter.setStretchFactor(0, 2)
-        self.splitter.setStretchFactor(1, 5)
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 1)
         self.splitter.setCollapsible(0, False)
         self.splitter.setCollapsible(1, False)
 
-        saved_split = self.cfg.get("splitter_sizes") or []
+        saved_split = self.cfg.get("splitter_sizes_columns") or []
         if isinstance(saved_split, (list, tuple)) and len(saved_split) == 2 and sum(saved_split) > 0:
             initial_sizes = [int(saved_split[0]), int(saved_split[1])]
         else:
             initial_sizes = None
 
         def apply_split_sizes():
-            available = max(1, self.splitter.height())
+            available = max(1, self.splitter.width())
             if initial_sizes and sum(initial_sizes) > 0:
                 self.splitter.setSizes(initial_sizes)
             else:
-                # Primeira abertura: reservar cerca de 38% para o painel
-                # compacto e 62% para a lista de destinos.
-                self.splitter.setSizes([int(available * 0.38), int(available * 0.62)])
+                self.splitter.setSizes([int(available * 0.49), int(available * 0.51)])
         QTimer.singleShot(0, apply_split_sizes)
         self.splitter.splitterMoved.connect(self._splitter_moved)
         v.addWidget(self.splitter, 1)
@@ -1289,7 +1288,7 @@ class MainWindow(QMainWindow):
             self.cfg["page_geoms"] = {k: bytes(d.saveGeometry().toBase64()).decode() for k, d in self._pages.items()}
             self.cfg["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode()
             if hasattr(self, "splitter"):
-                self.cfg["splitter_sizes"] = [int(x) for x in self.splitter.sizes()]
+                self.cfg["splitter_sizes_columns"] = [int(x) for x in self.splitter.sizes()]
         except Exception:
             pass
         # Atualiza também o perfil ativo: alterações feitas nele sobrevivem ao reinício.
