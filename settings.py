@@ -63,11 +63,11 @@ DEFAULTS = {
     "input_device": "",
     "output_device": "",
     "input_gain_db": 0,
-    "output_gain_db": 0,
     # processamento
     "dsp_preset": "Neutro (sem processamento)",
     "vst_enabled": True,
     "vst_plugins": [],
+    "winamp_plugins": [],
     "plugin_folders": [],          # pastas de plugins escolhidas pelo usuário
     "splitter_sizes": [],
     "page_geoms": {},              # posição/tamanho de cada janela de configuração
@@ -117,8 +117,8 @@ DEFAULTS = {
 }
 
 # não entram nos perfis
-NON_PROFILE = {"start_with_windows", "start_minimized", "peak_listeners", "minimize_to_tray",
-               "window_geometry", "light_mode", "splitter_sizes", "page_geoms"} | {
+NON_PROFILE = {"start_with_windows", "start_minimized", "peak_listeners", "minimize_to_tray", "connect_on_open",
+               "theme", "window_geometry", "light_mode", "splitter_sizes", "plugin_folders", "page_geoms"} | {
     "alerts_enabled", "alert_grace_s", "alert_recovered", "alert_repeat_min", "alert_silence_min", "alert_tray",
     "alert_email", "smtp_provider", "smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_pass", "mail_from",
     "mail_to", "alert_tg", "tg_token", "tg_chat"}
@@ -157,7 +157,6 @@ class Settings:
         self.path = Path(path) if path else data_dir() / "config.json"
         self.data = copy.deepcopy(DEFAULTS)
         self.profiles = {}
-        self.active_profile = None
         self.load()
 
     def load(self):
@@ -168,11 +167,6 @@ class Settings:
             if cur.get("rds_json_field") and not self.data.get("rds_template"):
                 self.data["rds_template"] = cur["rds_json_field"]          # migração de versões anteriores
             self.profiles = raw.get("profiles", {})
-            self.active_profile = raw.get("active_profile")
-            self.data.pop("winamp_plugins", None)
-            for profile in self.profiles.values():
-                if isinstance(profile, dict):
-                    profile.pop("winamp_plugins", None)
             for k in SECRET_KEYS:
                 self.data[k] = secure.unprotect(self.data.get(k, ""))
             self.data["destinations"] = [self._complete(d) for d in self.data.get("destinations", [])]
@@ -201,14 +195,11 @@ class Settings:
 
     def save(self):
         try:
-            # Sempre mantém o perfil selecionado sincronizado com a configuração atual.
-            if self.active_profile and self.active_profile in self.profiles:
-                self.save_profile(self.active_profile)
             tmp = self.path.with_suffix(".tmp")
             cur = dict(self.data)
             for k in SECRET_KEYS:
                 cur[k] = secure.protect(cur.get(k, ""))
-            tmp.write_text(json.dumps({"current": cur, "profiles": self.profiles, "active_profile": self.active_profile},
+            tmp.write_text(json.dumps({"current": cur, "profiles": self.profiles},
                                       ensure_ascii=False, indent=2), encoding="utf-8")
             tmp.replace(self.path)
         except Exception:
@@ -219,13 +210,7 @@ class Settings:
 
     def load_profile(self, name):
         if name in self.profiles:
-            # Começa dos padrões para não herdar valores de outro perfil em campos ausentes
-            # (por exemplo, perfis criados em versões anteriores).
-            for key in DEFAULTS:
-                if key not in NON_PROFILE:
-                    self.data[key] = copy.deepcopy(DEFAULTS[key])
             self.data.update(copy.deepcopy(self.profiles[name]))
-            self.data.pop("winamp_plugins", None)
 
     def delete_profile(self, name):
         self.profiles.pop(name, None)

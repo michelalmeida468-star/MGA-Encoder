@@ -253,7 +253,7 @@ class MainWindow(QMainWindow):
         self._ev_shown = (None, -1)
         self.theme = themes.get(self.cfg.get("theme"))
         self.setWindowTitle(f"MGA Encoder {__version__}")
-        self.setMinimumSize(700, 560)               # mantém dashboard e lista utilizáveis
+        self.setMinimumSize(700, 750)               # impede que a janela fique menor que o painel superior completo e a lista
         self._build_ui()
         self._build_tray()
         self.write_ui()
@@ -419,17 +419,22 @@ class MainWindow(QMainWindow):
         self.splitter.setObjectName("mainVerticalSplitter")
         self.splitter.setChildrenCollapsible(False)
         self.splitter.setHandleWidth(8)
-        dashboard.setMinimumHeight(220)
-        box.setMinimumHeight(110)
+        # O painel superior contém VU, dois faders, indicadores e comandos.
+        # Seu tamanho mínimo é calculado pelo próprio layout para que o divisor
+        # nunca comprima os controles até sobrepô-los ou cortá-los.
+        dashboard.ensurePolished()
+        dashboard_min = max(370, dashboard.sizeHint().height() + 12)
+        dashboard.setMinimumHeight(dashboard_min)
+        box.setMinimumHeight(130)
         self.splitter.addWidget(dashboard)
         self.splitter.addWidget(box)
-        self.splitter.setStretchFactor(0, 1)
-        self.splitter.setStretchFactor(1, 1)
+        self.splitter.setStretchFactor(0, 3)
+        self.splitter.setStretchFactor(1, 2)
         saved_split = self.cfg.get("splitter_sizes") or []
         if isinstance(saved_split, (list, tuple)) and len(saved_split) == 2 and sum(saved_split) > 0:
             self.splitter.setSizes([int(saved_split[0]), int(saved_split[1])])
         else:
-            self.splitter.setSizes([550, 450])
+            self.splitter.setSizes([620, 380])
         self.splitter.splitterMoved.connect(self._splitter_moved)
         v.addWidget(self.splitter, 1)
 
@@ -710,9 +715,10 @@ class MainWindow(QMainWindow):
         self.lb_dsp.setWordWrap(True)
         self.lb_dsp.setObjectName("hint")
         l1.addWidget(self.lb_dsp)
-        fm_note = QLabel("Observação para emissoras: as predefinições internas usam equalização, compressão de banda larga e limitador de pico estéreo com antecipação. "
-                         "Não são um processador FM multibanda profissional. Para operação FM no ar, faça testes técnicos "
-                         "e use processamento dedicado quando a emissora precisar de controle multibanda, clipper e controle de estéreo.")
+        fm_note = QLabel("Os perfis MGA usam AGC com congelamento em silêncio, crossover complementar de cinco bandas, "
+                         "compressão independente com acoplamento entre bandas e limitador final lookahead. São perfis originais "
+                         "para processamento digital/streaming. Para transmissão FM no ar, ainda são necessários alinhamento, "
+                         "pré-ênfase, codificação estéreo/MPX e validação regulatória próprios da cadeia de FM.")
         fm_note.setWordWrap(True)
         fm_note.setObjectName("hint")
         l1.addWidget(fm_note)

@@ -7,7 +7,7 @@ from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScroll
 
 
 # ===== Escala única (em dB) usada pelo fader E pelos medidores: o mesmo número fica na mesma posição horizontal =====
-SCALE_MARKS = (-60, -40, -30, -20, -10, -5, 0, 30)      # maior resolução visual nas faixas verde e amarela
+SCALE_MARKS = (-60, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30)      # mais detalhe perto de 0 dB, como numa mesa de som
 SCALE_LEFT = 22.0
 SCALE_RIGHT_MARGIN = 118.0                                         # reservado ao mostrador do valor
 
@@ -21,33 +21,22 @@ def scale_x1(width):
 
 
 def scale_db_to_x(db, width):
-    # Reserva 46% da régua para verde, 42% para amarelo e só 12% para vermelho.
-    # Os limites elétricos permanecem corretos: verde < -12 dBFS, amarelo até -1 dBFS,
-    # vermelho a partir de -1 dBFS. A região vermelha fica visualmente mais curta,
-    # sem esconder que qualquer pico acima de 0 dBFS já excede o teto digital.
-    db = max(-60.0, min(30.0, float(db)))
+    m = SCALE_MARKS
+    db = max(m[0], min(m[-1], db))
     x0, x1 = scale_x0(), scale_x1(width)
-    zones = ((-60.0, -12.0, 0.00, 0.46),
-             (-12.0, -1.0, 0.46, 0.88),
-             (-1.0, 30.0, 0.88, 1.00))
-    for lo, hi, f0, f1 in zones:
-        if db <= hi:
-            frac = (db - lo) / (hi - lo)
-            return x0 + (f0 + frac * (f1 - f0)) * (x1 - x0)
+    seg = len(m) - 1
+    for i in range(seg):
+        if db <= m[i + 1]:
+            return x0 + ((i + (db - m[i]) / (m[i + 1] - m[i])) / seg) * (x1 - x0)
     return x1
 
 
 def scale_x_to_db(x, width):
+    m = SCALE_MARKS
     x0, x1 = scale_x0(), scale_x1(width)
-    f = max(0.0, min(1.0, (float(x) - x0) / (x1 - x0)))
-    zones = ((0.00, 0.46, -60.0, -12.0),
-             (0.46, 0.88, -12.0, -1.0),
-             (0.88, 1.00, -1.0, 30.0))
-    for f0, f1, lo, hi in zones:
-        if f <= f1:
-            frac = (f - f0) / (f1 - f0)
-            return lo + frac * (hi - lo)
-    return 30.0
+    f = max(0.0, min(1.0, (x - x0) / (x1 - x0))) * (len(m) - 1)
+    i = min(int(f), len(m) - 2)
+    return m[i] + (f - i) * (m[i + 1] - m[i])
 
 
 # cores vivas dos medidores (estilo LED)
@@ -55,14 +44,14 @@ VU_GREEN, VU_YELLOW, VU_RED = QColor("#00e676"), QColor("#ffea00"), QColor("#ff1
 
 
 def zone_color(db):
-    """Verde abaixo de -12 dBFS, amarelo de -12 a -1 dBFS e vermelho a partir de -1 dBFS."""
+    """Verde até -12 dB, amarelo de -12 a -1 dB e vermelho a partir de -1 dB (perto de estourar / estourando)."""
     return VU_GREEN if db < -12.0 else (VU_YELLOW if db < -1.0 else VU_RED)
 
 
 class Fader(QWidget):
     """Fader horizontal estilo mesa de som, com escala em dB e medidor de nível de entrada embaixo."""
     valueChanged = Signal(float)
-    MARKS = (-60, -40, -30, -20, -10, -5, 0, 30)      # escala "de console": mais detalhe perto de 0 dB
+    MARKS = (-60, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30)      # escala "de console": mais detalhe perto de 0 dB
     SUB = 4                                                      # divisões menores entre as marcas
     METER_MARKS = (-60, -40, -20, -10, -6, -3, 0)
 
@@ -288,8 +277,8 @@ class Fader(QWidget):
 class LevelMeter(QWidget):
     """Medidores estéreo ENTRADA e SAÍDA em segmentos de LED, com a MESMA escala em dB do fader (de −60 a +30).
     Acima de 0 dB é a zona de estouro: o medidor mostra quanto passou do limite."""
-    RULER_H, ROW_H, GAP = 16, 8, 2
-    SEG, SEG_GAP = 1, 0
+    RULER_H, ROW_H, GAP = 16, 9, 1
+    SEG, SEG_GAP = 4, 1
 
     def __init__(self):
         super().__init__()
@@ -303,17 +292,14 @@ class LevelMeter(QWidget):
     def set_levels(self, out_l, out_r, in_l=None, in_r=None):
         in_l = out_l if in_l is None else in_l
         in_r = out_r if in_r is None else in_r
+        n = [max(in_l, self.il - 2.0), max(in_r, self.ir - 2.0), max(out_l, self.l - 2.0), max(out_r, self.r - 2.0)]
         old = [self.il, self.ir, self.l, self.r]
-        # Ataque rápido e retorno suave: evita o aspecto de degraus sem atrasar a leitura da modulação.
-        targets = (in_l, in_r, out_l, out_r)
-        n = [v * (0.78 if v >= prev else 0.34) + prev * (0.22 if v >= prev else 0.66)
-             for v, prev in zip(targets, old)]
         now = time.time()
         for i, v in enumerate((in_l, in_r, out_l, out_r)):          # marcador de pico: sobe na hora, desce depois de 1,5 s
             hv, ht = self.hold[i]
             if v >= hv or now - ht > 1.5:
                 self.hold[i] = (v, now) if v >= hv else (max(v, hv - 6.0), now - 1.4)
-        if any(abs(a - b) > 0.15 for a, b in zip(n, old)):
+        if any(abs(a - b) > 0.4 for a, b in zip(n, old)):
             self.il, self.ir, self.l, self.r = n
             self.update()
 
@@ -385,21 +371,10 @@ class LevelMeter(QWidget):
         bx0 = scale_x0() - 8
         for i, v in enumerate((self.il, self.ir, self.l, self.r)):     # LEDs acesos até o nível atual
             y = self._row_y(i)
-            lw = max(0.0, scale_db_to_x(v, w) - bx0) if v > -59.5 else 0.0
+            lw = int(scale_db_to_x(v, w) - bx0) if v > -59.5 else 0
+            lw -= lw % (self.SEG + self.SEG_GAP)
             if lw > 0:
-                # Cada segmento recebe a cor da sua própria faixa em dB.
-                # Não usar gradiente global: ele colore incorretamente os LEDs
-                # verdes quando o nível já alcançou as regiões amarela/vermelha.
-                p.setPen(Qt.NoPen)
-                step = self.SEG + self.SEG_GAP
-                end_x = min(scale_x1(w), bx0 + lw)
-                x = bx0
-                while x < end_x:
-                    seg_w = min(self.SEG, end_x - x)
-                    db_at_segment = scale_x_to_db(x + seg_w / 2, w)
-                    p.setBrush(zone_color(db_at_segment))
-                    p.drawRect(QRectF(x, y, seg_w, self.ROW_H))
-                    x += step
+                p.drawPixmap(QRectF(bx0, y, lw, self.ROW_H), self._lit, QRectF(0, 0, lw, self.ROW_H))
             hv, _t = self.hold[i]
             if hv > -59.5:
                 p.fillRect(QRectF(scale_db_to_x(hv, w) - 1, y, 2, self.ROW_H), QColor(255, 255, 255, 235))

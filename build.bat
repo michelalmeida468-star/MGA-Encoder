@@ -18,16 +18,18 @@ powershell -NoProfile -Command "$ProgressPreference='SilentlyContinue'; Invoke-W
 :havefmpeg
 if not exist ffmpeg.exe goto :noffmpeg
 
-pyinstaller --noconfirm --clean --onedir --windowed --name MGAEncoder --icon icon.ico --add-binary "ffmpeg.exe;." --add-data "icon.png;." --collect-all pedalboard --collect-all sounddevice --collect-all _sounddevice_data --collect-all pyaudiowpatch main.py
+pip install PyAudioWPatch
+set "EXTRA="
+python -c "import pyaudiowpatch" 2>nul
+if not errorlevel 1 set "EXTRA=--collect-all pyaudiowpatch"
+if "%EXTRA%"=="" echo AVISO: PyAudioWPatch nao instalou; a captura da saida (alto-falantes) ficara indisponivel.
+
+pyinstaller --noconfirm --clean --onedir --windowed --name MGAEncoder --icon icon.ico --add-binary "ffmpeg.exe;." --add-data "icon.png;." --collect-all pedalboard --collect-all sounddevice --collect-all _sounddevice_data %EXTRA% main.py
 if errorlevel 1 goto :fail
 
 set "ISCC=%ProgramFiles(x86)%\Inno Setup 6\ISCC.exe"
-if not exist "%ISCC%" for /f "delims=" %%I in ('where ISCC.exe 2^>nul') do set "ISCC=%%I"
 if not exist "%ISCC%" goto :noinno
-
-for /f "delims=" %%V in ('python -c "from version import __version__; print(__version__)"') do set "APP_VERSION=%%V"
-if not defined APP_VERSION goto :fail
-"%ISCC%" "/DAppVersion=%APP_VERSION%" installer.iss
+"%ISCC%" installer.iss
 if errorlevel 1 goto :fail
 echo.
 echo Pronto! Instalador: installer_out\MGAEncoder-Setup.exe

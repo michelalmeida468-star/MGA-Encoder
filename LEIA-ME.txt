@@ -3,8 +3,12 @@ MGA ENCODER 2.0 - encoder de rádio na Internet para Windows (uso livre)
 
 NOVIDADES DA VERSÃO 2.0
 - Janela do plugin (VST2/VST3) abre exatamente do tamanho do plugin, em qualquer escala do Windows (125%, 133%, 150%...).
-- Predefinições de áudio com equalização, compressão de banda larga em estágios e limitador dedicado.
-  São ajustes básicos do próprio MGA Encoder; não copiam nem substituem processadores profissionais multibanda.
+- Quatro perfis originais de processamento MGA: Transparente, Equilíbrio, Presença e Voz e Jornalismo.
+  A cadeia inclui filtro subsônico, AGC com congelamento em silêncio, crossover complementar de cinco bandas,
+  compressão independente com acoplamento entre bandas e limitador final lookahead. São implementações próprias
+  baseadas em técnicas gerais de DSP; não copiam código, nomes ou parâmetros proprietários de outros fabricantes.
+  O limitador trabalha com pico de amostra (não é medidor/limitador true-peak com oversampling). Para FM no ar,
+  ainda são necessários alinhamento e processamento específicos da cadeia de transmissão.
 - 19 temas de cores (todos testados quanto ao contraste/legibilidade).
 - ALERTAS (botão "Alertas"): avisa quando uma transmissão iniciada cair (e quando voltar) por balão do Windows, e-mail
   e/ou Telegram. Escolha depois de quantos segundos fora do ar avisar, se repete o lembrete, e opcionalmente avisa
@@ -35,21 +39,6 @@ installer_out\MGAEncoder-Setup.exe.
 O ícone do programa foi criado em make_icon.py (gera icon.png e icon.ico).
 Para testar sem instalar: run_dev.bat
 
-DEPENDÊNCIAS DE ÁUDIO E COMPILAÇÃO
-- sounddevice usa PortAudio para capturar entrada; os dados binários de suporte são incluídos pelo PyInstaller.
-- PyAudioWPatch habilita a captura WASAPI loopback (o áudio que toca nos alto-falantes). A dependência está declarada
-  para Windows em requirements.txt e é coletada pelo PyInstaller nos dois fluxos de compilação.
-- pedalboard fornece os filtros, compressores e limitador das predefinições; plugins VST2/VST3 são opcionais.
-- FFmpeg é o encoder externo usado para MP3/AAC/Vorbis/Opus. Os scripts de compilação baixam uma build Windows
-  do FFmpeg e a incluem no pacote.
-- O build local e o GitHub Actions leem a mesma versão em version.py e passam esse valor ao installer.iss.
-
-VALIDAÇÃO ANTES DE USAR NO AR
-A compilação e os testes automatizados não substituem um teste de transmissão real. Antes de colocar em operação,
-teste cada servidor e formato que a rádio pretende usar, monitore CPU/memória e áudio por várias horas, simule
-queda e retorno de rede/servidor, confira a reconexão, verifique se não há áudio atrasado após reconectar e escute
-o resultado em diferentes níveis. Uma operação 24/7 exige teste prolongado no computador e na rede reais da emissora.
-
 AVISO "APLICATIVO PERIGOSO" / SMARTSCREEN
 Programas sem assinatura digital de um certificado de confiança mostram o aviso do Windows SmartScreen e,
 às vezes, do navegador/antivírus. Isso não indica vírus: só que o arquivo é novo e não assinado. Para o aviso
@@ -79,8 +68,8 @@ JANELA, TEMAS E STATUS
   conectou, erro, reconectou, parou). Tudo também é gravado em eventos.log (pasta %APPDATA%\MGAEncoder).
 
 DESEMPENHO (programa leve)
-- O consumo de CPU e memória depende do número de transmissões, formato/bitrate, dispositivo de áudio e plugins.
-  O modo leve reduz a frequência de atualização da interface; ele não reduz a carga do processamento de áudio.
+- Com 2 transmissões, predefinição FM e plugins, o programa inteiro usou cerca de 6 a 7% de UM núcleo de CPU nos
+  testes. Escondido na bandeja ele quase não trabalha (a tela só atualiza 1 vez por segundo).
 - Opções > "Modo leve": atualiza a tela com menos frequência (liga sozinho em computadores com 2 núcleos ou menos).
 - O rodapé da janela mostra o uso de CPU do próprio programa; ajuda a ver se algo está pesado.
 - Se o computador ainda travar ao minimizar, me avise junto com o uso de CPU/memória mostrado no Gerenciador de Tarefas.
@@ -107,15 +96,9 @@ COMO USAR
   (captura o que está tocando nos alto-falantes, para quando não há áudio entrando). A fonte pode ser trocada
   ao vivo. Se o áudio sumir, o programa envia silêncio e a conexão com o servidor continua aberta.
 - Processamento (janela "Processamento", que também tem os medidores ENTRADA/SAÍDA):
-  * Predefinições do próprio programa, sem precisar de plugins: Voz clara (locução), Música clara,
-    Locução + música (misto), Rádio streaming, FM (pré-ajuste de banda larga), Só proteção (limiter) e Neutro.
-    Elas combinam equalização, compressão de banda larga e um limitador final de pico estéreo com 5 ms de antecipação.
-    Mesmo a opção Neutro mantém essa proteção de saída; Só proteção usa teto mais conservador. O MGA Encoder NÃO possui, neste momento,
-    um processador FM multibanda profissional, clipper de transmissão ou codificador estéreo MPX. A predefinição
-    chamada FM não deve ser confundida com um processador de radiodifusão completo. Para FM no ar, valide o sinal
-    com medição adequada e use processador dedicado quando a operação exigir controle multibanda e clipper.
-    Ajuste o ganho de entrada sem deixar o sinal capturado saturar; não tente compensar uma entrada ruim com
-    grandes aumentos de ganho na predefinição.
+  * Perfis internos MGA, sem precisar de plugins: Transparente, Equilíbrio, Presença e Voz e Jornalismo.
+    Todos os perfis ativos usam AGC, cinco bandas dinâmicas e limitador de segurança final. Ajuste o ganho de entrada
+    para evitar clipping na captura; o AGC corrige variações graduais, mas não recupera áudio já distorcido.
   * Plugins VST2 (.dll) e VST3 (efeitos: equalizador, compressor, limiter...): botão "Adicionar plugin",
     "Procurar instalados" ou "Ler uma pasta de plugins..." (como no RadioCaster: escolha a pasta onde baixou as
     DLLs e o programa varre ela e as subpastas, mostra todos os plugins de 64 bits e você marca os que quer; a
@@ -123,13 +106,15 @@ COMO USAR
     "Abrir janela do plugin") sem travar o programa, dá para ajustar enquanto transmite, os ajustes ficam salvos,
     e se um plugin falhar a transmissão continua e o processo de plugins é reiniciado sozinho. Plugins lentos
     não atrasam o áudio: se demorarem, o áudio passa sem eles por alguns segundos. Só plugins de 64 bits.
-  * Medidores (LED, estéreo L/R): ENTRADA mostra o sinal depois do fader de entrada; SAÍDA mostra o sinal depois
-    da predefinição, dos plugins VST, do ganho de saída e do limitador final, antes da conversão para PCM. Cores: verde abaixo de
-    −12 dBFS, amarelo de −12 a −1 dBFS e vermelho a partir de −1 dBFS. A escala reserva mais espaço visual ao verde
-    e amarelo e comprime a região vermelha, sem alterar os limites elétricos das cores. Um traço branco marca o pico
-    recente e o valor numérico aparece ao lado.
-  * A cadeia de efeitos externos é VST2/VST3. A antiga integração de plugins DSP do Winamp foi retirada da
-    interface e do caminho de áudio; prefira plugins VST2/VST3 compatíveis de 64 bits.
+  * Medidores (VU em LED, estéreo L/R): na tela principal há dois medidores, ENTRADA (depois do fader) e SAÍDA (depois da
+    predefinição e dos plugins). Usam a MESMA escala em dB do fader (−60 a +30), na mesma posição: o número do VU e o do
+    fader são os mesmos. Cores: verde até −12 dB, amarelo de −12 a −1 dB, vermelho a partir de −1 dB (a faixa acima de 0 mostra
+    quanto o sinal passou do limite). Um traço branco marca o pico recente e o valor numérico aparece ao lado. Tudo o que você mexer no processamento, nos plugins ou nos faders aparece no medidor SAÍDA na hora, mesmo sem
+    transmitir (com a janela escondida na bandeja e sem transmitir o programa não processa, para poupar CPU).
+  * Plugins DSP do Winamp (dsp_*.dll): EXPERIMENTAL; só DLLs de 64 bits (a maioria dos plugins antigos é de
+    32 bits e não carrega). Ordem do sinal: fader de entrada > AGC/multibanda MGA > VST2/VST3 > DSP do Winamp >
+    fader de saída > limitador final > encoder. O processamento FM (MPX, pré-ênfase, piloto/RDS e controle de
+    potência multiplex) não faz parte desta cadeia de streaming.
 - Opções: início automático ao detectar sinal, iniciar as transmissões ao abrir o programa, iniciar com o
   Windows (opcionalmente minimizado) e "minimizar para a bandeja" (o programa vai para os ícones perto do
   relógio em vez de ficar na barra de tarefas; o Windows decide se o ícone fica visível ou oculto: arraste-o

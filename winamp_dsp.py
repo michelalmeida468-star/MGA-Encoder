@@ -1,7 +1,7 @@
-"""Módulo legado, mantido apenas para compatibilidade com a estrutura do projeto.
+"""Hospeda plugins DSP do Winamp (dsp_*.dll) — EXPERIMENTAL.
 
-Não é importado pelo MGA Encoder, não aparece na interface e não participa do caminho de áudio.
-A integração com plugins DSP do Winamp foi desativada; os efeitos externos atuais são VST2/VST3.
+Só funciona com DLLs do mesmo tipo do programa (64 bits). A maioria dos plugins antigos do Winamp é de
+32 bits e não pode ser carregada. Um plugin com defeito pode fechar o programa.
 """
 import ctypes
 import os

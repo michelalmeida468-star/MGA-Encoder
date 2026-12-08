@@ -52,8 +52,7 @@ class _Host:
         self.entries, self.order = {}, []
         self.next_id = 1
         self.stop = threading.Event()
-        # Fila limitada: plugins lentos não podem acumular segundos de áudio na memória.
-        self.audio_q = queue.Queue(maxsize=8)
+        self.audio_q = queue.Queue()
         self.cmd_q = queue.Queue()
         self.windows = {}
         self.qt = None
@@ -77,34 +76,13 @@ class _Host:
             while not self.stop.is_set():
                 typ, data = read_frame(self.sock)
                 if typ == b"A":
-                    try:
-                        self.audio_q.put_nowait(data)
-                    except queue.Full:
-                        # Prioriza o áudio mais recente para manter baixa latência.
-                        try:
-                            self.audio_q.get_nowait()
-                        except queue.Empty:
-                            pass
-                        try:
-                            self.audio_q.put_nowait(data)
-                        except queue.Full:
-                            pass
+                    self.audio_q.put(data)
                 elif typ == b"C":
                     self.cmd_q.put(json.loads(data))
         except Exception:
             pass
         self.stop.set()
-        try:
-            self.audio_q.put_nowait(None)
-        except queue.Full:
-            try:
-                self.audio_q.get_nowait()
-            except queue.Empty:
-                pass
-            try:
-                self.audio_q.put_nowait(None)
-            except queue.Full:
-                pass
+        self.audio_q.put(None)
         self.cmd_q.put({"cmd": "shutdown", "rid": 0})
 
     # ---------------------------------------------------------------- áudio (thread própria)

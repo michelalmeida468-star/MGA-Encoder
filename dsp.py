@@ -1,7 +1,11 @@
-"""Processamento de áudio: predefinições internas e cadeia de plugins VST2/VST3.
+"""Processamento DSP nativo do MGA Encoder.
 
-Ordem do sinal: ganho de entrada -> predefinição interna -> plugins VST2/VST3.
-O ganho de saída é aplicado pelo motor depois desta cadeia.
+Cadeia: ganho de entrada -> AGC com gate de ruído -> crossover LR4 de 5 bandas
+-> compressão por banda com acoplamento -> plugins VST/Winamp -> ganho de saída
+-> limitador lookahead de segurança.
+
+Implementação original baseada em técnicas gerais de processamento dinâmico. Não
+reproduz código, nomes ou parâmetros proprietários de processadores comerciais.
 """
 import math
 import threading
@@ -9,139 +13,201 @@ import threading
 import numpy as np
 
 try:
-    from pedalboard import (Compressor, Gain, HighpassFilter, HighShelfFilter,
-                            LowpassFilter, LowShelfFilter, NoiseGate, Pedalboard, PeakFilter)
-    AVAILABLE = True
+    from pedalboard import LowpassFilter, HighpassFilter, Pedalboard
 except Exception:
-    AVAILABLE = False
+    LowpassFilter = HighpassFilter = Pedalboard = None
 
 NEUTRO = "Neutro (sem processamento)"
 
-# Cada etapa: (tipo, parâmetros...). hpf2 = filtro de graves de 12 dB/oitava.
-# Ajustados para entrada em torno de -18 dBFS (rms); use o 'ganho de entrada' para chegar a esse nível.
-# Valores conservadores: corte de graves inaudíveis, redução de "caixa" (~250-350 Hz),
-# presença moderada, compressão de banda larga e limitação de pico na saída.
+# Parâmetros de cada perfil: AGC, dinâmica por banda e correção tonal muito leve.
+# Thresholds e tempos são pontos de partida conservadores, não presets copiados.
 PRESETS = {
-    NEUTRO: ("Sem equalização ou compressão; mantém apenas a proteção de pico de segurança na saída.", []),
-    "Só proteção (limiter)": (
-        "Sem equalização ou compressão; limitador de pico mais conservador, com teto em -3 dBFS.",
-        [("limit", -3.0, 120)]),
-    "Voz clara (locução)": (
-        "Locução mais nítida e presente: corta graves de rumor, reduz o abafado, realça a inteligibilidade, "
-        "suaviza o 'S' e deixa o volume da voz constante.",
-        [("hpf2", 90), ("gate", -58, 3, 5, 150), ("peak", 250, -2.5, 1.0), ("peak", 3500, 3.0, 0.9),
-         ("peak", 6500, -2.0, 3.0), ("high", 9000, 2.0), ("comp", -20, 3.0, 10, 120), ("gain", 6.5),
-         ("limit", -1.0, 80)]),
-    "Música clara": (
-        "Música com graves firmes, médios limpos e brilho no agudo, com compressão suave que preserva a dinâmica.",
-        [("hpf2", 28), ("low", 100, 1.5), ("peak", 300, -1.5, 0.8), ("peak", 3000, 1.0, 0.9),
-         ("high", 10000, 2.5), ("comp", -18, 2.0, 20, 200), ("gain", 3.0), ("limit", -1.0, 100)]),
-    "Locução + música (misto)": (
-        "Equilíbrio para programação que alterna fala e música.",
-        [("hpf2", 60), ("peak", 250, -1.5, 1.0), ("peak", 3500, 2.0, 0.9), ("high", 9000, 2.0),
-         ("comp", -20, 2.5, 10, 150), ("gain", 6.0), ("limit", -1.0, 80)]),
-    "Rádio streaming (volume constante)": (
-        "Volume alto e uniforme para web rádio, bom em fones e celular; realça levemente graves e agudos.",
-        [("hpf2", 30), ("low", 90, 1.5), ("high", 9000, 1.5), ("comp", -22, 3.5, 12, 160), ("gain", 9.0),
-         ("limit", -1.0, 60)]),
-    "FM (forte e encorpado)": (
-        "Pré-ajuste de banda larga com graves moderados, presença e controle de picos. Não é processamento FM multibanda.",
-        [("hpf2", 35), ("low", 100, 1.5), ("peak", 350, -1.5, 1.0), ("peak", 4000, 1.5, 0.9),
-         ("high", 12000, 1.0), ("comp", -24, 3.0, 12, 180), ("gain", 8.0), ("limit", -1.0, 120)]),
+    NEUTRO: ("Sem AGC ou compressão multibanda; mantém apenas o limitador final de segurança.",
+             dict(enabled=False, ceiling=-1.0, release=180.0)),
+    "MGA | Transparente": (
+        "Controle discreto: preserva a dinâmica musical, corrige apenas excessos e mantém picos sob controle.",
+        dict(enabled=True, agc_target=-20.0, agc_ratio=1.45, agc_max=6.0, agc_min=-5.0,
+             agc_attack=450.0, agc_release=2200.0, gate=-58.0, hpf=25.0,
+             thresholds=(-25.0, -25.0, -25.0, -26.0, -27.0), ratios=(1.35, 1.35, 1.3, 1.25, 1.2),
+             max_reduction=3.0, attacks=(45, 40, 35, 30, 25), releases=(420, 380, 340, 300, 260),
+             band_gains=(0.0, 0.0, 0.0, 0.0, 0.0), coupling=0.18, ceiling=-1.2, release=180.0)),
+    "MGA | Equilíbrio": (
+        "Perfil geral para programação musical: AGC lento, cinco bandas moderadas e equilíbrio tonal natural.",
+        dict(enabled=True, agc_target=-19.0, agc_ratio=1.8, agc_max=9.0, agc_min=-7.0,
+             agc_attack=300.0, agc_release=1800.0, gate=-56.0, hpf=28.0,
+             thresholds=(-25.0, -25.0, -24.0, -25.0, -26.0), ratios=(1.7, 1.65, 1.6, 1.55, 1.45),
+             max_reduction=4.5, attacks=(35, 30, 25, 22, 18), releases=(360, 330, 300, 270, 240),
+             band_gains=(0.2, 0.2, 0.0, 0.25, 0.15), coupling=0.22, ceiling=-1.2, release=150.0)),
+    "MGA | Presença": (
+        "Maior densidade e presença para música popular. Compressão mais firme, sem perseguir volume a qualquer custo.",
+        dict(enabled=True, agc_target=-18.5, agc_ratio=2.0, agc_max=10.0, agc_min=-8.0,
+             agc_attack=240.0, agc_release=1500.0, gate=-55.0, hpf=30.0,
+             thresholds=(-26.0, -25.0, -24.0, -24.0, -25.0), ratios=(2.0, 1.9, 1.85, 1.75, 1.6),
+             max_reduction=6.0, attacks=(28, 25, 22, 18, 15), releases=(300, 280, 260, 230, 210),
+             band_gains=(0.25, 0.1, 0.0, 0.35, 0.2), coupling=0.28, ceiling=-1.0, release=130.0)),
+    "MGA | Voz e Jornalismo": (
+        "Para locução: AGC mais atento, graves desnecessários controlados e compressão multibanda para inteligibilidade estável.",
+        dict(enabled=True, agc_target=-18.0, agc_ratio=2.1, agc_max=12.0, agc_min=-9.0,
+             agc_attack=160.0, agc_release=1100.0, gate=-54.0, hpf=65.0,
+             thresholds=(-29.0, -26.0, -24.0, -24.0, -25.0), ratios=(2.2, 1.9, 1.8, 1.75, 1.6),
+             max_reduction=6.0, attacks=(18, 20, 18, 14, 12), releases=(260, 280, 250, 220, 200),
+             band_gains=(0.0, -0.2, 0.15, 0.4, -0.1), coupling=0.30, ceiling=-1.2, release=140.0)),
+    "MGA | Rock Aberto": (
+        "Rock e pop-rock com dinâmica aberta, graves firmes e agudos suaves. Recuperação lenta para preservar impacto e reduzir fadiga.",
+        dict(enabled=True, agc_target=-20.0, agc_ratio=1.65, agc_max=7.0, agc_min=-6.0,
+             agc_attack=420.0, agc_release=2300.0, gate=-58.0, hpf=28.0,
+             thresholds=(-24.0, -25.0, -25.0, -26.0, -27.0), ratios=(1.55, 1.5, 1.45, 1.4, 1.3),
+             max_reduction=3.8, attacks=(45, 40, 35, 32, 28), releases=(520, 480, 440, 400, 360),
+             band_gains=(0.25, 0.1, 0.0, 0.15, -0.1), coupling=0.38, ceiling=-1.3, release=190.0)),
+    "MGA | Rock Denso": (
+        "Rock e pop-rock de maior densidade, com ataque controlado e recuperação médio-rápida. Mais presença sem esmagar transientes.",
+        dict(enabled=True, agc_target=-19.0, agc_ratio=1.9, agc_max=8.0, agc_min=-7.0,
+             agc_attack=280.0, agc_release=1650.0, gate=-56.0, hpf=30.0,
+             thresholds=(-25.0, -25.0, -24.0, -24.0, -25.0), ratios=(1.9, 1.8, 1.75, 1.7, 1.55),
+             max_reduction=5.2, attacks=(30, 28, 24, 20, 18), releases=(300, 280, 260, 240, 220),
+             band_gains=(0.2, 0.1, 0.0, 0.25, 0.0), coupling=0.32, ceiling=-1.1, release=150.0)),
+    "MGA | Pop Contemporâneo": (
+        "Pop e programação variada com equilíbrio tonal, voz à frente e densidade moderada para transições consistentes entre faixas.",
+        dict(enabled=True, agc_target=-19.0, agc_ratio=1.85, agc_max=8.0, agc_min=-7.0,
+             agc_attack=300.0, agc_release=1750.0, gate=-56.0, hpf=28.0,
+             thresholds=(-25.0, -25.0, -24.5, -24.0, -25.5), ratios=(1.75, 1.7, 1.65, 1.6, 1.45),
+             max_reduction=4.8, attacks=(34, 30, 26, 23, 20), releases=(360, 330, 300, 280, 250),
+             band_gains=(0.15, 0.05, 0.0, 0.25, 0.05), coupling=0.30, ceiling=-1.2, release=160.0)),
+    "MGA | Urbano e Graves": (
+        "R&B, hip-hop, arrocha e música eletrônica com controle reforçado da região grave, preservando articulação e evitando bombeamento.",
+        dict(enabled=True, agc_target=-19.0, agc_ratio=1.85, agc_max=8.0, agc_min=-7.0,
+             agc_attack=330.0, agc_release=1900.0, gate=-56.0, hpf=27.0,
+             thresholds=(-27.0, -25.0, -24.0, -24.5, -26.0), ratios=(2.0, 1.75, 1.6, 1.55, 1.4),
+             max_reduction=5.0, attacks=(38, 32, 26, 24, 22), releases=(420, 360, 320, 290, 270),
+             band_gains=(0.1, 0.0, 0.0, 0.2, 0.0), coupling=0.34, ceiling=-1.2, release=170.0)),
+    "MGA | Suave e Acústico": (
+        "MPB, sertanejo acústico, jazz leve e baladas. Compressão baixa, recuperação lenta e agudos discretos para audição prolongada.",
+        dict(enabled=True, agc_target=-21.0, agc_ratio=1.45, agc_max=5.0, agc_min=-5.0,
+             agc_attack=500.0, agc_release=2600.0, gate=-59.0, hpf=25.0,
+             thresholds=(-24.0, -25.0, -25.0, -26.0, -28.0), ratios=(1.35, 1.35, 1.3, 1.25, 1.2),
+             max_reduction=2.8, attacks=(55, 50, 45, 40, 35), releases=(600, 560, 520, 480, 440),
+             band_gains=(0.0, 0.0, 0.0, 0.0, -0.2), coupling=0.42, ceiling=-1.5, release=220.0)),
+    "MGA | Notícias Dinâmico": (
+        "Notícias, entrevistas e fala ao vivo com recuperação ágil, controle de proximidade e ruído sem gate agressivo.",
+        dict(enabled=True, agc_target=-19.0, agc_ratio=2.0, agc_max=10.0, agc_min=-8.0,
+             agc_attack=190.0, agc_release=1450.0, gate=-57.0, hpf=70.0,
+             thresholds=(-28.0, -26.0, -24.5, -24.0, -26.0), ratios=(2.0, 1.85, 1.75, 1.65, 1.45),
+             max_reduction=5.5, attacks=(22, 22, 20, 18, 16), releases=(330, 320, 290, 260, 240),
+             band_gains=(0.0, -0.1, 0.1, 0.3, -0.15), coupling=0.38, ceiling=-1.3, release=160.0)),
+    "MGA | Esportes e Ao Vivo": (
+        "Esportes, locução enérgica e programas ao vivo. Controle rápido de variações, mas com gate mais baixo para não elevar ruído de ambiente.",
+        dict(enabled=True, agc_target=-19.0, agc_ratio=2.0, agc_max=9.0, agc_min=-8.0,
+             agc_attack=170.0, agc_release=1700.0, gate=-61.0, hpf=45.0,
+             thresholds=(-27.0, -26.0, -25.0, -24.5, -26.0), ratios=(2.0, 1.9, 1.8, 1.7, 1.5),
+             max_reduction=5.5, attacks=(20, 22, 20, 18, 16), releases=(390, 360, 330, 300, 280),
+             band_gains=(0.0, 0.0, 0.1, 0.25, -0.1), coupling=0.42, ceiling=-1.3, release=170.0)),
+
 }
 
-
-# --- Predefinições adicionais: combinações próprias de equalização e compressão de banda larga.
-# Não são modelos de processadores comerciais nem substituem processamento multibanda profissional.
-PRESETS.update({
-    "Pop FM — alto e brilhante": (
-        "Graves moderados, voz presente e agudos controlados, com compressão em dois estágios.",
-        [("hpf2", 35), ("low", 100, 1.5), ("peak", 300, -1.5, 1.0), ("peak", 3500, 2.0, 0.9), ("high", 10000, 2.0),
-         ("comp", -28, 2.0, 60, 800), ("comp", -22, 3.0, 12, 180), ("gain", 8.0),
-         ("limit", -1.0, 120)]),
-    "Urbano / Funk — graves fortes": (
-        "Graves controlados e médios limpos. Evita reforço harmônico artificial que pode aumentar a distorção.",
-        [("hpf2", 32), ("low", 70, 2.0), ("low", 120, 1.0), ("peak", 250, -2.0, 1.0), ("peak", 3000, 1.5, 0.9),
-         ("high", 9000, 1.5), ("comp", -26, 2.0, 50, 500), ("comp", -22, 3.5, 12, 180),
-         ("gain", 8.0), ("limit", -1.0, 120)]),
-    "Sertanejo / Pagode — voz e calor": (
-        "Voz à frente com calor nos médios-graves, violão e instrumentos de corda claros e compressão suave "
-        "que não achata a música.",
-        [("hpf2", 50), ("low", 150, 1.5), ("peak", 300, -1.5, 1.0), ("peak", 2500, 2.0, 0.9), ("peak", 5000, 1.5, 1.0),
-         ("high", 10000, 1.5), ("comp", -24, 2.0, 40, 400), ("comp", -20, 3.0, 10, 160), ("gain", 10.5),
-         ("limit", -1.0, 120)]),
-    "Rock / Pop-Rock — médios firmes": (
-        "Guitarras e bateria com ataque: médios firmes, presença na faixa de 2 a 5 kHz e brilho moderado.",
-        [("hpf2", 40), ("low", 90, 1.0), ("peak", 400, -1.5, 1.0), ("peak", 2000, 1.5, 0.8), ("peak", 4500, 1.5, 1.0),
-         ("high", 10000, 1.5), ("comp", -26, 2.0, 50, 600), ("comp", -21, 3.0, 12, 180),
-         ("gain", 8.0), ("limit", -1.0, 120)]),
-    "Gospel / Louvor — amplo e suave": (
-        "Som aberto e agradável de ouvir por muito tempo: graves macios, vozes e coros claros, compressão leve.",
-        [("hpf2", 40), ("low", 120, 1.5), ("peak", 350, -1.0, 1.0), ("peak", 3000, 1.0, 0.9), ("high", 9000, 2.0),
-         ("comp", -22, 2.0, 40, 450), ("gain", 7.0), ("limit", -1.0, 80)]),
-    "Notícias / Esportes / Talk — voz forte": (
-        "Foco total na locução: corta graves, realça a inteligibilidade, controla o 'S' e mantém o volume da voz "
-        "constante mesmo com variação de microfone.",
-        [("hpf2", 100), ("gate", -58, 2.0, 5, 150), ("peak", 200, -2.0, 1.0), ("peak", 2800, 3.5, 0.9),
-         ("peak", 6500, -2.0, 3.0), ("high", 8000, 1.0), ("comp", -24, 3.0, 50, 500), ("comp", -20, 4.0, 6, 120),
-         ("gain", 13.0), ("limit", -1.0, 120)]),
-    "Natural e constante (estilo Breakaway)": (
-        "Volume mais uniforme com compressão lenta e equalização mínima; não é um AGC de transmissão dedicado.",
-        [("hpf2", 30), ("low", 100, 1.0), ("high", 10000, 1.5), ("comp", -30, 1.8, 200, 1200),
-         ("comp", -22, 2.2, 30, 250), ("gain", 10.0), ("limit", -1.0, 80)]),
-    "Denso e moderno (estilo Stereo Tool)": (
-        "Compressão em estágios e equalização moderada, sem geração artificial de harmônicos.",
-        [("hpf2", 32), ("low", 90, 1.5), ("peak", 320, -1.5, 1.0), ("peak", 3800, 2.0, 0.9), ("high", 11000, 2.0),
-         ("comp", -30, 2.0, 120, 1000), ("comp", -24, 3.0, 30, 250),
-         ("comp", -20, 4.0, 10, 180), ("gain", 8.0), ("limit", -1.0, 120)]),
-    "Clássico / Jazz / MPB — dinâmica preservada": (
-        "Quase não comprime: mantém os contrastes entre trechos fortes e fracos. Só controla variações grandes "
-        "e protege contra estouro.",
-        [("hpf2", 25), ("peak", 300, -0.8, 0.8), ("high", 12000, 1.0), ("comp", -18, 1.5, 60, 500), ("gain", 2.5),
-         ("limit", -1.0, 100)]),
-    "AM / Comunitária — foco na voz": (
-        "Para rádio AM ou caixas pequenas: corta graves e agudos extremos, realça a voz e comprime forte para "
-        "ser ouvida mesmo com ruído ambiente.",
-        [("hpf2", 120), ("lpf2", 7500), ("gate", -55, 2.0, 5, 150), ("peak", 250, -2.0, 1.0), ("peak", 2500, 4.0, 0.9),
-         ("comp", -26, 3.5, 30, 300), ("comp", -20, 5.0, 5, 100), ("gain", 15.5), ("limit", -1.0, 120)]),
-    "Madrugada / Noturno — suave": (
-        "Som mais calmo para programação noturna: graves e agudos levemente reduzidos, volume uniforme e baixo.",
-        [("hpf2", 40), ("low", 100, -1.0), ("high", 9000, -1.5), ("comp", -24, 3.0, 60, 600), ("gain", 7.5),
-         ("limit", -1.5, 100)]),
-})
+_CROSSOVERS = (120.0, 500.0, 2200.0, 6500.0)
 
 
-def _build(steps):
-    out = []
-    for st in steps:
-        k = st[0]
-        if k == "hpf2":
-            out += [HighpassFilter(st[1]), HighpassFilter(st[1])]
-        elif k == "low":
-            out.append(LowShelfFilter(cutoff_frequency_hz=st[1], gain_db=st[2], q=0.7))
-        elif k == "high":
-            out.append(HighShelfFilter(cutoff_frequency_hz=st[1], gain_db=st[2], q=0.7))
-        elif k == "peak":
-            out.append(PeakFilter(cutoff_frequency_hz=st[1], gain_db=st[2], q=st[3]))
-        elif k == "lpf2":                                      # corte de agudos (12 dB/oitava): rádio AM/comunitária
-            out += [LowpassFilter(st[1]), LowpassFilter(st[1])]
-        elif k == "gate":
-            out.append(NoiseGate(threshold_db=st[1], ratio=st[2], attack_ms=st[3], release_ms=st[4]))
-        elif k == "comp":
-            out.append(Compressor(threshold_db=st[1], ratio=st[2], attack_ms=st[3], release_ms=st[4]))
-        elif k == "gain":
-            out.append(Gain(gain_db=st[1]))
-    return out
+def _db(x):
+    return 20.0 * math.log10(max(float(x), 1e-9))
+
+
+def _lin(db):
+    return 10.0 ** (float(db) / 20.0)
+
+
+class _Crossover:
+    """Divisão complementar de banda com filtros nativos otimizados."""
+    def __init__(self, fc, sr):
+        if Pedalboard is None:
+            raise RuntimeError("A biblioteca pedalboard é necessária para o crossover multibanda.")
+        self.low = Pedalboard([LowpassFilter(float(fc))])
+        self.high = Pedalboard([HighpassFilter(float(fc))])
+        self.sr = float(sr)
+
+    def split(self, x):
+        # pedalboard recebe canais x amostras e mantém o estado entre blocos.
+        a = np.ascontiguousarray(x.T, dtype=np.float32)
+        lo = self.low(a, self.sr, reset=False).T.copy()
+        hi = self.high(a, self.sr, reset=False).T.copy()
+        return lo, hi
+
+
+class _Dynamics:
+    def __init__(self, cfg, sr):
+        self.cfg, self.sr = cfg, sr
+        self.agc_gain = 1.0
+        self.band_gain = np.ones(5, dtype=np.float64)
+        self.subsonic = Pedalboard([HighpassFilter(float(cfg.get("hpf", 28.0))),
+                                    HighpassFilter(float(cfg.get("hpf", 28.0)))])
+        self.cross = [_Crossover(fc, sr) for fc in _CROSSOVERS]
+        self.agc_env = 0.0
+
+    @staticmethod
+    def _smooth(current, target, dt, attack_ms, release_ms):
+        ms = attack_ms if target < current else release_ms
+        coeff = 1.0 - math.exp(-dt / max(ms / 1000.0, 0.001))
+        return current + coeff * (target - current)
+
+    def process(self, x, sr):
+        if not self.cfg.get("enabled") or x.shape[0] == 0:
+            return x
+        dt = x.shape[0] / float(sr)
+        x = self.subsonic(np.ascontiguousarray(x.T), float(sr), reset=False).T.copy()
+        # AGC estéreo vinculado: detecta RMS conjunto para não deslocar a imagem estéreo.
+        rms = float(np.sqrt(np.mean(np.square(x, dtype=np.float64))))
+        level = _db(rms)
+        gate = self.cfg["gate"]
+        if level < gate:
+            agc_target = self.agc_gain  # congelamento: não levanta ruído em pausas
+        else:
+            target_level = self.cfg["agc_target"]
+            ratio = self.cfg["agc_ratio"]
+            desired_db = (target_level + (level-target_level)/ratio) - level
+            desired_db = min(self.cfg["agc_max"], max(self.cfg["agc_min"], desired_db))
+            agc_target = _lin(desired_db)
+        self.agc_gain = self._smooth(self.agc_gain, agc_target, dt,
+                                     self.cfg["agc_attack"], self.cfg["agc_release"])
+        x = (x * np.float32(self.agc_gain)).astype(np.float32, copy=False)
+
+        # Quatro divisões complementares produzem cinco bandas recombináveis.
+        bands, remainder = [], x
+        for split in self.cross:
+            lo, remainder = split.split(remainder)
+            bands.append(lo)
+        bands.append(remainder)
+
+        reductions = np.zeros(5, dtype=np.float64)
+        for i, band in enumerate(bands):
+            brms = float(np.sqrt(np.mean(np.square(band, dtype=np.float64))))
+            blevel = _db(brms)
+            threshold = self.cfg["thresholds"][i]
+            ratio = self.cfg["ratios"][i]
+            reduction = max(0.0, (blevel-threshold) * (1.0 - 1.0/ratio))
+            reductions[i] = min(self.cfg["max_reduction"], reduction)
+        # Acoplamento leve: movimentos correlacionados entre bandas vizinhas evitam timbre instável.
+        coupled = reductions.copy()
+        amount = float(self.cfg.get("coupling", 0.0))
+        for i in range(5):
+            neighbors = [reductions[j] for j in (i-1, i+1) if 0 <= j < 5]
+            if neighbors:
+                coupled[i] = (1.0-amount)*reductions[i] + amount*(sum(neighbors)/len(neighbors))
+        out = np.zeros_like(x)
+        for i, band in enumerate(bands):
+            target_db = -coupled[i] + self.cfg["band_gains"][i]
+            target_gain = _lin(target_db)
+            self.band_gain[i] = self._smooth(self.band_gain[i], target_gain, dt,
+                                             self.cfg["attacks"][i], self.cfg["releases"][i])
+            out += band * np.float32(self.band_gain[i])
+        return out
 
 
 class LookaheadLimiter:
-    """Limitador de pico estéreo com lookahead, ataque imediato e recuperação suave."""
-
-    def __init__(self, threshold_db=-1.0, release_ms=120.0, lookahead_ms=5.0, sample_rate=48000):
-        self.ceiling = float(10.0 ** (float(threshold_db) / 20.0))
+    """Limitador estéreo lookahead com ataque imediato e recuperação suave."""
+    def __init__(self, threshold_db=-1.0, release_ms=150.0, lookahead_ms=5.0, sample_rate=48000):
+        self.ceiling = _lin(threshold_db)
         self.release_ms = max(10.0, float(release_ms))
         self.lookahead = max(1, int(round(float(sample_rate) * float(lookahead_ms) / 1000.0)))
-        self.release_coeff = 1.0 - math.exp(-1.0 / (float(sample_rate) * self.release_ms / 1000.0))
+        self.sr = float(sample_rate)
         self.delay = np.zeros((self.lookahead, 2), dtype=np.float32)
         self.gain = 1.0
 
@@ -155,16 +221,15 @@ class LookaheadLimiter:
         windows = np.lib.stride_tricks.sliding_window_view(peaks, self.lookahead + 1)
         future_peak = np.max(windows, axis=1)[:frames]
         target = np.minimum(1.0, self.ceiling / np.maximum(future_peak, 1e-12))
-
+        coeff = 1.0 - math.exp(-1.0 / (self.sr * self.release_ms / 1000.0))
         gains = np.empty(frames, dtype=np.float32)
         gain = self.gain
         for i, wanted in enumerate(target):
-            if wanted < gain:                 # ataque: reduz imediatamente, usando a janela de antecipação
+            if wanted < gain:
                 gain = float(wanted)
-            else:                             # recuperação: sobe suavemente para evitar bombeamento
-                gain += self.release_coeff * (float(wanted) - gain)
+            else:
+                gain += coeff * (float(wanted) - gain)
             gains[i] = gain
-
         out = joined[:frames] * gains[:, None]
         self.delay = joined[frames:].copy()
         self.gain = gain
@@ -172,56 +237,64 @@ class LookaheadLimiter:
 
 
 class Processor:
-    """Junta ganho de entrada, predefinição interna e plugins VST2/VST3."""
-
-    def __init__(self, vst_chain):
+    """DSP MGA com integração compatível com VST e Winamp existentes."""
+    def __init__(self, vst_chain, winamp_chain=None):
         self.vst = vst_chain
+        self.winamp = winamp_chain
         self.gain_lin = 1.0
         self.output_gain_lin = 1.0
         self.preset = NEUTRO
-        self._board = None
-        self._lock = threading.Lock()
+        self._lock = threading.RLock()
         self.faulted = False
-        self._limiter = LookaheadLimiter(-1.0, 120.0)
+        self._cfg = PRESETS[NEUTRO][1]
+        self._dynamics = None
+        self._limiter = LookaheadLimiter(-1.0, 180.0)
 
     def set_gain_db(self, db):
-        self.gain_lin = float(10 ** (float(db) / 20.0))
+        self.gain_lin = _lin(db)
 
     def set_output_gain_db(self, db):
-        self.output_gain_lin = float(10 ** (float(db) / 20.0))
+        self.output_gain_lin = _lin(db)
 
+    def apply_gain(self, blk):
+        return blk if self.gain_lin == 1.0 else blk * np.float32(self.gain_lin)
+
+    def set_preset(self, name):
+        cfg = dict(PRESETS.get(name, PRESETS[NEUTRO])[1])
+        dynamics = _Dynamics(cfg, 48000) if cfg.get("enabled") else None
+        limiter = LookaheadLimiter(cfg.get("ceiling", -1.0), cfg.get("release", 180.0), sample_rate=48000)
+        with self._lock:
+            self.preset, self._cfg, self._dynamics, self._limiter = name, cfg, dynamics, limiter
+            self.faulted = False
+
+    def active(self):
+        return (self._dynamics is not None and not self.faulted) or \
+               (self.vst is not None and self.vst.active()) or \
+               (self.winamp is not None and self.winamp.active())
+
+    def process(self, blk, sr=48000):
+        out = np.asarray(blk, dtype=np.float32)
+        with self._lock:
+            dynamics = self._dynamics
+            if dynamics is not None and not self.faulted:
+                try:
+                    out = dynamics.process(out, sr)
+                except Exception:
+                    self.faulted = True
+        if self.vst is not None and self.vst.active():
+            out = self.vst.process(out, sr)
+        if self.winamp is not None and self.winamp.active():
+            out = self.winamp.process(out, sr)
+        return np.asarray(out, dtype=np.float32)
+
+    def apply_output_stage(self, blk):
+        """Fader pós-DSP seguido do limitador de segurança, antes do encoder."""
+        out = blk if self.output_gain_lin == 1.0 else blk * np.float32(self.output_gain_lin)
+        return self._limiter.process(out)
+
+    # Compatibilidade com chamadas de versões anteriores.
     def apply_output_gain(self, blk):
         return blk if self.output_gain_lin == 1.0 else blk * np.float32(self.output_gain_lin)
 
     def apply_limiter(self, blk):
         return self._limiter.process(blk)
-
-    def set_preset(self, name):
-        steps = PRESETS.get(name, PRESETS[NEUTRO])[1]
-        limit_step = next((st for st in reversed(steps) if st[0] == "limit"), ("limit", -1.0, 120.0))
-        audio_steps = [st for st in steps if st[0] != "limit"]
-        board = Pedalboard(_build(audio_steps)) if (AVAILABLE and audio_steps) else None
-        limiter = LookaheadLimiter(limit_step[1], limit_step[2], sample_rate=48000)
-        with self._lock:
-            self.preset, self._board, self._limiter, self.faulted = name, board, limiter, False
-
-    def apply_gain(self, blk):
-        return blk if self.gain_lin == 1.0 else blk * np.float32(self.gain_lin)
-
-    def active(self):
-        return (self._board is not None and not self.faulted) or self.vst.active()
-
-    def process(self, blk, sr):
-        """blk: (frames, 2) float32 -> (frames, 2) float32."""
-        out = blk
-        with self._lock:
-            board = self._board
-            if board is not None and not self.faulted:
-                try:
-                    a = np.ascontiguousarray(out.T, dtype=np.float32)
-                    out = np.ascontiguousarray(board(a, sr, reset=False).T)
-                except Exception:
-                    self.faulted = True
-        if self.vst.active():
-            out = self.vst.process(out, sr)
-        return out
