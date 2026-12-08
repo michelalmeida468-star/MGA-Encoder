@@ -157,6 +157,8 @@ class Settings:
         self.path = Path(path) if path else data_dir() / "config.json"
         self.data = copy.deepcopy(DEFAULTS)
         self.profiles = {}
+        # Perfil selecionado na interface; None representa a configuração atual.
+        self.active_profile = None
         self.load()
 
     def load(self):
@@ -167,6 +169,8 @@ class Settings:
             if cur.get("rds_json_field") and not self.data.get("rds_template"):
                 self.data["rds_template"] = cur["rds_json_field"]          # migração de versões anteriores
             self.profiles = raw.get("profiles", {})
+            active = raw.get("active_profile")
+            self.active_profile = active if isinstance(active, str) and active in self.profiles else None
             for k in SECRET_KEYS:
                 self.data[k] = secure.unprotect(self.data.get(k, ""))
             self.data["destinations"] = [self._complete(d) for d in self.data.get("destinations", [])]
@@ -199,8 +203,11 @@ class Settings:
             cur = dict(self.data)
             for k in SECRET_KEYS:
                 cur[k] = secure.protect(cur.get(k, ""))
-            tmp.write_text(json.dumps({"current": cur, "profiles": self.profiles},
-                                      ensure_ascii=False, indent=2), encoding="utf-8")
+            tmp.write_text(json.dumps({
+                "current": cur,
+                "profiles": self.profiles,
+                "active_profile": self.active_profile,
+            }, ensure_ascii=False, indent=2), encoding="utf-8")
             tmp.replace(self.path)
         except Exception:
             pass
