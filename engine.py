@@ -88,6 +88,7 @@ class FFmpegProc:
 
     def __init__(self, ffmpeg, cfg, out_q, log):
         self.out_q, self.log = out_q, log
+        self.failed = False
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error",
                "-f", "s16le", "-ar", str(INT_SR), "-ac", "2", "-i", "pipe:0",
                "-vn", "-ar", str(cfg["samplerate"]), "-ac", str(cfg["channels"]),
@@ -107,13 +108,18 @@ class FFmpegProc:
                 try:
                     self.out_q.put_nowait(d)
                 except queue.Full:
+                    # Nunca descartar bytes codificados isoladamente: isso corrompe
+                    # frames/containers. Sinaliza falha e reinicia o encoder por inteiro.
+                    self.failed = True
+                    self.log("Fila de áudio codificado saturada; reiniciando encoder para evitar fluxo corrompido.")
                     try:
-                        self.out_q.get_nowait()
-                        self.out_q.put_nowait(d)
+                        self.p.kill()
                     except Exception:
                         pass
-        except Exception:
-            pass
+                    return
+        except Exception as exc:
+            self.failed = True
+            self.log(f"Falha ao ler a saída do FFmpeg: {exc}")
 
     def _read_err(self):
         try:
@@ -122,9 +128,13 @@ class FFmpegProc:
                 if txt:
                     self.log(f"ffmpeg: {txt}")
         except Exception:
-            pass
+            self.failed = True
+        if self.p.poll() not in (None, 0):
+            self.failed = True
 
     def write(self, data: bytes) -> bool:
+        if self.failed or self.p.poll() is not None:
+            return False
         try:
             self.p.stdin.write(data)
             self.p.stdin.flush()
@@ -179,6 +189,7 @@ class Destination:
         self.last_error = None
         self.last_error_t = None
         self.connected_since = None
+        self.connected_total_s = 0.0
         self.disconnected_at = None          # instante em que ficou sem conexão (usado pelos avisos)
         self.stopped_at = None
         self._had_connection = False
@@ -194,6 +205,19 @@ class Destination:
         if kind == "erro":
             self.last_error, self.last_error_t = msg, ts
         self.eng._persist_event(self.cfg.get("name", "?"), ts, kind, msg)
+
+    def connected_seconds(self, now=None):
+        """Tempo acumulado efetivamente conectado nesta sessão, inclusive após reconexões."""
+        total = self.connected_total_s
+        if self.connected_since is not None:
+            total += max(0.0, (time.time() if now is None else now) - self.connected_since)
+        return total
+
+    def _mark_disconnected(self, when=None):
+        if self.connected_since is not None:
+            self.connected_total_s += max(0.0, (time.time() if when is None else when) - self.connected_since)
+            self.connected_since = None
+        self.connected = False
 
     # ---------------------------------------------------------------- ciclo de vida
     def start(self):
@@ -211,6 +235,7 @@ class Destination:
         self.stopped_at = None
         self.reconnects = self.attempts = 0
         self.last_error = self.last_error_t = self.connected_since = None
+        self.connected_total_s = 0.0
         self._had_connection = False
         self._last_conn_err = (None, 0.0)
         self.status = "Conectando ao servidor..."
@@ -236,9 +261,8 @@ class Destination:
                 self._proc.close()
             self._proc = None
         self._close_sock()
-        self.connected = False
+        self._mark_disconnected()
         self.listeners = None
-        self.connected_since = None
         self.stopped_at = time.time()
         self.status = "Parado"
         self.event("parou", "Parada")
@@ -297,13 +321,16 @@ class Destination:
         sock, next_try, need_restart = None, 0.0, False
         while not stop.is_set():
             ogg = self.cfg["format"] in ("vorbis", "opus")
+            current_proc = self._proc
+            if current_proc is not None and current_proc.failed:
+                self._respawn_ev.set()
             if self._reconnect.is_set() or (self._respawn_ev.is_set() and ogg):
                 self._reconnect.clear()
                 self._respawn_ev.clear()
                 self._close_sock()
                 sock = None
-                self.connected = False
-                self.connected_since = None
+                self._mark_disconnected()
+                self.disconnected_at = time.time()
                 self.listeners = None
                 self.status = "Reconectando..."
                 self.event("info", "Reconectando para aplicar mudanças")
@@ -369,8 +396,7 @@ class Destination:
                 self.event("erro", f"Conexão perdida: {e}")
                 self._close_sock()
                 sock = None
-                self.connected = False
-                self.connected_since = None
+                self._mark_disconnected()
                 self.disconnected_at = time.time()
                 self.listeners = None
                 self.status = "Conexão perdida. Reconectando…"
@@ -434,8 +460,22 @@ class Engine:
         self._last_audio = self._clock = time.time()
         self._sig_since = self._sil_since = None
         self._warned_prep = False
-        threading.Thread(target=self._work, daemon=True).start()
-        threading.Thread(target=self._meta_loop, daemon=True).start()
+        self._capture_stalled = False
+        # Diagnóstico de captura: contadores baratos atualizados nos callbacks.
+        self._diag_lock = threading.Lock()
+        self._diag = {
+            "callback_blocks": 0, "queue_drops": 0, "callback_status": 0,
+            "input_overflows": 0, "input_underflows": 0, "clipped_blocks": 0,
+            "clipped_samples": 0, "max_queue": 0, "last_callback": None,
+            "last_block_frames": 0, "capture_errors": 0,
+            "processed_blocks": 0, "processing_errors": 0,
+            "last_processing_ms": 0.0, "max_processing_ms": 0.0,
+            "output_clip_samples": 0,
+        }
+        self._work_thread = threading.Thread(target=self._work, name="MGA-AudioWorker", daemon=True)
+        self._meta_thread = threading.Thread(target=self._meta_loop, name="MGA-Metadata", daemon=True)
+        self._work_thread.start()
+        self._meta_thread.start()
 
     def _log(self, msg):
         self.log_q.put(time.strftime("%H:%M:%S ") + msg)
@@ -461,10 +501,88 @@ class Engine:
     def capturing(self) -> bool:
         return self._cap is not None
 
+    def diagnostics(self):
+        """Snapshot seguro das condições de captura e processamento."""
+        with self._diag_lock:
+            d = dict(self._diag)
+        cap = self._cap or {}
+        destinations = list(self.dests.values())
+        encoders = [getattr(d, "_proc", None) for d in destinations if d.running]
+        d.update({
+            "destination_count": len(destinations),
+            "connected_destinations": sum(1 for dest in destinations if dest.running and dest.connected),
+            "running_destinations": sum(1 for dest in destinations if dest.running),
+            "encoder_processes": sum(1 for proc in encoders if proc is not None and proc.p.poll() is None),
+            "encoder_failures": sum(1 for proc in encoders if proc is not None and proc.p.poll() is not None),
+            "capturing": bool(cap), "capture_kind": cap.get("kind", "—"),
+            "device": cap.get("device", "—"), "sample_rate": cap.get("sr"),
+            "channels": cap.get("ch"), "queue_size": self._aq.qsize(),
+            "queue_capacity": self._aq.maxsize, "last_audio": self._last_audio,
+            "streaming": self.streaming, "dsp_faulted": bool(self.proc.faulted),
+            "ffmpeg_available": bool(os.path.isfile(self.ffmpeg) or __import__("shutil").which(self.ffmpeg)),
+            "capture_stalled": bool(self._capture_stalled),
+        })
+        return d
+
+    def _enqueue_audio(self, gen, raw):
+        """Mantém a captura em tempo real: sob sobrecarga descarta o bloco mais antigo."""
+        item = (gen, raw)
+        try:
+            self._aq.put_nowait(item)
+            return True
+        except queue.Full:
+            try:
+                self._aq.get_nowait()
+            except queue.Empty:
+                pass
+            self._diag_drop()
+            try:
+                self._aq.put_nowait(item)
+                return True
+            except queue.Full:
+                self._diag_drop()
+                return False
+
+    def _diag_callback(self, raw=None, status=0, frames=0):
+        now = time.time()
+        with self._diag_lock:
+            self._diag["callback_blocks"] += 1
+            self._diag["last_callback"] = now
+            self._diag["last_block_frames"] = int(frames or (len(raw) if raw is not None else 0))
+            if status:
+                self._diag["callback_status"] += 1
+                # PortAudio CallbackFlags: input_overflow / input_underflow.
+                overflow = bool(getattr(status, "input_overflow", False))
+                underflow = bool(getattr(status, "input_underflow", False))
+                # sounddevice entrega CallbackFlags; PyAudioWPatch entrega bitmask inteiro.
+                if isinstance(status, int) and pyaudio is not None:
+                    overflow = overflow or bool(status & getattr(pyaudio, "paInputOverflow", 2))
+                    underflow = underflow or bool(status & getattr(pyaudio, "paInputUnderflow", 1))
+                if overflow:
+                    self._diag["input_overflows"] += 1
+                if underflow:
+                    self._diag["input_underflows"] += 1
+            if raw is not None:
+                try:
+                    a = np.asarray(raw)
+                    clipped = np.abs(a) >= 0.999
+                    n = int(np.count_nonzero(clipped))
+                    if n:
+                        self._diag["clipped_blocks"] += 1
+                        self._diag["clipped_samples"] += n
+                except Exception:
+                    pass
+            self._diag["max_queue"] = max(self._diag["max_queue"], self._aq.qsize())
+
+    def _diag_drop(self):
+        with self._diag_lock:
+            self._diag["queue_drops"] += 1
+
     # ------------------------------------------------------------ captura
     def start_capture(self, kind, label=""):
         """kind: 'input' (microfone/linha/mesa) ou 'output' (o que toca nos alto-falantes)."""
         self.stop_capture()
+        self._capture_stalled = False
         if kind == "output":
             self._start_loopback(label)
         else:
@@ -475,8 +593,15 @@ class Engine:
         if cap:
             try:
                 cap["close"]()
-            except Exception:
-                pass
+            except Exception as e:
+                self._log(f"Aviso ao fechar a captura: {e}")
+        # Descarta blocos da geração anterior para que uma troca de dispositivo
+        # não introduza atraso perceptível na nova captura.
+        while True:
+            try:
+                self._aq.get_nowait()
+            except queue.Empty:
+                break
         self.level = [-90.0, -90.0]
 
     def _make_resampler(self, sr):
@@ -503,14 +628,12 @@ class Engine:
         sr, ch, gen = int(info["default_samplerate"]), max(1, min(2, int(info["max_input_channels"]))), self._next_gen()
 
         def cb(indata, frames, time_info, status):
-            try:
-                self._aq.put_nowait((gen, indata.copy()))
-            except queue.Full:
-                pass
+            self._diag_callback(indata, status, frames)
+            self._enqueue_audio(gen, indata.copy())
         stream = sd.InputStream(device=idx, channels=ch, samplerate=sr, blocksize=1024, dtype="float32", callback=cb)
         stream.start()
-        self._cap = dict(kind="input", sr=sr, ch=ch, gen=gen, rs=self._make_resampler(sr),
-                         close=lambda: (stream.stop(), stream.close()))
+        self._cap = dict(kind="input", sr=sr, ch=ch, gen=gen, device=info["name"],
+                         rs=self._make_resampler(sr), close=lambda: (stream.stop(), stream.close()))
         self._log(f"Entrada: {info['name']} ({sr} Hz, {ch} canal(is))")
 
     def _start_loopback(self, label):
@@ -529,9 +652,12 @@ class Engine:
 
             def cb(in_data, frame_count, time_info, status):
                 try:
-                    self._aq.put_nowait((gen, np.frombuffer(in_data, dtype=np.float32).reshape(-1, ch).copy()))
+                    raw = np.frombuffer(in_data, dtype=np.float32).reshape(-1, ch).copy()
+                    self._diag_callback(raw, status, frame_count)
+                    self._enqueue_audio(gen, raw)
                 except Exception:
-                    pass
+                    with self._diag_lock:
+                        self._diag["capture_errors"] += 1
                 return (None, pyaudio.paContinue)
             stream = p.open(format=pyaudio.paFloat32, channels=ch, rate=sr, input=True,
                             input_device_index=info["index"], frames_per_buffer=1024, stream_callback=cb)
@@ -545,7 +671,8 @@ class Engine:
                 stream.close()
             finally:
                 p.terminate()
-        self._cap = dict(kind="output", sr=sr, ch=ch, gen=gen, rs=self._make_resampler(sr), close=close)
+        self._cap = dict(kind="output", sr=sr, ch=ch, gen=gen, device=info["name"],
+                         rs=self._make_resampler(sr), close=close)
         self._log(f"Capturando a saída: {info['name']} ({sr} Hz, {ch} canais)")
 
     # ------------------------------------------------------------ processamento
@@ -594,6 +721,11 @@ class Engine:
                 continue
             if blk.shape[0] == 0:
                 continue
+            if self._capture_stalled:
+                self._capture_stalled = False
+                ts = time.time()
+                self._log("Captura de áudio recuperada.")
+                self._persist_event("Captura", ts, "ok", "Recebimento de áudio recuperado")
             self._last_audio = self._clock = time.time()
             # Medidor de entrada: nível bruto capturado, antes do fader de entrada (dBFS).
             raw_input_peak = self._peaks(blk)
@@ -602,20 +734,35 @@ class Engine:
             blk = self.proc.apply_gain(blk)
             post_input_gain_peak = self._peaks(blk)
             streaming = self.streaming
+            process_started = time.perf_counter()
             if streaming or self.chain.editor_open or self.process_when_idle:   # o VU de saída mostra o efeito do plugin
                 out = blk
                 try:
                     if self.proc.active():
+                        was_faulted = self.proc.faulted
                         out = self.proc.process(blk, INT_SR)
+                        if self.proc.faulted and not was_faulted:
+                            with self._diag_lock:
+                                self._diag["processing_errors"] += 1
+                            self._log(f"Falha no DSP; processamento nativo desativado: {self.proc.last_error or 'erro não identificado'}")
                     # O fader de saída e o limitador de segurança ficam depois de
                     # todos os processadores/plugins e imediatamente antes do encoder.
                     out = self.proc.apply_output_stage(out)
                 except Exception as e:
                     self.proc.faulted = True
+                    with self._diag_lock:
+                        self._diag["processing_errors"] += 1
                     self._log(f"Erro no processamento de áudio — bypass ativado: {e}")
                     out = self.proc.apply_output_stage(blk)
+                safe_out = np.clip(out, -1.0, 1.0)
                 if streaming:
-                    self._write_all((np.clip(out, -1.0, 1.0) * 32767.0).astype("<i2").tobytes())
+                    self._write_all((safe_out * 32767.0).astype("<i2").tobytes())
+                elapsed_ms = (time.perf_counter() - process_started) * 1000.0
+                with self._diag_lock:
+                    self._diag["processed_blocks"] += 1
+                    self._diag["last_processing_ms"] = elapsed_ms
+                    self._diag["max_processing_ms"] = max(self._diag["max_processing_ms"], elapsed_ms)
+                    self._diag["output_clip_samples"] += int(np.count_nonzero(np.abs(out) > 1.0))
                 self.level = self._peaks(out)  # VU de saída: após DSP, plugins e fader final
             else:
                 self.level = post_input_gain_peak
@@ -624,6 +771,15 @@ class Engine:
     def _idle(self):
         """Sem áudio chegando: zera o medidor e, se houver transmissão, envia silêncio (mantém o servidor conectado)."""
         now = time.time()
+        cap = self._cap
+        if cap is not None:
+            with self._diag_lock:
+                last_cb = self._diag.get("last_callback")
+            if last_cb is not None and now - last_cb > 2.0 and not self._capture_stalled:
+                self._capture_stalled = True
+                msg = f"Sem novos blocos de captura há {now - last_cb:.1f} s ({cap.get('device', 'dispositivo desconhecido')})."
+                self._log("ALERTA: " + msg)
+                self._persist_event("Captura", now, "erro", msg)
         if now - self._last_audio > 0.5:
             self.level = [-90.0, -90.0]
             self.in_level = [-90.0, -90.0]
@@ -733,7 +889,11 @@ class Engine:
 
     def close(self):
         self._meta_quit = self._quit = True
+        self._meta_wake.set()
         self.stop_all(manual=False)
         self.stop_capture()
+        for thread in (self._work_thread, self._meta_thread):
+            if thread.is_alive() and thread is not threading.current_thread():
+                thread.join(timeout=2.0)
         self.winamp.close()
         self.chain.close()

@@ -1,6 +1,8 @@
 """Interface gráfica (PySide6)."""
 import os
+import shutil
 import collections
+import csv
 import queue
 import sys
 import threading
@@ -150,6 +152,8 @@ class DestDialog(QDialog):
         self.cb_ch.addItem("Estéreo", 2)
         for c in (self.cb_format, self.cb_bitrate, self.cb_sr, self.cb_ch):
             c.activated.connect(self._manual)
+        self.cb_format.activated.connect(self._format_compat)
+        self.cb_sr.activated.connect(self._format_compat)
         f.addRow("Predefinição de qualidade", self.cb_preset)
         f.addRow("Formato", self.cb_format)
         f.addRow("Taxa de bits", self.cb_bitrate)
@@ -179,6 +183,12 @@ class DestDialog(QDialog):
         self.cb_sr.setCurrentIndex(self.cb_sr.findData(p["samplerate"]))
         self.cb_ch.setCurrentIndex(self.cb_ch.findData(p["channels"]))
 
+    def _format_compat(self, *_):
+        if self.cb_format.currentData() == "opus":
+            idx = self.cb_sr.findData(48000)
+            if idx >= 0:
+                self.cb_sr.setCurrentIndex(idx)
+
     def _manual(self, *_):
         if not self._loading:
             self.cb_preset.setCurrentText(CUSTOM)
@@ -206,6 +216,7 @@ class DestDialog(QDialog):
         self.cb_bitrate.setCurrentIndex(max(0, self.cb_bitrate.findData(int(c["bitrate"]))))
         self.cb_sr.setCurrentIndex(max(0, self.cb_sr.findData(int(c["samplerate"]))))
         self.cb_ch.setCurrentIndex(max(0, self.cb_ch.findData(int(c["channels"]))))
+        self._format_compat()
 
     def result_cfg(self):
         c = dict(self.cfg)
@@ -573,6 +584,9 @@ class MainWindow(QMainWindow):
         b = QPushButton("Abrir arquivo de eventos")
         b.clicked.connect(self._open_event_log)
         top.addWidget(b)
+        report = QPushButton("Exportar relatório CSV")
+        report.clicked.connect(self._export_report)
+        top.addWidget(report)
         v.addLayout(top)
         form = QFormLayout()
         self.st = {}
@@ -586,6 +600,20 @@ class MainWindow(QMainWindow):
             self.st[key] = lb
             form.addRow(label + ":", lb)
         v.addLayout(form)
+        v.addWidget(QLabel("Diagnóstico da fonte de áudio"))
+        diag_form = QFormLayout()
+        self.diag_labels = {}
+        for key, label in (("fonte", "Dispositivo"), ("captura", "Formato capturado"),
+                           ("callback", "Saúde da captura"), ("fila", "Fila de áudio"),
+                           ("clipping", "Clipping na entrada"), ("dsp", "Processamento DSP"),
+                           ("tempo_dsp", "Tempo de processamento"), ("clip_saida", "Sobrecarga na saída"),
+                           ("ffmpeg", "Codificador FFmpeg")):
+            lb = QLabel("—")
+            lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
+            lb.setWordWrap(True)
+            self.diag_labels[key] = lb
+            diag_form.addRow(label + ":", lb)
+        v.addLayout(diag_form)
         v.addWidget(QLabel("Histórico de eventos (mais recentes primeiro):"))
         self.ev_tbl = QTableWidget(0, 3)
         self.ev_tbl.setHorizontalHeaderLabels(["Data / hora", "Tipo", "Evento"])
@@ -650,6 +678,23 @@ class MainWindow(QMainWindow):
             for lb in self.st.values():
                 lb.setText("—")
             self.ev_tbl.setRowCount(0)
+            dg = self.engine.diagnostics()
+            if dg["capturing"]:
+                age = (time.time() - dg["last_callback"]) if dg["last_callback"] else None
+                self.diag_labels["fonte"].setText(f"{dg['capture_kind'].capitalize()}: {dg['device']}")
+                self.diag_labels["captura"].setText(f"{dg['sample_rate']} Hz · {dg['channels']} canal(is)")
+                self.diag_labels["callback"].setText("Aguardando blocos" if age is None else f"Último bloco há {age:.1f} s · {dg['queue_drops']} descarte(s) · {dg['input_overflows']} overflow(s) · {dg['input_underflows']} underflow(s)")
+                self.diag_labels["fila"].setText(f"{dg['queue_size']}/{dg['queue_capacity']} blocos · pico {dg['max_queue']} · {dg['capture_errors']} erro(s) de captura")
+                self.diag_labels["clipping"].setText(f"{dg['clipped_samples']} amostra(s) em nível próximo de 0 dBFS")
+                self.diag_labels["dsp"].setText("Falha registrada" if dg["dsp_faulted"] else "Sem falha registrada")
+                self.diag_labels["tempo_dsp"].setText(f"Último bloco {dg['last_processing_ms']:.2f} ms · pico {dg['max_processing_ms']:.2f} ms")
+                self.diag_labels["clip_saida"].setText(f"{dg['output_clip_samples']} amostra(s) acima de 0 dBFS antes da proteção")
+                self.diag_labels["ffmpeg"].setText(("Disponível" if dg["ffmpeg_available"] else "Não encontrado") + f" · {dg['encoder_processes']} encoder(s) ativo(s)")
+            else:
+                for lb in self.diag_labels.values():
+                    lb.setText("Captura não iniciada")
+                    lb.setStyleSheet("")
+                self.diag_labels["ffmpeg"].setText("Disponível" if dg["ffmpeg_available"] else "Não encontrado")
             return
         c = cfgs[i]
         d = self.engine.dests.get(c["id"])
@@ -684,6 +729,37 @@ class MainWindow(QMainWindow):
         stat["reconexoes"].setText((f"{d.reconnects} reconexã{'o' if d.reconnects == 1 else 'ões'} · "
                                      f"{d.attempts} tentativa{'' if d.attempts == 1 else 's'}") if d else "—")
         stat["erro"].setText(f"{self._fmt_dt(d.last_error_t)} — {d.last_error}" if d and d.last_error else "Nenhum")
+        # Diagnóstico global da captura, independente do destino selecionado.
+        dg = self.engine.diagnostics()
+        if dg["capturing"]:
+            self.diag_labels["fonte"].setText(f"{dg['capture_kind'].capitalize()}: {dg['device']}")
+            self.diag_labels["captura"].setText(f"{dg['sample_rate']} Hz · {dg['channels']} canal(is) · interno 48.000 Hz estéreo")
+            age = (now - dg["last_callback"]) if dg["last_callback"] else None
+            health = (f"Último bloco há {age:.1f} s" if age is not None else "Aguardando primeiro bloco")
+            if dg["capture_stalled"]:
+                health = "CAPTURA SEM NOVOS BLOCOS — verifique dispositivo/cabo/driver. " + health
+            health += (f" · {dg['callback_status']} aviso(s) do driver · {dg['queue_drops']} bloco(s) descartado(s)"
+                       f" · {dg['input_overflows']} overflow(s) · {dg['input_underflows']} underflow(s)"
+                       f" · {dg['capture_errors']} erro(s) de captura")
+            self.diag_labels["callback"].setText(health)
+            self.diag_labels["fila"].setText(f"{dg['queue_size']}/{dg['queue_capacity']} blocos · pico {dg['max_queue']}")
+            self.diag_labels["clipping"].setText(f"{dg['clipped_samples']} amostra(s) em nível ≥ −0,01 dBFS, em {dg['clipped_blocks']} bloco(s)")
+            self.diag_labels["dsp"].setText("Falha detectada — bypass ativado" if dg["dsp_faulted"] else f"Sem falha · {dg['processed_blocks']} bloco(s) processado(s) · {dg['processing_errors']} erro(s)")
+            self.diag_labels["tempo_dsp"].setText(f"Último bloco {dg['last_processing_ms']:.2f} ms · pico {dg['max_processing_ms']:.2f} ms")
+            self.diag_labels["clip_saida"].setText(f"{dg['output_clip_samples']} amostra(s) acima de 0 dBFS antes da proteção")
+            self.diag_labels["ffmpeg"].setText(("Disponível" if dg["ffmpeg_available"] else "Não encontrado") +
+                                                f" · {dg['encoder_processes']}/{dg['running_destinations']} encoder(s) ativo(s)")
+            if dg["capture_stalled"] or (age is not None and age > 2.0):
+                self.diag_labels["callback"].setStyleSheet(f"color:{t['bad']}")
+            elif dg["queue_drops"] or dg["callback_status"]:
+                self.diag_labels["callback"].setStyleSheet(f"color:{t['warn']}")
+            else:
+                self.diag_labels["callback"].setStyleSheet("")
+        else:
+            for lb in self.diag_labels.values():
+                lb.setText("Captura não iniciada")
+                lb.setStyleSheet("")
+            self.diag_labels["ffmpeg"].setText("Disponível" if dg["ffmpeg_available"] else "Não encontrado")
         # histórico: só reconstrói quando mudou (mantém a rolagem)
         n_ev = len(d.events) if d else 0
         if force or self._ev_shown != (c["id"], n_ev):
@@ -697,6 +773,36 @@ class MainWindow(QMainWindow):
                     it = QTableWidgetItem(txt)
                     it.setForeground(QColor(colors.get(kind, t["text"])))
                     self.ev_tbl.setItem(r, col, it)
+
+    def _export_report(self):
+        path, _ = QFileDialog.getSaveFileName(self, "Exportar relatório do MGA Encoder", "Relatorio-MGA-Encoder.csv", "CSV (*.csv)")
+        if not path:
+            return
+        try:
+            with open(path, "w", newline="", encoding="utf-8-sig") as f:
+                writer = csv.writer(f, delimiter=";")
+                writer.writerow(["Data/hora", "Transmissão", "Tipo", "Evento/indicador", "Valor"])
+                now = time.time()
+                dg = self.engine.diagnostics()
+                for key, value in dg.items():
+                    writer.writerow([self._fmt_dt(now), "Sistema", "Diagnóstico", key, value])
+                for dest in self.engine.dests.values():
+                    for ts, kind, msg in dest.events:
+                        writer.writerow([self._fmt_dt(ts), dest.cfg.get("name", dest.id), kind, msg, ""])
+                    # Contador acumulado independente do histórico circular de eventos.
+                    end_session = dest.stopped_at or now
+                    connected_seconds = dest.connected_seconds(end_session)
+                    elapsed = max(1.0, end_session - (dest.started_at or end_session))
+                    uptime_pct = min(100.0, connected_seconds * 100.0 / elapsed)
+                    writer.writerow([self._fmt_dt(now), dest.cfg.get("name", dest.id), "Resumo",
+                                     "Estado / bytes / reconexões / tentativas",
+                                     f"{dest.status} / {dest.bytes_sent} / {dest.reconnects} / {dest.attempts}"])
+                    writer.writerow([self._fmt_dt(now), dest.cfg.get("name", dest.id), "Disponibilidade",
+                                     "Tempo conectado / tempo de sessão / disponibilidade",
+                                     f"{self._fmt_dur(connected_seconds)} / {self._fmt_dur(elapsed)} / {uptime_pct:.2f}%"])
+            QMessageBox.information(self, "Relatório exportado", f"Relatório salvo em:\n{path}")
+        except Exception as e:
+            QMessageBox.critical(self, "Falha ao exportar", str(e))
 
     def _open_event_log(self):
         p = self.engine.event_log
@@ -761,6 +867,9 @@ class MainWindow(QMainWindow):
             self.cb_dsp.addItem(name)
         self.cb_dsp.activated.connect(lambda _: self._apply_dsp(user=True))
         l1.addWidget(self.cb_dsp)
+        self.btn_eq = QPushButton("Equalização paramétrica e de-esser…")
+        self.btn_eq.clicked.connect(self._open_eq_dialog)
+        l1.addWidget(self.btn_eq)
         self.lb_dsp = QLabel("")
         self.lb_dsp.setWordWrap(True)
         self.lb_dsp.setObjectName("hint")
@@ -1176,6 +1285,14 @@ class MainWindow(QMainWindow):
         self.chk_min.toggled.connect(self._apply_startup)
         for c in (self.chk_light, self.chk_open, self.chk_win, self.chk_min, self.chk_tray):
             f.addRow(c)
+        backup_row = QWidget()
+        backup_layout = QHBoxLayout(backup_row)
+        backup_layout.setContentsMargins(0, 0, 0, 0)
+        b_backup, b_restore = QPushButton("Fazer backup das configurações"), QPushButton("Restaurar backup")
+        b_backup.clicked.connect(self._backup_settings)
+        b_restore.clicked.connect(self._restore_settings)
+        backup_layout.addWidget(b_backup); backup_layout.addWidget(b_restore)
+        f.addRow("Configurações:", backup_row)
         bt = QPushButton("Restaurar o tamanho padrão da janela")
         bt.clicked.connect(self._reset_window)
         f.addRow(bt)
@@ -1185,6 +1302,34 @@ class MainWindow(QMainWindow):
         t.setWordWrap(True)
         f.addRow(t)
         return w
+
+    def _backup_settings(self):
+        self.save()
+        path, _ = QFileDialog.getSaveFileName(self, "Backup das configurações", "MGAEncoder-config-backup.json", "JSON (*.json)")
+        if not path:
+            return
+        try:
+            shutil.copy2(str(self.s.path), path)
+            QMessageBox.information(self, "Backup concluído", "Backup criado. Os dados sensíveis continuam protegidos pelo Windows e só poderão ser recuperados na mesma conta do Windows.")
+        except Exception as e:
+            QMessageBox.critical(self, "Falha no backup", str(e))
+
+    def _restore_settings(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Restaurar configurações", "", "JSON (*.json)")
+        if not path:
+            return
+        if QMessageBox.question(self, "Restaurar backup", "As configurações atuais serão substituídas. O programa precisará ser reiniciado. Deseja continuar?") != QMessageBox.Yes:
+            return
+        try:
+            import json
+            with open(path, "r", encoding="utf-8") as f:
+                data = json.load(f)
+            if not isinstance(data, dict) or "current" not in data:
+                raise ValueError("Arquivo de backup MGA inválido.")
+            shutil.copy2(path, str(self.s.path))
+            QMessageBox.information(self, "Backup restaurado", "Backup restaurado. Feche e abra novamente o MGA Encoder para carregar as configurações.")
+        except Exception as e:
+            QMessageBox.critical(self, "Falha ao restaurar", str(e))
 
     def _build_tray(self):
         self.tray = QSystemTrayIcon(make_icon(False), self)
@@ -1385,11 +1530,47 @@ class MainWindow(QMainWindow):
     def _apply_dsp(self, user=False):
         name = self.cb_dsp.currentText()
         self.engine.proc.set_preset(name)
+        self.engine.proc.set_controls(eq=self.cfg.get("dsp_eq"), deesser=self.cfg.get("dsp_deesser"))
         self.engine.proc.set_gain_db(self.sp_gain.value())
         self.engine.proc.set_output_gain_db(self.sp_output_gain.value())
         self.lb_dsp.setText(dsp.PRESETS.get(name, ("", []))[0])
         if user:
             self.log.appendPlainText(f"Predefinição de áudio: {name}")
+
+    def _open_eq_dialog(self):
+        dlg = QDialog(self)
+        dlg.setWindowTitle("Equalização paramétrica MGA")
+        dlg.resize(420, 300)
+        form = QFormLayout(dlg)
+        current = self.cfg.get("dsp_eq", [[100.0, 0.0, 0.8], [1000.0, 0.0, 0.9], [4500.0, 0.0, 0.8]])
+        controls = []
+        for i, band in enumerate(current[:3]):
+            row = QWidget(dlg)
+            lay = QHBoxLayout(row)
+            lay.setContentsMargins(0, 0, 0, 0)
+            freq, gain, q = QDoubleSpinBox(), QDoubleSpinBox(), QDoubleSpinBox()
+            freq.setRange(40, 16000); freq.setDecimals(0); freq.setSuffix(" Hz")
+            gain.setRange(-9, 9); gain.setDecimals(1); gain.setSuffix(" dB")
+            q.setRange(0.3, 4.0); q.setDecimals(2)
+            freq.setValue(float(band[0])); gain.setValue(float(band[1])); q.setValue(float(band[2]))
+            for widget in (freq, gain, q):
+                widget.setMaximumWidth(110); lay.addWidget(widget)
+            form.addRow(("Graves", "Médios", "Presença/agudos")[i], row)
+            controls.append((freq, gain, q))
+        deess = QCheckBox("Ativar de-esser dedicado (controle dinâmico de sibilância)")
+        deess.setChecked(bool(self.cfg.get("dsp_deesser") if self.cfg.get("dsp_deesser") is not None else dsp.PRESETS.get(self.cb_dsp.currentText(), ("", {}))[1].get("deesser", False)))
+        form.addRow(deess)
+        note = QLabel("A equalização é aplicada antes da dinâmica. O de-esser atua de forma dinâmica na faixa de sibilância. Ajustes extremos podem alterar o timbre; comece com movimentos pequenos.")
+        note.setWordWrap(True); note.setObjectName("hint"); form.addRow(note)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dlg.accept); buttons.rejected.connect(dlg.reject)
+        form.addRow(buttons)
+        if dlg.exec() == QDialog.Accepted:
+            self.cfg["dsp_eq"] = [[f.value(), g.value(), q.value()] for f, g, q in controls]
+            self.cfg["dsp_deesser"] = deess.isChecked()
+            self.engine.proc.set_controls(eq=self.cfg["dsp_eq"], deesser=self.cfg["dsp_deesser"])
+            self.save()
+            self.log.appendPlainText("Equalização paramétrica/de-esser atualizados.")
 
     def _apply_auto(self, *_):
         thr = float(self.sp_thr.value())

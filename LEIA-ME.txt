@@ -1,12 +1,24 @@
-MGA ENCODER 2.0 - encoder de rádio na Internet para Windows (uso livre)
+MGA ENCODER 3.0 - encoder de rádio na Internet para Windows (uso livre)
 =========================================================
 
-NOVIDADES DA VERSÃO 2.0
+BASE DE DESENVOLVIMENTO MGA ENCODER 3.0
 - Janela do plugin (VST2/VST3) abre exatamente do tamanho do plugin, em qualquer escala do Windows (125%, 133%, 150%...).
-- Quatro perfis originais de processamento MGA: Transparente, Equilíbrio, Presença e Voz e Jornalismo.
-  A cadeia inclui filtro subsônico, AGC com congelamento em silêncio, crossover complementar de cinco bandas,
-  compressão independente com acoplamento entre bandas e limitador final lookahead. São implementações próprias
-  baseadas em técnicas gerais de DSP; não copiam código, nomes ou parâmetros proprietários de outros fabricantes.
+- Perfis originais de processamento MGA para transparência, equilíbrio, presença, voz/jornalismo e diferentes estilos de programação.
+  A cadeia inclui filtro subsônico, equalização paramétrica de três bandas ajustável, AGC com congelamento em silêncio,
+  crossover complementar de cinco bandas, compressão independente com acoplamento entre bandas, de-esser dinâmico
+  opcional e limitador final lookahead. Há perfis para música dinâmica, jornalismo, entrevistas e audição em ambientes
+  ruidosos. São implementações próprias baseadas em técnicas gerais de DSP; não copiam código, nomes ou parâmetros
+  proprietários de outros fabricantes. O limitador trabalha com pico de amostra (não é true-peak com oversampling).
+  Os perfis são pontos de partida e exigem ajuste/escuta com o áudio real da emissora.
+  A tela Status exibe diagnóstico de captura, fila, clipping, tempo de processamento e falhas; permite exportar
+  relatório CSV com eventos, diagnósticos e estimativa de disponibilidade por transmissão. A fila de captura
+  descarta o bloco mais antigo quando fica cheia, priorizando áudio recente e reduzindo atraso acumulado. Se a fila
+  de áudio codificado saturar, o encoder é reiniciado por inteiro em vez de descartar bytes isolados e corromper
+  frames. A tela Status informa descartes, overflows/underflows do driver, erros de captura, processos FFmpeg e falhas DSP.
+  Opções incluem backup e restauração do arquivo de configurações (segredos protegidos por DPAPI podem ser
+  recuperados somente na mesma conta do Windows). O EQ do operador soma-se às correções do preset e também
+  funciona no modo Neutro sem ativar AGC/multibanda. Opus utiliza 48 kHz; MP3, AAC e Vorbis permitem
+  frequências compatíveis selecionadas por destino.
   O limitador trabalha com pico de amostra (não é medidor/limitador true-peak com oversampling). Para FM no ar,
   ainda são necessários alinhamento e processamento específicos da cadeia de transmissão.
 - 19 temas de cores (todos testados quanto ao contraste/legibilidade).
@@ -14,7 +26,7 @@ NOVIDADES DA VERSÃO 2.0
   e/ou Telegram. Escolha depois de quantos segundos fora do ar avisar, se repete o lembrete, e opcionalmente avisa
   quando ficar sem áudio. Parar manualmente nunca gera aviso. A senha do e-mail e o token do Telegram ficam guardados
   protegidos pelo Windows (DPAPI). No Gmail use uma "senha de app".
-- Janela "Sobre": versão 2.0.0, autor e componentes de terceiros.
+- Janela "Sobre": versão 3.0.0, autor e componentes de terceiros.
 
 USO LIVRE
 - O MGA Encoder é de uso livre: pode ser instalado, usado, copiado e compartilhado gratuitamente. Não há licença, teste

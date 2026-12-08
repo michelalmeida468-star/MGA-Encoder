@@ -65,6 +65,8 @@ DEFAULTS = {
     "input_gain_db": 0,
     # processamento
     "dsp_preset": "Neutro (sem processamento)",
+    "dsp_eq": [[100.0, 0.0, 0.8], [1000.0, 0.0, 0.9], [4500.0, 0.0, 0.8]],
+    "dsp_deesser": None,
     "vst_enabled": True,
     "vst_plugins": [],
     "winamp_plugins": [],
@@ -118,7 +120,8 @@ DEFAULTS = {
 
 # não entram nos perfis
 NON_PROFILE = {"start_with_windows", "start_minimized", "peak_listeners", "minimize_to_tray", "connect_on_open",
-               "theme", "window_geometry", "light_mode", "splitter_sizes", "plugin_folders", "page_geoms"} | {
+               "theme", "window_geometry", "light_mode", "splitter_sizes", "plugin_folders", "page_geoms",
+               "dsp_eq", "dsp_deesser"} | {
     "alerts_enabled", "alert_grace_s", "alert_recovered", "alert_repeat_min", "alert_silence_min", "alert_tray",
     "alert_email", "smtp_provider", "smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_pass", "mail_from",
     "mail_to", "alert_tg", "tg_token", "tg_chat"}
