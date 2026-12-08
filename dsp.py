@@ -156,6 +156,7 @@ class Processor:
         self.vst = vst_chain
         self.winamp = winamp_chain
         self.gain_lin = 1.0
+        self.output_gain_lin = 1.0
         self.preset = NEUTRO
         self._board = None
         self._lock = threading.Lock()
@@ -163,6 +164,12 @@ class Processor:
 
     def set_gain_db(self, db):
         self.gain_lin = float(10 ** (float(db) / 20.0))
+
+    def set_output_gain_db(self, db):
+        self.output_gain_lin = float(10 ** (float(db) / 20.0))
+
+    def apply_output_gain(self, blk):
+        return blk if self.output_gain_lin == 1.0 else blk * np.float32(self.output_gain_lin)
 
     def set_preset(self, name):
         steps = PRESETS.get(name, PRESETS[NEUTRO])[1]

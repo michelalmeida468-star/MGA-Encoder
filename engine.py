@@ -607,9 +607,11 @@ class Engine:
                     except Exception as e:
                         self.proc.faulted = True
                         self._log(f"Erro no processamento de áudio — desativado: {e}")
+                # Ganho de saída independente: aplicado depois de DSP/VST/Winamp e antes do encoder.
+                out = self.proc.apply_output_gain(out)
                 if streaming:
                     self._write_all((np.clip(out, -1.0, 1.0) * 32767.0).astype("<i2").tobytes())
-                self.level = self._peaks(out) if out is not blk else pre      # VU de SAÍDA: depois da predefinição e dos plugins
+                self.level = self._peaks(out) if out is not blk else self._peaks(out)  # VU de SAÍDA: sinal efetivamente enviado ao stream
             else:
                 self.level = pre
             self._auto_logic(max(pre))

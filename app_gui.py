@@ -240,6 +240,7 @@ class MainWindow(QMainWindow):
         self.s, self.cfg, self.engine = settings, settings.data, engine
         self.chain, self.winamp = engine.chain, engine.winamp
         self._loading = False
+        self._plugins_loading = False
         self._quitting = False
         self._tbl_loading = False
         self._live_prev = None
@@ -258,9 +259,10 @@ class MainWindow(QMainWindow):
         self._build_tray()
         self.write_ui()
         self._load_plugins()
-        self._refresh_profiles()
+        self._refresh_profiles(select=self.s.active_profile)
         self._refresh_table()
         self._apply_dsp()
+        self._apply_output_gain()
         self._apply_source()
         self._restore_geometry()
         self.alerts = alerts.AlertManager(self.engine, lambda: self.cfg, self._tray_alert, self._log_line)
@@ -348,27 +350,42 @@ class MainWindow(QMainWindow):
         g.addWidget(reset, 2, 3, Qt.AlignBottom)
         v.addWidget(card)
 
-        # VU + fader logo abaixo: o fader controla o medidor ENTRADA
+        # VU e dois controles independentes: ganho de entrada e nível final enviado ao stream.
         mix = QFrame()
         mix.setObjectName("card")
         ml = QVBoxLayout(mix)
         ml.setSpacing(2)
         self.meter = LevelMeter()
         ml.addWidget(self.meter)
-        cap = QLabel("FADER DE ENTRADA — ajusta o nível do medidor ENTRADA, logo acima")
-        cap.setObjectName("cap")
-        ml.addWidget(cap)
+        cap_in = QLabel("FADER DE ENTRADA — ajusta o sinal capturado, antes do processamento")
+        cap_in.setObjectName("cap")
+        ml.addWidget(cap_in)
         self.sp_gain = Fader(compact=True)
+        self.sp_gain.setToolTip("Ganho de entrada: ajusta o áudio capturado antes do DSP e dos plugins. Duplo clique = 0 dB.")
         self.sp_gain.valueChanged.connect(self._apply_gain)
         ml.addWidget(self.sp_gain)
+        cap_out = QLabel("FADER DE SAÍDA — ajusta o nível final enviado às transmissões")
+        cap_out.setObjectName("cap")
+        ml.addWidget(cap_out)
+        self.sp_output_gain = Fader(compact=True)
+        self.sp_output_gain.setToolTip("Ganho de saída: ajusta o áudio depois do DSP e dos plugins, imediatamente antes do stream. Duplo clique = 0 dB.")
+        self.sp_output_gain.valueChanged.connect(self._apply_output_gain)
+        ml.addWidget(self.sp_output_gain)
         v.addWidget(mix)
 
         row = QHBoxLayout()
         self.btn_start = QPushButton("▶  INICIAR TODAS")
         self.btn_stop = QPushButton("■  PARAR TODAS")
-        for b, col in ((self.btn_start, "#1f9d55"), (self.btn_stop, "#c0392b")):
+        for b, col, hover, pressed in ((self.btn_start, "#1f9d55", "#26b765", "#167a40"),
+                                       (self.btn_stop, "#c0392b", "#df493b", "#962d23")):
             b.setMinimumHeight(46)
-            b.setStyleSheet(f"font-size:16px;font-weight:600;background:{col};color:white;border-radius:8px;")
+            b.setCursor(Qt.PointingHandCursor)
+            b.setStyleSheet(
+                f"QPushButton{{font-size:16px;font-weight:600;background:{col};color:white;border:1px solid transparent;border-radius:8px;padding:8px 12px;}}"
+                f"QPushButton:hover{{background:{hover};border:1px solid rgba(255,255,255,150);}}"
+                f"QPushButton:pressed{{background:{pressed};border:1px solid rgba(0,0,0,100);padding-top:10px;padding-bottom:6px;}}"
+                f"QPushButton:disabled{{background:#666;color:#bbb;}}"
+            )
             row.addWidget(b)
         self.btn_start.clicked.connect(lambda: self.start_all(auto=False))
         self.btn_stop.clicked.connect(self.stop_all)
@@ -650,9 +667,9 @@ class MainWindow(QMainWindow):
         rb = QPushButton("Atualizar lista de dispositivos")
         rb.clicked.connect(lambda: self._refresh_devices(restart=True))
         v.addWidget(rb, 0, Qt.AlignLeft)
-        h = QLabel("O nível de entrada é ajustado pelo FADER da tela principal, logo abaixo do VU. Áudio entrando "
-                   "alto demais ou estourando? Arraste o fader para a esquerda até a luz CLIP parar de acender. "
-                   "A fonte e o fader podem ser trocados com as transmissões no ar.")
+        h = QLabel("O FADER DE ENTRADA da tela principal ajusta o sinal capturado antes do processamento. "
+                   "Áudio entrando alto demais ou estourando? Reduza o ganho de entrada. O FADER DE SAÍDA "
+                   "controla separadamente o nível final enviado ao stream.")
         h.setObjectName("hint")
         h.setWordWrap(True)
         v.addWidget(h)
@@ -1148,6 +1165,7 @@ class MainWindow(QMainWindow):
         self.rb_in.setChecked(c["input_source"] != "output")
         self._refresh_devices(restart=False)
         self.sp_gain.setValue(float(c["input_gain_db"]))
+        self.sp_output_gain.setValue(float(c.get("output_gain_db", 0)))
         i = self.cb_dsp.findText(c["dsp_preset"])
         self.cb_dsp.setCurrentIndex(max(0, i))
         self.chk_auto.setChecked(bool(c["auto_start_on_signal"]))
@@ -1185,7 +1203,7 @@ class MainWindow(QMainWindow):
             theme=self.cb_theme.currentText(),
             input_source="output" if self.rb_out.isChecked() else "input",
             input_device=self.cb_device.currentText(), output_device=self.cb_outdev.currentText(),
-            input_gain_db=self.sp_gain.value(), dsp_preset=self.cb_dsp.currentText(),
+            input_gain_db=self.sp_gain.value(), output_gain_db=self.sp_output_gain.value(), dsp_preset=self.cb_dsp.currentText(),
             auto_start_on_signal=self.chk_auto.isChecked(), signal_threshold_db=self.sp_thr.value(),
             signal_hold_ms=self.sp_hold.value(), start_with_windows=self.chk_win.isChecked(),
             start_minimized=self.chk_min.isChecked(), minimize_to_tray=self.chk_tray.isChecked(),
@@ -1200,13 +1218,17 @@ class MainWindow(QMainWindow):
 
     def save(self):
         self.read_ui()
-        self.cfg["vst_plugins"] = self.chain.to_config()
+        if not self._plugins_loading:
+            self.cfg["vst_plugins"] = self.chain.to_config()
         self.cfg["winamp_plugins"] = self.winamp.to_config()
         try:
             self.cfg["page_geoms"] = {k: bytes(d.saveGeometry().toBase64()).decode() for k, d in self._pages.items()}
             self.cfg["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode()
         except Exception:
             pass
+        # Atualiza também o perfil ativo: alterações feitas nele sobrevivem ao reinício.
+        if self.s.active_profile and self.s.active_profile in self.s.profiles:
+            self.s.save_profile(self.s.active_profile)
         self.s.save()
 
     # ================================================================ aparência
@@ -1219,7 +1241,7 @@ class MainWindow(QMainWindow):
             m.update()
         self._update_table_cells()
         self._update_status(force=True)
-        self.s.save()
+        self.save()
 
     def _default_rect(self):
         a = QGuiApplication.primaryScreen().availableGeometry()
@@ -1292,10 +1314,14 @@ class MainWindow(QMainWindow):
     def _apply_gain(self, *_):
         self.engine.proc.set_gain_db(self.sp_gain.value())
 
+    def _apply_output_gain(self, *_):
+        self.engine.proc.set_output_gain_db(self.sp_output_gain.value())
+
     def _apply_dsp(self, user=False):
         name = self.cb_dsp.currentText()
         self.engine.proc.set_preset(name)
         self.engine.proc.set_gain_db(self.sp_gain.value())
+        self.engine.proc.set_output_gain_db(self.sp_output_gain.value())
         self.lb_dsp.setText(dsp.PRESETS.get(name, ("", []))[0])
         if user:
             self.log.appendPlainText(f"Predefinição de áudio: {name}")
@@ -1647,6 +1673,7 @@ class MainWindow(QMainWindow):
         entries = list(self.cfg.get("vst_plugins", []))
         self.chain.set_master(bool(self.cfg["vst_enabled"]))
         if entries:
+            self._plugins_loading = True
             self._set_vst_busy("Carregando plugins…")
 
             def work():
@@ -1655,7 +1682,14 @@ class MainWindow(QMainWindow):
                         self.chain.add(entry["path"], entry.get("enabled", True), entry.get("state"))
                     except Exception as ex:
                         self.chain.add_failed(entry, str(ex))
-            self._run_bg(work, lambda _: (self._set_vst_busy(""), self._vst_refresh()))
+            def loaded(_):
+                self._plugins_loading = False
+                self._set_vst_busy("")
+                self._vst_refresh()
+                self.save()
+            self._run_bg(work, loaded)
+        else:
+            self._plugins_loading = False
         self._vst_refresh()
         for entry in self.cfg.get("winamp_plugins", []):
             try:
@@ -1862,31 +1896,44 @@ class MainWindow(QMainWindow):
         if ok and name.strip():
             self.save()
             self.s.save_profile(name.strip())
+            self.s.active_profile = name.strip()
             self.s.save()
             self._refresh_profiles(select=name.strip())
 
     def _profile_selected(self, idx):
         name = self.cb_profile.currentText()
         if idx <= 0:
+            self.s.active_profile = None
+            self.s.save()
             return
         if self.engine.streaming:
             return self._warn("Pare as transmissões antes de trocar de perfil.")
         self.s.load_profile(name)
+        self.s.active_profile = name
         self.cfg = self.s.data
         for _ in list(self.chain.items):
             self.chain.remove(0)
         for _ in list(self.winamp.items):
             self.winamp.remove(0)
         self.write_ui()
+        # O tema também pertence ao perfil: aplica-o imediatamente ao trocar de perfil.
+        self.theme = themes.apply_theme(QApplication.instance(), self.cb_theme.currentText())
+        for meter in (self.meter, self.meter2):
+            meter.bg = QColor(self.theme["meter_bg"])
+            meter.update()
         self._load_plugins()
         self._refresh_table()
         self._apply_dsp()
+        self._apply_output_gain()
         self._apply_source()
+        self.s.save()
 
     def _profile_delete(self):
         name = self.cb_profile.currentText()
         if self.cb_profile.currentIndex() > 0:
             self.s.delete_profile(name)
+            if self.s.active_profile == name:
+                self.s.active_profile = None
             self.s.save()
             self._refresh_profiles()
 

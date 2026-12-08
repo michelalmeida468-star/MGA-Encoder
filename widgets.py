@@ -277,8 +277,8 @@ class Fader(QWidget):
 class LevelMeter(QWidget):
     """Medidores estéreo ENTRADA e SAÍDA em segmentos de LED, com a MESMA escala em dB do fader (de −60 a +30).
     Acima de 0 dB é a zona de estouro: o medidor mostra quanto passou do limite."""
-    RULER_H, ROW_H, GAP = 16, 9, 1
-    SEG, SEG_GAP = 4, 1
+    RULER_H, ROW_H, GAP = 16, 8, 2
+    SEG, SEG_GAP = 1, 0
 
     def __init__(self):
         super().__init__()
@@ -292,14 +292,17 @@ class LevelMeter(QWidget):
     def set_levels(self, out_l, out_r, in_l=None, in_r=None):
         in_l = out_l if in_l is None else in_l
         in_r = out_r if in_r is None else in_r
-        n = [max(in_l, self.il - 2.0), max(in_r, self.ir - 2.0), max(out_l, self.l - 2.0), max(out_r, self.r - 2.0)]
         old = [self.il, self.ir, self.l, self.r]
+        # Ataque rápido e retorno suave: evita o aspecto de degraus sem atrasar a leitura da modulação.
+        targets = (in_l, in_r, out_l, out_r)
+        n = [v * (0.78 if v >= prev else 0.34) + prev * (0.22 if v >= prev else 0.66)
+             for v, prev in zip(targets, old)]
         now = time.time()
         for i, v in enumerate((in_l, in_r, out_l, out_r)):          # marcador de pico: sobe na hora, desce depois de 1,5 s
             hv, ht = self.hold[i]
             if v >= hv or now - ht > 1.5:
                 self.hold[i] = (v, now) if v >= hv else (max(v, hv - 6.0), now - 1.4)
-        if any(abs(a - b) > 0.4 for a, b in zip(n, old)):
+        if any(abs(a - b) > 0.15 for a, b in zip(n, old)):
             self.il, self.ir, self.l, self.r = n
             self.update()
 
@@ -371,10 +374,16 @@ class LevelMeter(QWidget):
         bx0 = scale_x0() - 8
         for i, v in enumerate((self.il, self.ir, self.l, self.r)):     # LEDs acesos até o nível atual
             y = self._row_y(i)
-            lw = int(scale_db_to_x(v, w) - bx0) if v > -59.5 else 0
-            lw -= lw % (self.SEG + self.SEG_GAP)
+            lw = max(0.0, scale_db_to_x(v, w) - bx0) if v > -59.5 else 0.0
             if lw > 0:
-                p.drawPixmap(QRectF(bx0, y, lw, self.ROW_H), self._lit, QRectF(0, 0, lw, self.ROW_H))
+                grad = QLinearGradient(bx0, 0, scale_x1(w), 0)
+                grad.setColorAt(0.00, VU_GREEN)
+                grad.setColorAt(0.72, VU_GREEN)
+                grad.setColorAt(0.88, VU_YELLOW)
+                grad.setColorAt(1.00, VU_RED)
+                p.setPen(Qt.NoPen)
+                p.setBrush(grad)
+                p.drawRoundedRect(QRectF(bx0, y, lw, self.ROW_H), 2.5, 2.5)
             hv, _t = self.hold[i]
             if hv > -59.5:
                 p.fillRect(QRectF(scale_db_to_x(hv, w) - 1, y, 2, self.ROW_H), QColor(255, 255, 255, 235))
