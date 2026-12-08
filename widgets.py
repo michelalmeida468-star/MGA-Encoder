@@ -6,13 +6,14 @@ from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixma
 from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QWidget
 
 
-# ===== Escala única (em dB) usada pelo fader E pelos medidores: o mesmo número fica na mesma posição horizontal =====
-SCALE_MARKS = (-60, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30)
-# Distribuição não linear: 84% da régua vai de -60 a 0 dB; a faixa positiva
-# fica compacta, evitando que a zona vermelha ocupe uma área exagerada.
-SCALE_POSITIONS = (0.00, 0.15, 0.27, 0.41, 0.57, 0.64, 0.70, 0.78, 0.85, 0.925, 1.00)
+# ===== Escalas independentes: ganho dos faders (dB) e nível digital dos medidores (dBFS) =====
+FADER_MIN_DB, FADER_MAX_DB = -60.0, 12.0
+FADER_MARKS = (-60, -40, -30, -20, -10, 0, 6, 12)
+FADER_LABEL_MARKS = (-60, -40, -30, -20, -10, 0, 12)
+METER_MIN_DBFS, METER_MAX_DBFS = -60.0, 0.0
+METER_MARKS = (-60, -40, -30, -24, -18, -12, -9, -6, -3, 0)
 SCALE_LEFT = 22.0
-SCALE_RIGHT_MARGIN = 126.0                                         # reservado ao mostrador do valor e rótulos
+SCALE_RIGHT_MARGIN = 126.0  # reservado ao mostrador numérico e às legendas
 
 
 def scale_x0():
@@ -23,27 +24,25 @@ def scale_x1(width):
     return max(SCALE_LEFT + 72.0, width - SCALE_RIGHT_MARGIN)
 
 
-def scale_db_to_x(db, width):
-    m, pos = SCALE_MARKS, SCALE_POSITIONS
-    db = max(m[0], min(m[-1], db))
+def fader_db_to_x(db, width):
+    """Converte ganho do fader (dB) em posição; régua linear em decibéis."""
+    db = max(FADER_MIN_DB, min(FADER_MAX_DB, float(db)))
     x0, x1 = scale_x0(), scale_x1(width)
-    for i in range(len(m) - 1):
-        if db <= m[i + 1]:
-            frac = (db - m[i]) / (m[i + 1] - m[i])
-            norm = pos[i] + frac * (pos[i + 1] - pos[i])
-            return x0 + norm * (x1 - x0)
-    return x1
+    return x0 + (db - FADER_MIN_DB) / (FADER_MAX_DB - FADER_MIN_DB) * (x1 - x0)
 
 
-def scale_x_to_db(x, width):
-    m, pos = SCALE_MARKS, SCALE_POSITIONS
+def fader_x_to_db(x, width):
+    """Converte posição do controle em ganho (dB)."""
     x0, x1 = scale_x0(), scale_x1(width)
-    norm = max(0.0, min(1.0, (x - x0) / (x1 - x0)))
-    for i in range(len(pos) - 1):
-        if norm <= pos[i + 1]:
-            frac = (norm - pos[i]) / (pos[i + 1] - pos[i])
-            return m[i] + frac * (m[i + 1] - m[i])
-    return m[-1]
+    frac = max(0.0, min(1.0, (float(x) - x0) / (x1 - x0)))
+    return FADER_MIN_DB + frac * (FADER_MAX_DB - FADER_MIN_DB)
+
+
+def meter_dbfs_to_x(dbfs, width):
+    """Converte nível de pico digital em dBFS; 0 dBFS é o limite da régua."""
+    dbfs = max(METER_MIN_DBFS, min(METER_MAX_DBFS, float(dbfs)))
+    x0, x1 = scale_x0(), scale_x1(width)
+    return x0 + (dbfs - METER_MIN_DBFS) / (METER_MAX_DBFS - METER_MIN_DBFS) * (x1 - x0)
 
 
 # cores vivas dos medidores (estilo LED)
@@ -58,9 +57,8 @@ def zone_color(db):
 class Fader(QWidget):
     """Fader horizontal estilo mesa de som, com escala em dB e medidor de nível de entrada embaixo."""
     valueChanged = Signal(float)
-    MARKS = (-60, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30)      # escala "de console": mais detalhe perto de 0 dB
-    SUB = 4                                                      # divisões menores entre as marcas
-    METER_MARKS = (-60, -40, -20, -10, -6, -3, 0)
+    MARKS = FADER_MARKS
+    SUB = 4
 
     def __init__(self, compact=False):
         super().__init__()
@@ -73,7 +71,7 @@ class Fader(QWidget):
         self.setMinimumHeight(84 if compact else 118)
         self.setMinimumWidth(360)
         self.setFocusPolicy(Qt.StrongFocus)
-        self.setToolTip("Arraste o botão para ajustar o nível de entrada.\nDuplo clique = 0 dB. Roda do mouse = ajuste fino.")
+        self.setToolTip("Ajuste de ganho em dB (não é medição de nível).\nArraste o botão; duplo clique = 0 dB. Roda do mouse = ajuste fino.")
 
     # ---------------------------------------------------------------- escala
     def _x0(self):
@@ -83,17 +81,17 @@ class Fader(QWidget):
         return scale_x1(self.width())
 
     def db_to_x(self, db):
-        return scale_db_to_x(db, self.width())
+        return fader_db_to_x(db, self.width())
 
     def x_to_db(self, x):
-        return scale_x_to_db(x, self.width())
+        return fader_x_to_db(x, self.width())
 
     # ---------------------------------------------------------------- valor
     def value(self):
         return self._db
 
     def setValue(self, db, emit=False):
-        db = round(max(self.MARKS[0], min(self.MARKS[-1], float(db))) * 10) / 10
+        db = round(max(FADER_MIN_DB, min(FADER_MAX_DB, float(db))) * 10) / 10
         if abs(db) < 0.4:
             db = 0.0                                    # "ímã" no 0 dB (ganho unitário)
         if db != self._db:
@@ -103,8 +101,8 @@ class Fader(QWidget):
                 self.valueChanged.emit(db)
 
     def set_level(self, db):
-        """Nível de entrada (dBFS) depois do fader; acende CLIP se encostar no máximo."""
-        if db > -1.0:
+        """Pico digital bruto da entrada (dBFS), antes do fader; alerta ao atingir escala cheia."""
+        if db >= 0.0:
             self._clip_until = time.time() + 1.5
         if abs(db - self._level) > 0.4 or (self._clip_until and time.time() > self._clip_until):
             self._level = db
@@ -176,16 +174,15 @@ class Fader(QWidget):
         small = self._fonts()
         p.setFont(small)
         m = self.MARKS
-        for i, mk in enumerate(m):                      # escala em dB, como numa mesa de som
+        for i, mk in enumerate(m):
             x = self.db_to_x(mk)
             zero = (mk == 0)
             p.setPen(QPen(hl if zero else txt, 2 if zero else 1))
             p.drawLine(QPointF(x, 22), QPointF(x, 31))
-            if mk == 5:
-                continue                                # mantém a marca; omite o rótulo +5 para evitar colisão
-            label = "0" if zero else (f"+{mk}" if mk > 0 else f"{mk}".replace("-", "−"))
-            p.setPen(hl if zero else txt)
-            p.drawText(QRectF(x - 15, 4, 30, 15), Qt.AlignCenter, label)
+            if mk in FADER_LABEL_MARKS:
+                label = "0" if zero else (f"+{mk}" if mk > 0 else f"{mk}".replace("-", "−"))
+                p.setPen(hl if zero else txt)
+                p.drawText(QRectF(x - 15, 4, 30, 15), Qt.AlignCenter, label)
             if i < len(m) - 1:
                 p.setPen(QPen(dim, 1))
                 for s_ in range(1, self.SUB):
@@ -199,8 +196,8 @@ class Fader(QWidget):
             p.setPen(Qt.NoPen)
             p.drawRoundedRect(QRectF(mx0, my, mx1 - mx0, mh), 3, 3)
             p.setFont(small)
-            for mk in self.METER_MARKS:
-                xm = mx0 + (mx1 - mx0) * (mk + 60) / 60.0
+            for mk in METER_MARKS:
+                xm = mx0 + (mx1 - mx0) * (mk - METER_MIN_DBFS) / (METER_MAX_DBFS - METER_MIN_DBFS)
                 p.setPen(QPen(dim, 1))
                 p.drawLine(QPointF(xm, my + mh), QPointF(xm, my + mh + 4))
                 p.setPen(dim)
@@ -212,7 +209,7 @@ class Fader(QWidget):
         p.drawRoundedRect(QRectF(bx, ry, self.width() - bx - 8, rh), 7, 7)
         if not self.compact:
             p.setPen(dim)
-            p.drawText(QRectF(bx, 88, max(10, self.width() - bx - 6), 14), Qt.AlignLeft | Qt.AlignVCenter, "nível de entrada")
+            p.drawText(QRectF(bx, 88, max(10, self.width() - bx - 6), 14), Qt.AlignLeft | Qt.AlignVCenter, "pico de entrada (dBFS)")
         p.end()
         return pm
 
@@ -253,7 +250,7 @@ class Fader(QWidget):
 
         if not self.compact:
             mx0, mx1, my, mh = x0 - 8, x1 + 8, 70.0, 11.0    # nível de entrada
-            frac = max(0.0, min(1.0, (self._level + 60.0) / 60.0))
+            frac = max(0.0, min(1.0, (self._level - METER_MIN_DBFS) / (METER_MAX_DBFS - METER_MIN_DBFS)))
             gm = QLinearGradient(mx0, 0, mx1, 0)
             gm.setColorAt(0.0, QColor(0, 200, 80))
             gm.setColorAt(0.78, QColor(230, 200, 0))
@@ -270,7 +267,7 @@ class Fader(QWidget):
         f.setBold(True)
         p.setFont(f)
         p.setPen(hl if self._db == 0 else txt)
-        val = "−∞" if self._db <= self.MARKS[0] else f"{self._db:+.1f}".replace("-", "−")
+        val = "−∞" if self._db <= FADER_MIN_DB else f"{self._db:+.1f}".replace("-", "−")
         p.drawText(box, Qt.AlignCenter, f"{val} dB")
         clip_on = time.time() < self._clip_until
         self._clip_drawn = clip_on
@@ -284,8 +281,7 @@ class Fader(QWidget):
 
 
 class LevelMeter(QWidget):
-    """Medidores estéreo ENTRADA e SAÍDA em segmentos de LED, com a MESMA escala em dB do fader (de −60 a +30).
-    Acima de 0 dB é a zona de estouro: o medidor mostra quanto passou do limite."""
+    """Medidores de pico digital estéreo. A régua é dBFS: −60 a 0; acima de 0 indica sobrecarga interna."""
     RULER_H, ROW_H, GAP = 16, 9, 1
     SEG, SEG_GAP = 4, 1
 
@@ -296,6 +292,7 @@ class LevelMeter(QWidget):
         self.hold = [(-90.0, 0.0)] * 4                 # (nível, instante) do marcador de pico de cada barra
         self.threshold = None
         self.bg = QColor(38, 42, 52)
+        self.setToolTip("Medidor de pico digital por canal. A escala é dBFS: 0 dBFS é o teto digital; não é medidor VU analógico nem loudness LUFS.")
         self._key = None
 
     def set_levels(self, out_l, out_r, in_l=None, in_r=None):
@@ -336,9 +333,9 @@ class LevelMeter(QWidget):
             grad = QLinearGradient(0, 0, bw, 0)
             stops = (
                 (0.00, QColor("#00d875")),
-                (0.66, QColor("#00e676")),
-                (0.76, QColor("#ffe34d")),
-                (0.84, QColor("#ffb52e")),
+                (0.70, QColor("#00e676")),
+                (0.90, QColor("#ffe34d")),
+                (0.97, QColor("#ffb52e")),
                 (1.00, QColor("#ff3548")),
             )
             for position, color in stops:
@@ -360,15 +357,13 @@ class LevelMeter(QWidget):
         small = QFont(self.font())
         small.setPointSizeF(max(7.0, self.font().pointSizeF() - 1.5))
         p.setFont(small)
-        for mk in SCALE_MARKS:                                        # régua em dB (os mesmos números do fader)
-            x = scale_db_to_x(mk, w)
+        for mk in METER_MARKS:
+            x = meter_dbfs_to_x(mk, w)
             zero = (mk == 0)
             p.setPen(QPen(VU_RED if zero else txt, 2 if zero else 1))
             p.drawLine(QPointF(x, self.RULER_H - 5), QPointF(x, self.RULER_H - 1))
-            if mk == 5:
-                continue                                               # mantém a marca, omite o rótulo que ficava colado
-            label = "0" if zero else (f"+{mk}" if mk > 0 else f"{mk}".replace("-", "−"))
-            p.setPen(QColor("#ff5c7a") if mk > 0 else (QColor("#ff1744") if zero else txt))
+            p.setPen(QColor("#ff1744") if zero else txt)
+            label = "0" if zero else f"{mk}".replace("-", "−")
             p.drawText(QRectF(x - 15, 0, 30, self.RULER_H - 5), Qt.AlignCenter, label)
         for i, ch in enumerate("LRLR"):
             y = self._row_y(i)
@@ -377,8 +372,8 @@ class LevelMeter(QWidget):
             p.drawText(QRectF(0, y - 1, 14, self.ROW_H + 2), Qt.AlignCenter, ch)
         px = scale_x1(w) + 30                                         # legendas à direita
         p.setPen(dim_txt)
-        p.drawText(QRectF(px, self._row_y(0), 90, 10), Qt.AlignLeft | Qt.AlignVCenter, "ENTRADA")
-        p.drawText(QRectF(px, self._row_y(2), 90, 10), Qt.AlignLeft | Qt.AlignVCenter, "SAÍDA")
+        p.drawText(QRectF(px, self._row_y(0), 96, 10), Qt.AlignLeft | Qt.AlignVCenter, "ENTRADA dBFS")
+        p.drawText(QRectF(px, self._row_y(2), 96, 10), Qt.AlignLeft | Qt.AlignVCenter, "SAÍDA dBFS")
         p.end()
         self._static, self._lit, self._key = st, lit, (w, h, dpr, self.bg.name(), pal.cacheKey())
 
@@ -391,7 +386,7 @@ class LevelMeter(QWidget):
         bx0 = scale_x0() - 8
         for i, v in enumerate((self.il, self.ir, self.l, self.r)):     # LEDs acesos até o nível atual
             y = self._row_y(i)
-            lw = max(0.0, min(float(self.width()), scale_db_to_x(v, w) - bx0)) if v > -59.5 else 0.0
+            lw = max(0.0, min(float(self.width()), meter_dbfs_to_x(v, w) - bx0)) if v > -59.5 else 0.0
             if lw > 0:
                 p.save()
                 p.setRenderHint(QPainter.Antialiasing)
@@ -400,9 +395,9 @@ class LevelMeter(QWidget):
                 p.restore()
             hv, _t = self.hold[i]
             if hv > -59.5:
-                p.fillRect(QRectF(scale_db_to_x(hv, w) - 1, y, 2, self.ROW_H), QColor(255, 255, 255, 235))
+                p.fillRect(QRectF(meter_dbfs_to_x(hv, w) - 1, y, 2, self.ROW_H), QColor(255, 255, 255, 235))
         if self.threshold is not None:                                 # limite do início automático
-            x = scale_db_to_x(self.threshold, w)
+            x = meter_dbfs_to_x(self.threshold, w)
             p.setPen(QPen(QColor(255, 255, 255, 190), 1, Qt.DashLine))
             p.drawLine(QPointF(x, self.RULER_H), QPointF(x, self._row_y(1) + self.ROW_H))
         f = QFont(self.font())
@@ -413,7 +408,9 @@ class LevelMeter(QWidget):
             v = max(vals)
             p.setPen(zone_color(v) if v > -59.5 else QColor(150, 150, 150))
             txt = "−∞" if v <= -59.5 else f"{v:+.1f}".replace("-", "−")
-            p.drawText(QRectF(px, self._row_y(row) + 10, 90, 11), Qt.AlignLeft | Qt.AlignVCenter, f"{txt} dB")
+            over = v > 0.0
+            p.setPen(VU_RED if over or v >= -0.1 else (zone_color(v) if v > -59.5 else QColor(150, 150, 150)))
+            p.drawText(QRectF(px, self._row_y(row) + 10, 96, 11), Qt.AlignLeft | Qt.AlignVCenter, f"{txt} dBFS")
 
 
 

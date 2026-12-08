@@ -1667,6 +1667,7 @@ class MainWindow(QMainWindow):
         if self._pages["proc"].isVisible():
             self.meter2.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
         self.sp_gain.set_level(max(e.in_level))
+        self.sp_output_gain.set_level(max(e.level))
         if self.cb_rds.currentData() != "manual" and self.e_now.text() != e.now_playing:
             self.e_now.setText(e.now_playing)
         if run:

@@ -595,9 +595,12 @@ class Engine:
             if blk.shape[0] == 0:
                 continue
             self._last_audio = self._clock = time.time()
+            # Medidor de entrada: nível bruto capturado, antes do fader de entrada (dBFS).
+            raw_input_peak = self._peaks(blk)
+            self.in_level = raw_input_peak
+            # Mantém a lógica de início automático sensível ao sinal já ajustado pelo fader.
             blk = self.proc.apply_gain(blk)
-            pre = self._peaks(blk)
-            self.in_level = pre
+            post_input_gain_peak = self._peaks(blk)
             streaming = self.streaming
             if streaming or self.chain.editor_open or self.process_when_idle:   # o VU de saída mostra o efeito do plugin
                 out = blk
@@ -615,8 +618,8 @@ class Engine:
                     self._write_all((np.clip(out, -1.0, 1.0) * 32767.0).astype("<i2").tobytes())
                 self.level = self._peaks(out)  # VU de saída: após DSP, plugins e fader final
             else:
-                self.level = pre
-            self._auto_logic(max(pre))
+                self.level = post_input_gain_peak
+            self._auto_logic(max(post_input_gain_peak))
 
     def _idle(self):
         """Sem áudio chegando: zera o medidor e, se houver transmissão, envia silêncio (mantém o servidor conectado)."""
