@@ -68,7 +68,6 @@ DEFAULTS = {
     "dsp_preset": "Neutro (sem processamento)",
     "vst_enabled": True,
     "vst_plugins": [],
-    "winamp_plugins": [],
     "plugin_folders": [],          # pastas de plugins escolhidas pelo usuário
     "splitter_sizes": [],
     "page_geoms": {},              # posição/tamanho de cada janela de configuração
@@ -170,6 +169,10 @@ class Settings:
                 self.data["rds_template"] = cur["rds_json_field"]          # migração de versões anteriores
             self.profiles = raw.get("profiles", {})
             self.active_profile = raw.get("active_profile")
+            self.data.pop("winamp_plugins", None)
+            for profile in self.profiles.values():
+                if isinstance(profile, dict):
+                    profile.pop("winamp_plugins", None)
             for k in SECRET_KEYS:
                 self.data[k] = secure.unprotect(self.data.get(k, ""))
             self.data["destinations"] = [self._complete(d) for d in self.data.get("destinations", [])]
@@ -222,6 +225,7 @@ class Settings:
                 if key not in NON_PROFILE:
                     self.data[key] = copy.deepcopy(DEFAULTS[key])
             self.data.update(copy.deepcopy(self.profiles[name]))
+            self.data.pop("winamp_plugins", None)
 
     def delete_profile(self, name):
         self.profiles.pop(name, None)

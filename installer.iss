@@ -4,11 +4,11 @@
 ; Autor (aparece na página "Sobre" do instalador)
 #define AutorNome "Michel Gomes"
 
-; Versão do programa (mantenha igual a version.py). Ignora o valor enviado pelo GitHub para a versão ficar fixa.
-#ifdef AppVersion
-  #undef AppVersion
+; A versão vem de version.py, passada pelo build.bat ou pelo GitHub Actions.
+; Fallback para compilação manual direta do .iss sem parâmetro.
+#ifndef AppVersion
+  #define AppVersion "2.0.0"
 #endif
-#define AppVersion "2.0.0"
 
 [Setup]
 AppId={{30F6AC73-FD20-4A40-883A-F4EB231DEC4A}

@@ -26,7 +26,6 @@ import rds
 from dsp import Processor
 from servers import ConnectError, connect_source, fetch_stats, update_metadata
 from vstchain import VstChain
-from winamp_dsp import WinampChain
 
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 INT_SR = 48000          # formato interno: 48 kHz estéreo (tudo é convertido para ele)
@@ -202,7 +201,7 @@ class Destination:
         self._stop = threading.Event()
         self._reconnect.clear()
         self._respawn_ev.clear()
-        self._out_q = queue.Queue(maxsize=300)
+        self._out_q = queue.Queue(maxsize=24)
         self._proc = FFmpegProc(self.eng.ffmpeg, self.cfg, self._out_q, self.log)
         self.bytes_sent = 0
         self.listeners = self.server_peak = None
@@ -412,8 +411,7 @@ class Engine:
         self._ev_lock = threading.Lock()
         self.chain = VstChain()
         self.chain.log = self._log
-        self.winamp = WinampChain()
-        self.proc = Processor(self.chain, self.winamp)
+        self.proc = Processor(self.chain)
         self.log_q = queue.Queue()
         self.level = [-90.0, -90.0]
         self.in_level = [-90.0, -90.0]
@@ -427,7 +425,10 @@ class Engine:
         self.process_when_idle = True      # a interface liga/desliga: com a janela visível o áudio passa pela predefinição e pelos plugins mesmo sem transmitir
         self._cap = None
         self._gen = 0
-        self._aq = queue.Queue(maxsize=100)
+        # Fila curta para não acumular segundos de áudio antigo se houver sobrecarga.
+        self._aq = queue.Queue(maxsize=12)
+        self._capture_overruns = 0
+        self._last_overrun_log = 0.0
         self._quit = False
         self._meta_quit = False
         self._meta_wake = threading.Event()
@@ -488,6 +489,22 @@ class Engine:
         self._gen += 1
         return self._gen
 
+    def _queue_capture_block(self, gen, block):
+        """Mantém a captura próxima do tempo real: em sobrecarga, descarta o bloco mais antigo."""
+        try:
+            self._aq.put_nowait((gen, block))
+            return
+        except queue.Full:
+            self._capture_overruns += 1
+        try:
+            self._aq.get_nowait()
+        except queue.Empty:
+            pass
+        try:
+            self._aq.put_nowait((gen, block))
+        except queue.Full:
+            self._capture_overruns += 1
+
     def _start_input(self, label):
         if sd is None:
             raise RuntimeError("Biblioteca de áudio 'sounddevice' indisponível.")
@@ -503,10 +520,7 @@ class Engine:
         sr, ch, gen = int(info["default_samplerate"]), max(1, min(2, int(info["max_input_channels"]))), self._next_gen()
 
         def cb(indata, frames, time_info, status):
-            try:
-                self._aq.put_nowait((gen, indata.copy()))
-            except queue.Full:
-                pass
+            self._queue_capture_block(gen, indata.copy())
         stream = sd.InputStream(device=idx, channels=ch, samplerate=sr, blocksize=1024, dtype="float32", callback=cb)
         stream.start()
         self._cap = dict(kind="input", sr=sr, ch=ch, gen=gen, rs=self._make_resampler(sr),
@@ -529,7 +543,8 @@ class Engine:
 
             def cb(in_data, frame_count, time_info, status):
                 try:
-                    self._aq.put_nowait((gen, np.frombuffer(in_data, dtype=np.float32).reshape(-1, ch).copy()))
+                    self._queue_capture_block(
+                        gen, np.frombuffer(in_data, dtype=np.float32).reshape(-1, ch).copy())
                 except Exception:
                     pass
                 return (None, pyaudio.paContinue)
@@ -585,6 +600,10 @@ class Engine:
             cap = self._cap
             if cap is None or gen != cap["gen"]:
                 continue
+            if self._capture_overruns and time.time() - self._last_overrun_log >= 10:
+                self._log("Aviso: a captura ficou sobrecarregada; blocos antigos foram descartados para preservar o tempo real.")
+                self._last_overrun_log = time.time()
+                self._capture_overruns = 0
             try:
                 blk = self._prep(raw, cap)
             except Exception as e:
@@ -607,8 +626,9 @@ class Engine:
                     except Exception as e:
                         self.proc.faulted = True
                         self._log(f"Erro no processamento de áudio — desativado: {e}")
-                # Ganho de saída independente: aplicado depois de DSP/VST/Winamp e antes do encoder.
+                # Ganho de saída independente: aplicado depois do processamento e dos plugins VST e antes do encoder.
                 out = self.proc.apply_output_gain(out)
+                out = self.proc.apply_limiter(out)
                 if streaming:
                     self._write_all((np.clip(out, -1.0, 1.0) * 32767.0).astype("<i2").tobytes())
                 self.level = self._peaks(out) if out is not blk else self._peaks(out)  # VU de SAÍDA: sinal efetivamente enviado ao stream
@@ -730,5 +750,4 @@ class Engine:
         self._meta_quit = self._quit = True
         self.stop_all(manual=False)
         self.stop_capture()
-        self.winamp.close()
         self.chain.close()

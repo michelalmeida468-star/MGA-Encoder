@@ -23,7 +23,6 @@ import themes
 from version import AUTHOR, __version__
 from widgets import Fader, LevelMeter, WheelGuard
 import vstchain
-import winamp_dsp
 from engine import list_input_devices, list_output_devices, loopback_available
 from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
                       set_windows_startup)
@@ -238,7 +237,7 @@ class MainWindow(QMainWindow):
     def __init__(self, settings, engine):
         super().__init__()
         self.s, self.cfg, self.engine = settings, settings.data, engine
-        self.chain, self.winamp = engine.chain, engine.winamp
+        self.chain = engine.chain
         self._loading = False
         self._plugins_loading = False
         self._quitting = False
@@ -254,7 +253,7 @@ class MainWindow(QMainWindow):
         self._ev_shown = (None, -1)
         self.theme = themes.get(self.cfg.get("theme"))
         self.setWindowTitle(f"MGA Encoder {__version__}")
-        self.setMinimumSize(620, 400)               # pequeno de propósito: dá para diminuir em qualquer lado
+        self.setMinimumSize(700, 560)               # mantém dashboard e lista utilizáveis
         self._build_ui()
         self._build_tray()
         self.write_ui()
@@ -280,11 +279,7 @@ class MainWindow(QMainWindow):
     # ================================================================ construção da UI
     def _build_ui(self):
         root = QWidget()
-        scroll = QScrollArea()                      # permite diminuir a janela em qualquer direção
-        scroll.setWidgetResizable(True)
-        scroll.setFrameShape(QFrame.NoFrame)
-        scroll.setWidget(root)
-        self.setCentralWidget(scroll)
+        self.setCentralWidget(root)
         v = QVBoxLayout(root)
 
         pr = QHBoxLayout()
@@ -348,7 +343,11 @@ class MainWindow(QMainWindow):
         reset = QPushButton("zerar picos")
         reset.clicked.connect(self._reset_peak)
         g.addWidget(reset, 2, 3, Qt.AlignBottom)
-        v.addWidget(card)
+        dashboard = QWidget()
+        dashboard_layout = QVBoxLayout(dashboard)
+        dashboard_layout.setContentsMargins(0, 0, 0, 0)
+        dashboard_layout.setSpacing(8)
+        dashboard_layout.addWidget(card)
 
         # VU e dois controles independentes: ganho de entrada e nível final enviado ao stream.
         mix = QFrame()
@@ -371,7 +370,7 @@ class MainWindow(QMainWindow):
         self.sp_output_gain.setToolTip("Ganho de saída: ajusta o áudio depois do DSP e dos plugins, imediatamente antes do stream. Duplo clique = 0 dB.")
         self.sp_output_gain.valueChanged.connect(self._apply_output_gain)
         ml.addWidget(self.sp_output_gain)
-        v.addWidget(mix)
+        dashboard_layout.addWidget(mix)
 
         row = QHBoxLayout()
         self.btn_start = QPushButton("▶  INICIAR TODAS")
@@ -389,23 +388,22 @@ class MainWindow(QMainWindow):
             row.addWidget(b)
         self.btn_start.clicked.connect(lambda: self.start_all(auto=False))
         self.btn_stop.clicked.connect(self.stop_all)
-        v.addLayout(row)
+        dashboard_layout.addLayout(row)
 
-        # lista de transmissões
-        box = QGroupBox("Transmissões (marque para ligar ou desligar cada uma, a qualquer momento)")
+        # Lista simples de destinos; detalhes completos ficam nas opções de cada conexão.
+        box = QGroupBox("Destinos de transmissão")
         bl = QVBoxLayout(box)
-        self.tbl = QTableWidget(0, 6)
-        self.tbl.setHorizontalHeaderLabels(["Transmissão", "Servidor", "Formato", "Estado", "Ouvintes", "Pico"])
+        self.tbl = QTableWidget(0, 2)
+        self.tbl.setHorizontalHeaderLabels(["Destino", "Estado"])
         self.tbl.setSelectionBehavior(QAbstractItemView.SelectRows)
         self.tbl.setSelectionMode(QAbstractItemView.SingleSelection)
         self.tbl.setEditTriggers(QAbstractItemView.NoEditTriggers)
         self.tbl.verticalHeader().setVisible(False)
         self.tbl.setMinimumHeight(60)
         hh = self.tbl.horizontalHeader()
-        hh.setSectionResizeMode(0, QHeaderView.ResizeToContents)
-        hh.setSectionResizeMode(1, QHeaderView.Stretch)
-        for c in (2, 3, 4, 5):
-            hh.setSectionResizeMode(c, QHeaderView.ResizeToContents)
+        hh.setSectionResizeMode(0, QHeaderView.Stretch)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeToContents)
+        self.tbl.verticalHeader().setDefaultSectionSize(32)
         self.tbl.itemChanged.connect(self._dest_checked)
         self.tbl.itemDoubleClicked.connect(lambda *_: self._edit_dest())
         bl.addWidget(self.tbl)
@@ -417,7 +415,23 @@ class MainWindow(QMainWindow):
             br.addWidget(b)
         br.addStretch()
         bl.addLayout(br)
-        v.addWidget(box, 1)
+        self.splitter = QSplitter(Qt.Vertical)
+        self.splitter.setObjectName("mainVerticalSplitter")
+        self.splitter.setChildrenCollapsible(False)
+        self.splitter.setHandleWidth(8)
+        dashboard.setMinimumHeight(220)
+        box.setMinimumHeight(110)
+        self.splitter.addWidget(dashboard)
+        self.splitter.addWidget(box)
+        self.splitter.setStretchFactor(0, 1)
+        self.splitter.setStretchFactor(1, 1)
+        saved_split = self.cfg.get("splitter_sizes") or []
+        if isinstance(saved_split, (list, tuple)) and len(saved_split) == 2 and sum(saved_split) > 0:
+            self.splitter.setSizes([int(saved_split[0]), int(saved_split[1])])
+        else:
+            self.splitter.setSizes([550, 450])
+        self.splitter.splitterMoved.connect(self._splitter_moved)
+        v.addWidget(self.splitter, 1)
 
         np_row = QHBoxLayout()
         np_row.addWidget(QLabel("Tocando agora:"))
@@ -685,7 +699,7 @@ class MainWindow(QMainWindow):
         self.meter2 = LevelMeter()
         lm.addWidget(self.meter2)
         v.addWidget(gm)
-        g1 = QGroupBox("Predefinição de áudio do programa (não precisa de plugins)")
+        g1 = QGroupBox("Predefinições de áudio (processamento interno)")
         l1 = QVBoxLayout(g1)
         self.cb_dsp = QComboBox()
         for name in dsp.PRESETS:
@@ -696,6 +710,12 @@ class MainWindow(QMainWindow):
         self.lb_dsp.setWordWrap(True)
         self.lb_dsp.setObjectName("hint")
         l1.addWidget(self.lb_dsp)
+        fm_note = QLabel("Observação para emissoras: as predefinições internas usam equalização, compressão de banda larga e limitador de pico estéreo com antecipação. "
+                         "Não são um processador FM multibanda profissional. Para operação FM no ar, faça testes técnicos "
+                         "e use processamento dedicado quando a emissora precisar de controle multibanda, clipper e controle de estéreo.")
+        fm_note.setWordWrap(True)
+        fm_note.setObjectName("hint")
+        l1.addWidget(fm_note)
         v.addWidget(g1)
 
         g2 = QGroupBox("Plugins VST2 (.dll) e VST3 (opcional) — aplicados depois da predefinição")
@@ -740,26 +760,6 @@ class MainWindow(QMainWindow):
         l2.addWidget(w2)
         v.addWidget(g2)
 
-        g3 = QGroupBox("Plugins DSP do Winamp (dsp_*.dll) — experimental")
-        l3 = QVBoxLayout(g3)
-        t3 = QLabel("Só funcionam DLLs de 64 bits (a maioria dos plugins antigos é de 32 bits e não pode ser "
-                    "carregada aqui). Um plugin com defeito pode fechar o programa. Se o seu DSP tem versão VST3, "
-                    "prefira o VST3.")
-        t3.setWordWrap(True)
-        t3.setObjectName("hint")
-        l3.addWidget(t3)
-        self.wa_list = QListWidget()
-        self.wa_list.setMinimumHeight(70)
-        self.wa_list.itemChanged.connect(self._wa_toggled)
-        l3.addWidget(self.wa_list)
-        r3 = QHBoxLayout()
-        for text, fn in (("Adicionar DLL…", self._wa_add), ("Configurar", self._wa_config),
-                         ("▲", lambda: self._wa_move(-1)), ("▼", lambda: self._wa_move(1)), ("Remover", self._wa_remove)):
-            b = QPushButton(text)
-            b.clicked.connect(fn)
-            r3.addWidget(b)
-        l3.addLayout(r3)
-        v.addWidget(g3)
         v.addStretch()
         return w
 
@@ -1216,14 +1216,23 @@ class MainWindow(QMainWindow):
             rds_fallback=self.e_rds_fb.text(),
         )
 
+    def _splitter_moved(self, *_):
+        # Evita gravar configurações repetidamente enquanto o usuário arrasta a divisória.
+        if not hasattr(self, "_splitter_save_timer"):
+            self._splitter_save_timer = QTimer(self)
+            self._splitter_save_timer.setSingleShot(True)
+            self._splitter_save_timer.timeout.connect(self.save)
+        self._splitter_save_timer.start(500)
+
     def save(self):
         self.read_ui()
         if not self._plugins_loading:
             self.cfg["vst_plugins"] = self.chain.to_config()
-        self.cfg["winamp_plugins"] = self.winamp.to_config()
         try:
             self.cfg["page_geoms"] = {k: bytes(d.saveGeometry().toBase64()).decode() for k, d in self._pages.items()}
             self.cfg["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode()
+            if hasattr(self, "splitter"):
+                self.cfg["splitter_sizes"] = [int(x) for x in self.splitter.sizes()]
         except Exception:
             pass
         # Atualiza também o perfil ativo: alterações feitas nele sobrevivem ao reinício.
@@ -1362,8 +1371,7 @@ class MainWindow(QMainWindow):
             it.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
             it.setCheckState(Qt.Unchecked)
             self.tbl.setItem(r, 0, it)
-            for col in range(1, 6):
-                self.tbl.setItem(r, col, QTableWidgetItem(""))
+            self.tbl.setItem(r, 1, QTableWidgetItem(""))
         self._tbl_loading = False
         self._update_table_cells()
 
@@ -1388,14 +1396,12 @@ class MainWindow(QMainWindow):
                 self.tbl.item(r, 0).setCheckState(want)
             state = "Parada" if not running else ("No ar" if d.connected else d.status)
             color = self.theme["good"] if running and d.connected else (self.theme["warn"] if running else self.theme["muted"])
-            texts = (c["name"], self._srv_text(c), self._fmt_text(c), state,
-                     "—" if not running or d.listeners is None else str(d.listeners),
-                     str(c.get("peak", 0)) if c.get("peak") else "—")
+            texts = (c["name"], state)
             for col, txt in enumerate(texts):
                 it = self.tbl.item(r, col)
                 if it.text() != txt:
                     it.setText(txt)
-            st = self.tbl.item(r, 3)
+            st = self.tbl.item(r, 1)
             if st.data(Qt.UserRole) != color:
                 st.setData(Qt.UserRole, color)
                 st.setForeground(QColor(color))
@@ -1691,13 +1697,6 @@ class MainWindow(QMainWindow):
         else:
             self._plugins_loading = False
         self._vst_refresh()
-        for entry in self.cfg.get("winamp_plugins", []):
-            try:
-                self.winamp.add(entry["path"], entry.get("index", 0), entry.get("enabled", True))
-            except Exception as ex:
-                self.winamp.add_failed(entry, str(ex))
-        self._wa_refresh()
-
     def _vst_refresh(self, select=None):
         self._loading = True
         self.vst_list.clear()
@@ -1828,60 +1827,6 @@ class MainWindow(QMainWindow):
             self._set_vst_busy("Removendo…")
             self._run_bg(lambda: self.chain.remove(i), lambda _: (self._set_vst_busy(""), self._vst_refresh()))
 
-    # ================================================================ DSP do Winamp
-    def _wa_refresh(self, select=None):
-        self._loading = True
-        self.wa_list.clear()
-        for it in self.winamp.items:
-            li = QListWidgetItem(it["name"] + (f"   ⚠ {it['error']}" if it["error"] else ""))
-            li.setFlags(Qt.ItemIsUserCheckable | Qt.ItemIsEnabled | Qt.ItemIsSelectable)
-            li.setCheckState(Qt.Checked if it["enabled"] else Qt.Unchecked)
-            li.setToolTip(it["path"])
-            self.wa_list.addItem(li)
-        if select is not None:
-            self.wa_list.setCurrentRow(select)
-        self._loading = False
-
-    def _wa_toggled(self, item):
-        if not self._loading:
-            self.winamp.set_enabled(self.wa_list.row(item), item.checkState() == Qt.Checked)
-
-    def _wa_add(self):
-        path, _ = QFileDialog.getOpenFileName(self, "Escolher plugin DSP do Winamp", "", "Plugin DSP (dsp_*.dll *.dll)")
-        if not path:
-            return
-        try:
-            _, _, names = winamp_dsp.list_modules(path)
-            idx = 0
-            if len(names) > 1:
-                choice, ok = QInputDialog.getItem(self, "Módulo do plugin", "Este arquivo tem vários módulos:", names, 0, False)
-                if not ok:
-                    return
-                idx = names.index(choice)
-            self.winamp.add(path, idx)
-        except Exception as ex:
-            return self._warn(f"Não foi possível carregar o plugin:\n\n{ex}")
-        self._wa_refresh()
-
-    def _wa_config(self):
-        i = self.wa_list.currentRow()
-        if i >= 0:
-            try:
-                self.winamp.configure(i)
-            except Exception as ex:
-                self._warn(f"Não foi possível abrir a configuração: {ex}")
-
-    def _wa_move(self, d):
-        i = self.wa_list.currentRow()
-        if i >= 0:
-            self._wa_refresh(select=self.winamp.move(i, d))
-
-    def _wa_remove(self):
-        i = self.wa_list.currentRow()
-        if i >= 0:
-            self.winamp.remove(i)
-            self._wa_refresh()
-
     # ================================================================ perfis
     def _refresh_profiles(self, select=None):
         self.cb_profile.clear()
@@ -1913,8 +1858,6 @@ class MainWindow(QMainWindow):
         self.cfg = self.s.data
         for _ in list(self.chain.items):
             self.chain.remove(0)
-        for _ in list(self.winamp.items):
-            self.winamp.remove(0)
         self.write_ui()
         # O tema também pertence ao perfil: aplica-o imediatamente ao trocar de perfil.
         self.theme = themes.apply_theme(QApplication.instance(), self.cb_theme.currentText())
