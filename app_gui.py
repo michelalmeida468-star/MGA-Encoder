@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
-    QRadioButton, QScrollArea, QSplitter, QSpinBox, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QRadioButton, QScrollArea, QSplitter, QSpinBox, QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 import alerts
@@ -253,7 +253,9 @@ class MainWindow(QMainWindow):
         self._ev_shown = (None, -1)
         self.theme = themes.get(self.cfg.get("theme"))
         self.setWindowTitle(f"MGA Encoder {__version__}")
-        self.setMinimumSize(700, 750)               # impede que a janela fique menor que o painel superior completo e a lista
+        # Permite redimensionar a janela também na vertical; os painéis internos
+        # têm limites próprios para evitar que os controles sejam esmagados.
+        self.setMinimumSize(700, 640)
         self._build_ui()
         self._build_tray()
         self.write_ui()
@@ -418,23 +420,31 @@ class MainWindow(QMainWindow):
         self.splitter = QSplitter(Qt.Vertical)
         self.splitter.setObjectName("mainVerticalSplitter")
         self.splitter.setChildrenCollapsible(False)
-        self.splitter.setHandleWidth(8)
-        # O painel superior contém VU, dois faders, indicadores e comandos.
-        # Seu tamanho mínimo é calculado pelo próprio layout para que o divisor
-        # nunca comprima os controles até sobrepô-los ou cortá-los.
-        dashboard.ensurePolished()
-        dashboard_min = max(370, dashboard.sizeHint().height() + 12)
-        dashboard.setMinimumHeight(dashboard_min)
-        box.setMinimumHeight(130)
+        self.splitter.setHandleWidth(12)
+        self.splitter.setOpaqueResize(True)
+
+        # O tamanho mínimo fixo calculado pelo sizeHint bloqueava a divisória.
+        # Agora o painel superior pode ceder espaço sem travar o divisor.
+        dashboard.setMinimumHeight(390)
+        dashboard.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Ignored)
+        box.setMinimumHeight(120)
+        box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+
         self.splitter.addWidget(dashboard)
         self.splitter.addWidget(box)
-        self.splitter.setStretchFactor(0, 3)
-        self.splitter.setStretchFactor(1, 2)
+        self.splitter.setStretchFactor(0, 55)
+        self.splitter.setStretchFactor(1, 45)
+        self.splitter.setCollapsible(0, False)
+        self.splitter.setCollapsible(1, False)
+
         saved_split = self.cfg.get("splitter_sizes") or []
         if isinstance(saved_split, (list, tuple)) and len(saved_split) == 2 and sum(saved_split) > 0:
-            self.splitter.setSizes([int(saved_split[0]), int(saved_split[1])])
+            initial_sizes = [int(saved_split[0]), int(saved_split[1])]
         else:
-            self.splitter.setSizes([620, 380])
+            initial_sizes = [55, 45]
+        # Aplicar depois que o layout calcular a altura disponível evita que
+        # a posição inicial seja ignorada na primeira abertura.
+        QTimer.singleShot(0, lambda sizes=initial_sizes: self.splitter.setSizes(sizes))
         self.splitter.splitterMoved.connect(self._splitter_moved)
         v.addWidget(self.splitter, 1)
 

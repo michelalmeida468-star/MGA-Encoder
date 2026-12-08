@@ -7,7 +7,10 @@ from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScroll
 
 
 # ===== Escala única (em dB) usada pelo fader E pelos medidores: o mesmo número fica na mesma posição horizontal =====
-SCALE_MARKS = (-60, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30)      # mais detalhe perto de 0 dB, como numa mesa de som
+SCALE_MARKS = (-60, -40, -30, -20, -10, -5, 0, 5, 10, 20, 30)
+# Distribuição não linear: 84% da régua vai de -60 a 0 dB; a faixa positiva
+# fica compacta, evitando que a zona vermelha ocupe uma área exagerada.
+SCALE_POSITIONS = (0.00, 0.18, 0.32, 0.48, 0.66, 0.76, 0.84, 0.89, 0.93, 0.97, 1.00)
 SCALE_LEFT = 22.0
 SCALE_RIGHT_MARGIN = 118.0                                         # reservado ao mostrador do valor
 
@@ -21,22 +24,26 @@ def scale_x1(width):
 
 
 def scale_db_to_x(db, width):
-    m = SCALE_MARKS
+    m, pos = SCALE_MARKS, SCALE_POSITIONS
     db = max(m[0], min(m[-1], db))
     x0, x1 = scale_x0(), scale_x1(width)
-    seg = len(m) - 1
-    for i in range(seg):
+    for i in range(len(m) - 1):
         if db <= m[i + 1]:
-            return x0 + ((i + (db - m[i]) / (m[i + 1] - m[i])) / seg) * (x1 - x0)
+            frac = (db - m[i]) / (m[i + 1] - m[i])
+            norm = pos[i] + frac * (pos[i + 1] - pos[i])
+            return x0 + norm * (x1 - x0)
     return x1
 
 
 def scale_x_to_db(x, width):
-    m = SCALE_MARKS
+    m, pos = SCALE_MARKS, SCALE_POSITIONS
     x0, x1 = scale_x0(), scale_x1(width)
-    f = max(0.0, min(1.0, (x - x0) / (x1 - x0))) * (len(m) - 1)
-    i = min(int(f), len(m) - 2)
-    return m[i] + (f - i) * (m[i + 1] - m[i])
+    norm = max(0.0, min(1.0, (x - x0) / (x1 - x0)))
+    for i in range(len(pos) - 1):
+        if norm <= pos[i + 1]:
+            frac = (norm - pos[i]) / (pos[i + 1] - pos[i])
+            return m[i] + frac * (m[i + 1] - m[i])
+    return m[-1]
 
 
 # cores vivas dos medidores (estilo LED)
@@ -282,7 +289,7 @@ class LevelMeter(QWidget):
 
     def __init__(self):
         super().__init__()
-        self.setMinimumHeight(70)
+        self.setMinimumHeight(48)
         self.il = self.ir = self.l = self.r = -90.0
         self.hold = [(-90.0, 0.0)] * 4                 # (nível, instante) do marcador de pico de cada barra
         self.threshold = None
@@ -321,15 +328,24 @@ class LevelMeter(QWidget):
         def bars(lit):
             pm = QPixmap(int(bw * dpr), int(self.ROW_H * dpr))
             pm.setDevicePixelRatio(dpr)
-            pm.fill(bg if not lit else Qt.transparent)
+            pm.fill(Qt.transparent)
             p = QPainter(pm)
-            step = self.SEG + self.SEG_GAP
-            for k in range(int(bw // step)):
-                x = k * step
-                col = QColor(zone_color(scale_x_to_db(bx0 + x + self.SEG / 2, w)))
+            p.setRenderHint(QPainter.Antialiasing)
+            grad = QLinearGradient(0, 0, bw, 0)
+            stops = (
+                (0.00, QColor("#00d875")),
+                (0.66, QColor("#00e676")),
+                (0.76, QColor("#ffe34d")),
+                (0.84, QColor("#ffb52e")),
+                (1.00, QColor("#ff3548")),
+            )
+            for position, color in stops:
                 if not lit:
-                    col.setAlpha(60)                                  # LED apagado: a cor da zona bem fraquinha
-                p.fillRect(QRectF(x, 0, self.SEG, self.ROW_H), col)
+                    color.setAlpha(48)
+                grad.setColorAt(position, color)
+            p.setPen(Qt.NoPen)
+            p.setBrush(grad)
+            p.drawRoundedRect(QRectF(0, 0, bw, self.ROW_H), 2.5, 2.5)
             p.end()
             return pm
         dim, lit = bars(False), bars(True)
@@ -371,10 +387,13 @@ class LevelMeter(QWidget):
         bx0 = scale_x0() - 8
         for i, v in enumerate((self.il, self.ir, self.l, self.r)):     # LEDs acesos até o nível atual
             y = self._row_y(i)
-            lw = int(scale_db_to_x(v, w) - bx0) if v > -59.5 else 0
-            lw -= lw % (self.SEG + self.SEG_GAP)
+            lw = max(0.0, min(float(self.width()), scale_db_to_x(v, w) - bx0)) if v > -59.5 else 0.0
             if lw > 0:
-                p.drawPixmap(QRectF(bx0, y, lw, self.ROW_H), self._lit, QRectF(0, 0, lw, self.ROW_H))
+                p.save()
+                p.setRenderHint(QPainter.Antialiasing)
+                p.setClipRect(QRectF(bx0, y, lw, self.ROW_H))
+                p.drawPixmap(QPointF(bx0, y), self._lit)
+                p.restore()
             hv, _t = self.hold[i]
             if hv > -59.5:
                 p.fillRect(QRectF(scale_db_to_x(hv, w) - 1, y, 2, self.ROW_H), QColor(255, 255, 255, 235))

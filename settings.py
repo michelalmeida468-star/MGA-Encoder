@@ -157,7 +157,6 @@ class Settings:
         self.path = Path(path) if path else data_dir() / "config.json"
         self.data = copy.deepcopy(DEFAULTS)
         self.profiles = {}
-        # Perfil selecionado na interface; None representa a configuração atual.
         self.active_profile = None
         self.load()
 
