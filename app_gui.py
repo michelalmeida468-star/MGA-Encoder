@@ -504,10 +504,7 @@ class MainWindow(QMainWindow):
             self.cb_theme.addItem(name)
         self.cb_theme.activated.connect(lambda _: self._theme_chosen())
         pr.addWidget(self.cb_theme)
-        bl_ = QPushButton("Sobre")
-        bl_.clicked.connect(lambda: self.open_page("about"))
-        pr.addWidget(bl_)
-        v.addLayout(pr)
+        # A barra de perfil/tema será exibida na área Configurações.
 
         # botões que abrem as janelas de configuração
         sr = QHBoxLayout()
@@ -519,7 +516,7 @@ class MainWindow(QMainWindow):
             btn.clicked.connect(lambda _=False, k=key: self.open_page(k))
             sr.addWidget(btn)
             self._page_buttons[key] = btn
-        v.addLayout(sr)
+        # Os atalhos de configuração ficam na área Configurações.
 
         card = QFrame()
         card.setObjectName("card")
@@ -631,7 +628,7 @@ class MainWindow(QMainWindow):
         dashboard_layout.addStretch(1)
 
         # Coluna direita: lista independente, com rolagem própria.
-        box = QGroupBox("Destinos de transmissão")
+        box = QGroupBox("Estações cadastradas")
         box.setMinimumWidth(340)
         box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         bl = QVBoxLayout(box)
@@ -662,53 +659,89 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.station_scroll, 1)
         br = QHBoxLayout()
         br.setSpacing(5)
-        for text, fn in (("Adicionar", self._add_dest), ("Editar", self._edit_dest),
-                         ("Duplicar", self._dup_dest), ("Remover", self._remove_dest)):
+        for text, fn in (("Editar", self._edit_dest), ("Duplicar", self._dup_dest),
+                         ("Remover", self._remove_dest)):
             b = QPushButton(text)
             b.clicked.connect(fn)
             br.addWidget(b)
         br.addStretch()
         bl.addLayout(br)
 
-        # Divisor VERTICAL: duas colunas lado a lado (não mais painel em cima/baixo).
+        # Navegação principal do MGA Encoder 4.0: Estações, Painel geral e Configurações.
+        self.main_tabs = QTabWidget()
+        self.main_tabs.setObjectName("mainNavigation")
+        self.main_tabs.setDocumentMode(True)
+
+        # Estações: cartões ocupam a área principal, sem a antiga coluna de monitoramento.
+        stations_page = QWidget()
+        stations_layout = QVBoxLayout(stations_page)
+        stations_layout.setContentsMargins(12, 12, 12, 12)
+        stations_layout.setSpacing(8)
+        stations_header = QHBoxLayout()
+        stations_title = QLabel("Estações de transmissão")
+        stations_title.setStyleSheet("font-size:18px;font-weight:700;")
+        stations_header.addWidget(stations_title)
+        stations_header.addStretch(1)
+        add_station_btn = QPushButton("＋ Adicionar estação")
+        add_station_btn.setMinimumHeight(34)
+        add_station_btn.clicked.connect(self._add_dest)
+        stations_header.addWidget(add_station_btn)
+        stations_layout.addLayout(stations_header)
         self.splitter = QSplitter(Qt.Horizontal)
-        self.splitter.setObjectName("mainColumnsSplitter")
         self.splitter.setChildrenCollapsible(False)
-        self.splitter.setHandleWidth(8)
-        self.splitter.setOpaqueResize(True)
-        self.splitter.addWidget(dashboard)
         self.splitter.addWidget(box)
-        self.splitter.setStretchFactor(0, 1)
-        self.splitter.setStretchFactor(1, 1)
         self.splitter.setCollapsible(0, False)
-        self.splitter.setCollapsible(1, False)
-
-        saved_split = self.cfg.get("splitter_sizes_columns") or []
-        if isinstance(saved_split, (list, tuple)) and len(saved_split) == 2 and sum(saved_split) > 0:
-            initial_sizes = [int(saved_split[0]), int(saved_split[1])]
-        else:
-            initial_sizes = None
-
-        def apply_split_sizes():
-            available = max(1, self.splitter.width())
-            if initial_sizes and sum(initial_sizes) > 0:
-                self.splitter.setSizes(initial_sizes)
-            else:
-                self.splitter.setSizes([int(available * 0.49), int(available * 0.51)])
-        QTimer.singleShot(0, apply_split_sizes)
-        self.splitter.splitterMoved.connect(self._splitter_moved)
-        v.addWidget(self.splitter, 1)
-
+        self.splitter.setStretchFactor(0, 1)
+        stations_layout.addWidget(self.splitter, 1)
         np_row = QHBoxLayout()
-        np_row.addWidget(QLabel("Tocando agora:"))
+        np_row.addWidget(QLabel("Título geral:"))
         self.e_now = QLineEdit()
-        self.e_now.setPlaceholderText("Artista – Título (enviado a todas as transmissões)")
+        self.e_now.setPlaceholderText("Artista – Título (utilizado pelas estações configuradas para herdar)")
         self.e_now.returnPressed.connect(self._send_title)
         self.btn_title = QPushButton("Atualizar título")
         self.btn_title.clicked.connect(self._send_title)
         np_row.addWidget(self.e_now, 1)
         np_row.addWidget(self.btn_title)
-        v.addLayout(np_row)
+        stations_layout.addLayout(np_row)
+        self.main_tabs.addTab(stations_page, "Estações")
+
+        # Painel geral: mantém os indicadores, VU, controles globais e comandos gerais.
+        dashboard_page = QWidget()
+        dashboard_layout_page = QVBoxLayout(dashboard_page)
+        dashboard_layout_page.setContentsMargins(12, 12, 12, 12)
+        dashboard_layout_page.addWidget(dashboard, 1)
+        self.main_tabs.addTab(dashboard_page, "Painel geral")
+
+        # Configurações: perfil, tema e janelas especializadas já existentes.
+        settings_page = QWidget()
+        settings_layout_page = QVBoxLayout(settings_page)
+        settings_layout_page.setContentsMargins(14, 14, 14, 14)
+        settings_layout_page.setSpacing(12)
+        settings_heading = QLabel("Configurações do MGA Encoder")
+        settings_heading.setStyleSheet("font-size:18px;font-weight:700;")
+        settings_layout_page.addWidget(settings_heading)
+        profile_group = QGroupBox("Perfis e aparência")
+        profile_layout = QVBoxLayout(profile_group)
+        profile_layout.addLayout(pr)
+        settings_layout_page.addWidget(profile_group)
+        pages_group = QGroupBox("Configuração do sistema")
+        pages_layout = QGridLayout(pages_group)
+        page_specs = (("source", "Fonte de áudio"), ("proc", "Processamento"),
+                      ("rds", "RDS / Metadados"), ("alerts", "Alertas"),
+                      ("opts", "Opções"), ("status", "Saúde e histórico"), ("log", "Registro de eventos"))
+        for i, (key, label) in enumerate(page_specs):
+            btn = self._page_buttons[key]
+            btn.setMinimumHeight(42)
+            pages_layout.addWidget(btn, i // 2, i % 2)
+        settings_layout_page.addWidget(pages_group)
+        settings_layout_page.addStretch(1)
+        about_button = QPushButton("Sobre o MGA Encoder")
+        about_button.clicked.connect(lambda: self.open_page("about"))
+        settings_layout_page.addWidget(about_button)
+        self.main_tabs.addTab(settings_page, "Configurações")
+
+        v.addWidget(self.main_tabs, 1)
+        self.main_tabs.setCurrentIndex(0)
 
         self._build_pages()
 
