@@ -8,7 +8,7 @@
 #ifdef AppVersion
   #undef AppVersion
 #endif
-#define AppVersion "3.0.0"
+#define AppVersion "4.0.0"
 
 [Setup]
 AppId={{30F6AC73-FD20-4A40-883A-F4EB231DEC4A}
@@ -61,7 +61,7 @@ Type: files; Name: "{autoprograms}\Radio Encoder\Radio Encoder.lnk"
 [Registry]
 ; remove a inicialização automática do nome antigo (evita abrir duas cópias)
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "RadioEncoder"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MGAEncoder"; ValueData: """{app}\MGAEncoder.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MGAEncoder"; ValueData: """{app}\MGAEncoder.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: autostartt
 
 [Run]
 Filename: "{app}\MGAEncoder.exe"; Description: "Abrir o MGA Encoder agora"; Flags: nowait postinstall skipifsilent

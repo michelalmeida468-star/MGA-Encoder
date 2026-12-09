@@ -1,7 +1,7 @@
-MGA ENCODER 3.0 - encoder de rádio na Internet para Windows (uso livre)
+MGA ENCODER 4.0 - encoder de rádio na Internet para Windows (uso livre)
 =========================================================
 
-BASE DE DESENVOLVIMENTO MGA ENCODER 3.0
+BASE DE DESENVOLVIMENTO MGA ENCODER 4.0
 - Janela do plugin (VST2/VST3) abre exatamente do tamanho do plugin, em qualquer escala do Windows (125%, 133%, 150%...).
 - Perfis originais de processamento MGA para transparência, equilíbrio, presença, voz/jornalismo e diferentes estilos de programação.
   A cadeia inclui filtro subsônico, equalização paramétrica de três bandas ajustável, AGC com congelamento em silêncio,
@@ -26,7 +26,8 @@ BASE DE DESENVOLVIMENTO MGA ENCODER 3.0
   e/ou Telegram. Escolha depois de quantos segundos fora do ar avisar, se repete o lembrete, e opcionalmente avisa
   quando ficar sem áudio. Parar manualmente nunca gera aviso. A senha do e-mail e o token do Telegram ficam guardados
   protegidos pelo Windows (DPAPI). No Gmail use uma "senha de app".
-- Janela "Sobre": versão 3.0.0, autor e componentes de terceiros.
+- A versão 4.0 introduz ganho e processamento DSP nativo por estação: cada destino pode ter sua própria predefinição e de-esser, aplicados depois da cadeia geral e antes do encoder. O ganho individual permanece independente. A tela de configuração de cada transmissão oferece a aba “Processamento da estação”.
+- Janela "Sobre": versão 4.0.0, autor e componentes de terceiros.
 
 USO LIVRE
 - O MGA Encoder é de uso livre: pode ser instalado, usado, copiado e compartilhado gratuitamente. Não há licença, teste
@@ -185,3 +186,10 @@ GERAR O .EXE SEM INSTALAR PYTHON (GitHub Actions)
 3. Quando terminar (uns 5 a 10 min), abra a execução e baixe "MGAEncoder-Instalador" em Artifacts.
    Dentro do zip está o MGAEncoder-Setup.exe.
 Dica: ao criar uma tag como v1.0, o .exe também é publicado na aba Releases.
+
+
+MGA ENCODER 4.0 — ATUALIZAÇÃO DE ESTAÇÕES
+
+A interface de destinos passou a apresentar cartões individuais com estado da conexão, medidor estéreo pós-processamento, controle de ganho de saída por estação, codec/bitrate, ouvintes, reconexões, tempo conectado e volume de dados enviado. As configurações da estação também permitem definir um título manual exclusivo e substituir a ativação global de alertas para aquele destino. Se o título exclusivo ficar vazio, o destino herda o título geral. Os canais de alerta e suas credenciais continuam sendo configurados globalmente.
+
+FONTES INDEPENDENTES POR ESTAÇÃO: na aba “Fonte de áudio” de cada transmissão, escolha a fonte geral compartilhada, uma entrada exclusiva (microfone, mesa ou linha) ou uma saída exclusiva (loopback dos alto-falantes). Fontes exclusivas abrem sua própria captura e fila de áudio; parar ou trocar uma estação não deve interromper a captura das demais. O cartão identifica a origem selecionada. Para fontes exclusivas, são aplicados o DSP, EQ, de-esser, ganho e limitador próprios da estação. A cadeia global de plugins VST/Winamp não é aplicada a essas fontes isoladas; essa limitação é informada na própria aba. A captura independente depende dos dispositivos e drivers disponíveis no Windows (sounddevice/PortAudio para entradas e PyAudioWPatch/WASAPI para loopback). Ainda é necessária validação em Windows com dispositivos físicos, múltiplas fontes simultâneas e transmissão real.

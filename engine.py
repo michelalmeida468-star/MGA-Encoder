@@ -194,6 +194,32 @@ class Destination:
         self.stopped_at = None
         self._had_connection = False
         self._last_conn_err = (None, 0.0)
+        # Cadeia nativa independente desta estação (preserva VST/Winamp globais).
+        self.station_processor = Processor(None, None)
+        self.level_dbfs = [-90.0, -90.0]
+        self._station_cap = None
+        self._station_q = None
+        self._station_thread = None
+        self._station_last_audio = None
+        self._configure_station_dsp(self.cfg)
+
+    def _configure_station_dsp(self, cfg):
+        name = cfg.get("station_dsp_preset") or "Neutro (sem processamento)"
+        self.station_processor.set_preset(name)
+        self.station_processor.set_output_gain_db(float(cfg.get("output_gain_db", 0.0) or 0.0))
+        eq = cfg.get("station_dsp_eq")
+        deesser = cfg.get("station_dsp_deesser")
+        if eq is not None or deesser is not None:
+            self.station_processor.set_controls(eq=eq, deesser=deesser)
+
+    def process_station_audio(self, block):
+        """Processa um bloco float32 estéreo com DSP e ganho exclusivos desta estação."""
+        out = self.station_processor.process(block, 48000)
+        out = self.station_processor.apply_output_stage(out)
+        if getattr(out, "ndim", 0) == 2 and out.shape[0]:
+            peak = np.max(np.abs(out), axis=0)
+            self.level_dbfs = [to_db(float(peak[0])), to_db(float(peak[1] if len(peak) > 1 else peak[0]))]
+        return out
 
     def log(self, msg):
         self.eng._log(f"[{self.cfg.get('name', '?')}] {msg}")
@@ -241,6 +267,17 @@ class Destination:
         self.status = "Conectando ao servidor..."
         self.disconnected_at = time.time()
         self.running = True
+        try:
+            if self.cfg.get("audio_source_mode", "shared") != "shared":
+                self._start_station_capture()
+        except Exception:
+            self.running = False
+            self._stop.set()
+            with self._plock:
+                if self._proc:
+                    self._proc.close()
+                self._proc = None
+            raise
         self.event("info", "Iniciada")
         self._threads = [threading.Thread(target=self._sender, args=(self._stop,), daemon=True),
                          threading.Thread(target=self._stats_loop, args=(self._stop,), daemon=True)]
@@ -254,6 +291,7 @@ class Destination:
             return
         self.running = False
         self._stop.set()
+        self._stop_station_capture()
         for t in self._threads:
             t.join(timeout=2)
         with self._plock:
@@ -267,6 +305,112 @@ class Destination:
         self.status = "Parado"
         self.event("parou", "Parada")
         self.log("Encerrada.")
+
+    def _start_station_capture(self):
+        """Abre uma fonte de áudio exclusiva e um worker isolado para esta estação."""
+        mode = self.cfg.get("audio_source_mode", "shared")
+        if mode == "shared":
+            return
+        self._station_q = queue.Queue(maxsize=40)
+        label = self.cfg.get("audio_input_device" if mode == "input" else "audio_output_device", "")
+        gen = time.monotonic_ns()
+        if mode == "input":
+            if sd is None:
+                raise RuntimeError("sounddevice indisponível para a fonte independente.")
+            devices = list_input_devices()
+            idx = next((i for name, i in devices if name == label), None)
+            if idx is None:
+                raise RuntimeError("Selecione um dispositivo de entrada válido para esta estação.")
+            info = sd.query_devices(idx)
+            sr = int(info["default_samplerate"])
+            ch = max(1, min(2, int(info["max_input_channels"])))
+            def callback(indata, frames, time_info, status):
+                try:
+                    self._station_q.put_nowait((indata.copy(), status))
+                except queue.Full:
+                    try: self._station_q.get_nowait()
+                    except queue.Empty: pass
+                    try: self._station_q.put_nowait((indata.copy(), status))
+                    except queue.Full: pass
+            stream = sd.InputStream(device=idx, channels=ch, samplerate=sr, blocksize=1024,
+                                    dtype="float32", callback=callback)
+            stream.start()
+            close = lambda: (stream.stop(), stream.close())
+            device_name = info["name"]
+            kind = "input"
+        elif mode == "output":
+            if pyaudio is None:
+                raise RuntimeError("PyAudioWPatch indisponível para captura independente da saída.")
+            pa = pyaudio.PyAudio()
+            try:
+                info = next((d for d in pa.get_loopback_device_info_generator() if d["name"] == label), None)
+                if info is None:
+                    raise RuntimeError("Selecione um dispositivo de saída/loopback válido para esta estação.")
+                sr, ch = int(info["defaultSampleRate"]), max(1, min(2, int(info["maxInputChannels"])))
+                def callback(in_data, frame_count, time_info, status):
+                    try:
+                        raw = np.frombuffer(in_data, dtype=np.float32).reshape(-1, ch).copy()
+                        self._station_q.put_nowait((raw, status))
+                    except queue.Full:
+                        try: self._station_q.get_nowait()
+                        except queue.Empty: pass
+                        try: self._station_q.put_nowait((raw, status))
+                        except Exception: pass
+                    except Exception as exc:
+                        self.log(f"Erro na captura independente: {exc}")
+                    return (None, pyaudio.paContinue)
+                stream = pa.open(format=pyaudio.paFloat32, channels=ch, rate=sr, input=True,
+                                 input_device_index=info["index"], frames_per_buffer=1024, stream_callback=callback)
+            except Exception:
+                pa.terminate()
+                raise
+            def close():
+                try:
+                    stream.stop_stream(); stream.close()
+                finally:
+                    pa.terminate()
+            device_name, kind = info["name"], "output"
+        else:
+            raise RuntimeError("Modo de fonte independente desconhecido.")
+        self._station_cap = {"kind": kind, "sr": sr, "ch": ch, "device": device_name,
+                             "rs": self.eng._make_resampler(sr), "close": close}
+        def worker():
+            cap = self._station_cap
+            while not self._stop.is_set():
+                try:
+                    raw, status = self._station_q.get(timeout=0.05)
+                except queue.Empty:
+                    # Mantém o encoder alimentado com silêncio quando a fonte fica muda,
+                    # evitando que o servidor encerre a conexão por ausência de payload.
+                    if self._station_last_audio is None or time.monotonic() - self._station_last_audio >= 0.1:
+                        try:
+                            silence = np.zeros((4800, 2), dtype=np.float32)
+                            out = self.process_station_audio(silence)
+                            self.write((np.clip(out, -1.0, 1.0) * 32767.0).astype("<i2").tobytes())
+                        except Exception as exc:
+                            self.log(f"Falha ao manter silêncio na fonte independente: {exc}")
+                    continue
+                try:
+                    block = self.eng._prep(raw, cap)
+                    if block.shape[0]:
+                        out = self.process_station_audio(block)
+                        self.write((np.clip(out, -1.0, 1.0) * 32767.0).astype("<i2").tobytes())
+                        self._station_last_audio = time.monotonic()
+                except Exception as exc:
+                    self.log(f"Falha no processamento da fonte independente: {exc}")
+        self._station_thread = threading.Thread(target=worker, name=f"MGA-StationAudio-{self.id}", daemon=True)
+        self._station_thread.start()
+        self.log(f"Fonte independente ativa: {device_name} ({sr} Hz, {ch} canal(is))")
+
+    def _stop_station_capture(self):
+        cap, self._station_cap = self._station_cap, None
+        if cap:
+            try: cap["close"]()
+            except Exception as exc: self.log(f"Aviso ao fechar fonte independente: {exc}")
+        thread, self._station_thread = self._station_thread, None
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.0)
+        self._station_q = None
 
     def _close_sock(self):
         s, self._sock = self._sock, None
@@ -300,8 +444,20 @@ class Destination:
         """Aplica novas configurações SEM parar o programa. Devolve uma descrição do que foi feito."""
         old, new = self.cfg, dict(new_cfg)
         self.cfg = new
+        self._configure_station_dsp(new)
         if not self.running:
             return "Salvo."
+        source_keys = ("audio_source_mode", "audio_input_device", "audio_output_device")
+        if any(old.get(k, "shared") != new.get(k, "shared") for k in source_keys):
+            self._stop_station_capture()
+            if new.get("audio_source_mode", "shared") != "shared":
+                try:
+                    self._start_station_capture()
+                except Exception as exc:
+                    self.log(f"Não foi possível trocar a fonte independente: {exc}")
+                    self._reconnect.set()
+                    return f"Configuração salva, mas a fonte não foi aberta: {exc}"
+            return "Fonte de áudio desta estação atualizada."
         self.event("info", "Configuração alterada ao vivo")
         ogg = new["format"] in ("vorbis", "opus")
         conn = any(old.get(k) != new.get(k) for k in self.CONN_KEYS)
@@ -423,7 +579,7 @@ class Destination:
     def push_meta(self, delay=0.0):
         if delay:
             time.sleep(delay)
-        text = self.eng.now_playing
+        text = (self.cfg.get("station_meta_text") or self.eng.station_now_playing.get(self.id) or self.eng.now_playing or "").strip()
         if text and self.connected and text != self._last_sent:
             ok, msg = update_metadata(self.cfg, text)
             if ok:
@@ -445,6 +601,9 @@ class Engine:
         self.in_level = [-90.0, -90.0]
         self.dests = {}
         self.now_playing = ""
+        self.station_now_playing = {}
+        self._station_meta_poll = {}
+        self._station_meta_errors = {}
         self.meta_cfg = {"mode": "manual", "file": "", "url": "", "format": "auto", "template": "",
                          "separator": "~", "interval": 5, "fallback": "", "manual": ""}
         self.auto_cfg = {"enabled": False, "threshold": -45.0, "hold": 0.5}
@@ -509,6 +668,12 @@ class Engine:
         destinations = list(self.dests.values())
         encoders = [getattr(d, "_proc", None) for d in destinations if d.running]
         d.update({
+            "independent_captures": sum(1 for dest in destinations if dest.running and dest._station_cap is not None),
+            "station_sources": {dest.id: {"mode": dest.cfg.get("audio_source_mode", "shared"),
+                                            "device": (dest._station_cap or {}).get("device") or
+                                                      (self._cap or {}).get("device", "") if dest.cfg.get("audio_source_mode", "shared") == "shared"
+                                                      else (dest._station_cap or {}).get("device", ""),
+                                            "level_dbfs": list(dest.level_dbfs)} for dest in destinations},
             "destination_count": len(destinations),
             "connected_destinations": sum(1 for dest in destinations if dest.running and dest.connected),
             "running_destinations": sum(1 for dest in destinations if dest.running),
@@ -697,10 +862,19 @@ class Engine:
         p = np.abs(x).max(axis=0)
         return [to_db(p[0]), to_db(p[1]) if len(p) > 1 else to_db(p[0])]
 
-    def _write_all(self, pcm):
+    def _write_all(self, audio):
+        """Distribui áudio float32; cada estação processa sua própria cadeia antes do encoder."""
         for d in list(self.dests.values()):
-            if d.running:
-                d.write(pcm)
+            if not d.running or d.cfg.get("audio_source_mode", "shared") != "shared":
+                continue
+            try:
+                station_out = d.process_station_audio(audio)
+                safe = np.clip(station_out, -1.0, 1.0)
+                d.write((safe * 32767.0).astype("<i2").tobytes())
+            except Exception as exc:
+                d.log(f"Falha no processamento individual; usando áudio de segurança: {exc}")
+                safe = np.clip(audio, -1.0, 1.0)
+                d.write((safe * 32767.0).astype("<i2").tobytes())
 
     def _work(self):
         while not self._quit:
@@ -756,7 +930,8 @@ class Engine:
                     out = self.proc.apply_output_stage(blk)
                 safe_out = np.clip(out, -1.0, 1.0)
                 if streaming:
-                    self._write_all((safe_out * 32767.0).astype("<i2").tobytes())
+                    # A etapa de saída de cada estação aplica seu DSP, ganho e limiter próprios.
+                    self._write_all(out)
                 elapsed_ms = (time.perf_counter() - process_started) * 1000.0
                 with self._diag_lock:
                     self._diag["processed_blocks"] += 1
@@ -792,7 +967,7 @@ class Engine:
         frames = int((now - self._clock) * INT_SR)
         if frames >= 960:
             frames = min(frames, INT_SR)
-            self._write_all(bytes(frames * FRAME_BYTES))
+            self._write_all(np.zeros((frames, 2), dtype=np.float32))
             self._clock += frames / INT_SR
 
     def _auto_logic(self, lvl):
@@ -820,8 +995,8 @@ class Engine:
 
     # ------------------------------------------------------------ transmissões
     def start_dest(self, cfg):
-        if self._cap is None:
-            raise RuntimeError("Nenhuma entrada de áudio ativa.")
+        if cfg.get("audio_source_mode", "shared") == "shared" and self._cap is None:
+            raise RuntimeError("Nenhuma entrada de áudio compartilhada ativa. Escolha uma fonte na estação ou ative a captura geral.")
         d = self.dests.get(cfg["id"])
         if d is None:
             d = self.dests[cfg["id"]] = Destination(self, cfg)
@@ -882,10 +1057,42 @@ class Engine:
             text = text or rds.clean_text(c["fallback"])
             if text and text != self.now_playing:
                 self.now_playing = text
-                self._log(f"RDS: {text}")
-                for d in list(self.dests.values()):
-                    if d.running and d.connected:
-                        threading.Thread(target=d.push_meta, daemon=True).start()
+                self._log(f"RDS geral: {text}")
+            # Cada destino pode herdar o RDS geral ou consultar sua própria fonte.
+            for d in list(self.dests.values()):
+                dc = d.cfg
+                mode = dc.get("station_meta_mode", "inherit")
+                station_text = (dc.get("station_meta_text") or "").strip()
+                if mode not in (None, "inherit") and not station_text:
+                    interval = max(2, int(dc.get("station_meta_interval", 5) or 5))
+                    if woke or time.time() - self._station_meta_poll.get(d.id, 0) >= interval:
+                        self._station_meta_poll[d.id] = time.time()
+                        try:
+                            sc = {"mode": mode, "file": dc.get("station_meta_file", ""),
+                                  "url": dc.get("station_meta_url", ""),
+                                  "format": dc.get("station_meta_format", "auto"),
+                                  "template": dc.get("station_meta_template", ""),
+                                  "separator": dc.get("station_meta_separator", "~"),
+                                  "fallback": dc.get("station_meta_fallback", "")}
+                            station_text = rds.fetch(sc) if mode != "manual" else dc.get("station_meta_manual", "")
+                            station_text = rds.clean_text(station_text or sc["fallback"])
+                            self._station_meta_errors.pop(d.id, None)
+                        except Exception as ex:
+                            msg = f"RDS da estação {dc.get('name', d.id)}: {ex}"
+                            if self._station_meta_errors.get(d.id) != msg:
+                                self._log(msg)
+                                self._station_meta_errors[d.id] = msg
+                            station_text = self.station_now_playing.get(d.id, "")
+                    else:
+                        station_text = self.station_now_playing.get(d.id, "")
+                    if station_text:
+                        self.station_now_playing[d.id] = station_text
+                elif mode in (None, "inherit"):
+                    station_text = station_text or self.now_playing
+                if station_text and station_text != self.station_now_playing.get(d.id):
+                    self.station_now_playing[d.id] = station_text
+                if d.running and d.connected and station_text and station_text != d._last_sent:
+                    threading.Thread(target=d.push_meta, daemon=True).start()
 
     def close(self):
         self._meta_quit = self._quit = True

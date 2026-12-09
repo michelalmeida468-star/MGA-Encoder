@@ -33,10 +33,10 @@ def protect(text: str) -> str:
     if not text:
         return ""
     if sys.platform == "win32":
-        try:
-            return DPAPI + base64.b64encode(_dpapi(text.encode("utf-8"), True)).decode()
-        except Exception:
-            pass                                       # nunca perde o dado: cai para o texto simples
+        # Em Windows, nunca rebaixar silenciosamente para texto puro: uma falha
+        # da DPAPI deve impedir o salvamento, não expor senhas e tokens no JSON.
+        protected = _dpapi(text.encode("utf-8"), True)
+        return DPAPI + base64.b64encode(protected).decode()
     return PLAIN + text
 
 

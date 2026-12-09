@@ -52,6 +52,30 @@ DEST_DEFAULTS = {
     "bitrate": 128,
     "samplerate": 44100,
     "channels": 2,
+    "output_gain_db": 0.0,          # ganho exclusivo desta estação, após o DSP compartilhado
+    "station_dsp_preset": "Neutro (sem processamento)",
+    "station_dsp_eq": None,
+    "station_dsp_deesser": None,
+    "station_meta_mode": "inherit",
+    "station_meta_manual": "",
+    "station_meta_file": "",
+    "station_meta_url": "",
+    "station_meta_interval": 5,
+    "station_meta_format": "auto",
+    "station_meta_template": "",
+    "station_meta_separator": "~",
+    "station_meta_fallback": "",
+    "station_alert_grace_s": None,
+    "station_alert_repeat_min": None,
+    "station_alert_silence_min": None,
+    "station_alert_tray": True, "station_alert_email": False, "station_alert_tg": False,
+    "station_smtp_host": "", "station_smtp_port": 465, "station_smtp_security": "ssl",
+    "station_smtp_user": "", "station_smtp_pass": "", "station_mail_from": "", "station_mail_to": "",
+    "station_tg_token": "", "station_tg_chat": "",
+    # Fonte exclusiva: shared mantém a captura geral; input/output abrem dispositivo próprio.
+    "audio_source_mode": "shared",
+    "audio_input_device": "",
+    "audio_output_device": "",
     "peak": 0,
 }
 DEST_KEYS = tuple(k for k in DEST_DEFAULTS if k not in ("id", "name", "auto_start", "peak"))
@@ -176,6 +200,9 @@ class Settings:
             for k in SECRET_KEYS:
                 self.data[k] = secure.unprotect(self.data.get(k, ""))
             self.data["destinations"] = [self._complete(d) for d in self.data.get("destinations", [])]
+            for d in self.data["destinations"]:
+                for key in ("station_smtp_pass", "station_tg_token"):
+                    d[key] = secure.unprotect(d.get(key, ""))
             if not self.data["destinations"] and "host" in cur:            # versão de servidor único
                 self.data["destinations"] = [self._from_legacy(cur)]
             for name, prof in list(self.profiles.items()):
@@ -205,6 +232,10 @@ class Settings:
             cur = dict(self.data)
             for k in SECRET_KEYS:
                 cur[k] = secure.protect(cur.get(k, ""))
+            cur["destinations"] = copy.deepcopy(cur.get("destinations", []))
+            for d in cur["destinations"]:
+                for key in ("station_smtp_pass", "station_tg_token"):
+                    d[key] = secure.protect(d.get(key, ""))
             tmp.write_text(json.dumps({
                 "current": cur,
                 "profiles": self.profiles,
@@ -215,11 +246,23 @@ class Settings:
             pass
 
     def save_profile(self, name):
-        self.profiles[name] = {k: copy.deepcopy(v) for k, v in self.data.items() if k not in NON_PROFILE}
+        profile = {k: copy.deepcopy(v) for k, v in self.data.items() if k not in NON_PROFILE}
+        # Segredos por estação também precisam ser protegidos nos perfis, não apenas
+        # na configuração ativa. Evita gravar senhas SMTP e tokens Telegram em claro.
+        profile["destinations"] = copy.deepcopy(profile.get("destinations", []))
+        for dest in profile["destinations"]:
+            for key in ("station_smtp_pass", "station_tg_token"):
+                dest[key] = secure.protect(dest.get(key, ""))
+        self.profiles[name] = profile
 
     def load_profile(self, name):
         if name in self.profiles:
-            self.data.update(copy.deepcopy(self.profiles[name]))
+            profile = copy.deepcopy(self.profiles[name])
+            profile["destinations"] = [self._complete(d) for d in profile.get("destinations", [])]
+            for dest in profile["destinations"]:
+                for key in ("station_smtp_pass", "station_tg_token"):
+                    dest[key] = secure.unprotect(dest.get(key, ""))
+            self.data.update(profile)
 
     def delete_profile(self, name):
         self.profiles.pop(name, None)

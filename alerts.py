@@ -104,8 +104,8 @@ class AlertManager:
         self.sent = []                      # (assunto, corpo) — útil nos testes e no log
 
     # ---------------------------------------------------------------- envio
-    def notify(self, subject, body, sync=False):
-        cfg = self.get_cfg()
+    def notify(self, subject, body, sync=False, cfg=None):
+        cfg = dict(cfg if cfg is not None else self.get_cfg())
         self.sent.append((subject, body))
         self.log(f"AVISO: {subject}")
         if cfg.get("alert_tray", True):
@@ -152,14 +152,28 @@ class AlertManager:
         return f"{srv} · {c['host']}:{c['port']}{mount}"
 
     def check(self, now=None):
-        cfg = self.get_cfg()
-        if not cfg.get("alerts_enabled"):
-            return
+        global_cfg = self.get_cfg()
         now = time.time() if now is None else now
-        grace = max(5, int(cfg.get("alert_grace_s", 30)))
-        repeat = int(cfg.get("alert_repeat_min", 30)) * 60
+        grace = max(5, int(global_cfg.get("alert_grace_s", 30)))
+        repeat = int(global_cfg.get("alert_repeat_min", 30)) * 60
         host = socket.gethostname()
         for d in list(self.engine.dests.values()):
+            cfg = dict(global_cfg)
+            override = d.cfg.get("station_alerts_enabled", None)
+            if override is not None:
+                cfg["alerts_enabled"] = bool(override)
+            if not cfg.get("alerts_enabled"):
+                continue
+            # Overrides completos por estação; None/ausente herda a configuração global.
+            for key in ("alert_grace_s", "alert_repeat_min", "alert_silence_min", "alert_recovered",
+                        "alert_tray", "alert_email", "alert_tg", "smtp_provider", "smtp_host",
+                        "smtp_port", "smtp_security", "smtp_user", "smtp_pass", "mail_from",
+                        "mail_to", "tg_token", "tg_chat"):
+                station_key = "station_" + key
+                if d.cfg.get(station_key) is not None:
+                    cfg[key] = d.cfg[station_key]
+            grace = max(5, int(cfg.get("alert_grace_s", 30)))
+            repeat = int(cfg.get("alert_repeat_min", 30)) * 60
             s = self._st.setdefault(d.id, {"down_since": None, "alerted_at": None, "ever_live": False, "n": 0})
             name = d.cfg.get("name", "?")
             if not d.running:                                   # parada pelo usuário: nada de aviso
@@ -170,7 +184,7 @@ class AlertManager:
                     gone = now - s["down_since"] if s["down_since"] else 0
                     self.notify(f"[MGA Encoder] Transmissão “{name}” voltou ao ar",
                                 f"Transmissão: {name}\nServidor: {self._describe(d)}\nVoltou ao ar às {_clock(now)}.\n"
-                                f"Ficou fora do ar por {_hms(gone)}.\nComputador: {host}")
+                                f"Ficou fora do ar por {_hms(gone)}.\nComputador: {host}", cfg=cfg)
                 s.update(down_since=None, alerted_at=None, ever_live=True, n=0)
                 continue
             if s["down_since"] is None:
@@ -188,22 +202,35 @@ class AlertManager:
                          else f"[MGA Encoder] Transmissão “{name}” continua fora do ar")
                 self.notify(title, f"Transmissão: {name}\nServidor: {self._describe(d)}\n"
                                    f"Fora do ar desde {_clock(s['down_since'])} (há {_hms(down)}).\n"
-                                   f"Situação: {d.status}\nÚltimo erro: {d.last_error or '—'}\nComputador: {host}")
+                                   f"Situação: {d.status}\nÚltimo erro: {d.last_error or '—'}\nComputador: {host}", cfg=cfg)
         # silêncio (sem áudio) enquanto transmite
-        smin = int(cfg.get("alert_silence_min", 0))
-        live = any(d.running and d.connected for d in self.engine.dests.values())
-        if smin > 0 and live:
-            silent = max(self.engine.in_level) < -70.0
-            if silent:
-                self._silent_since = self._silent_since or now
-                if not self._silent_alerted and now - self._silent_since >= smin * 60:
-                    self._silent_alerted = True
-                    self.notify("[MGA Encoder] Sem áudio na transmissão",
-                                f"Não há sinal de áudio há {_hms(now - self._silent_since)} (desde {_clock(self._silent_since)}).\n"
-                                f"As transmissões continuam conectadas, mas só enviando silêncio.\nComputador: {host}")
+        # Silêncio é monitorado separadamente por destino, respeitando sua fonte e seus canais.
+        for d in list(self.engine.dests.values()):
+            cfg = dict(global_cfg)
+            override = d.cfg.get("station_alerts_enabled", None)
+            if override is not None:
+                cfg["alerts_enabled"] = bool(override)
+            for key in ("alert_silence_min", "alert_recovered", "alert_tray",
+                        "alert_email", "alert_tg", "smtp_host", "smtp_port", "smtp_security",
+                        "smtp_user", "smtp_pass", "mail_from", "mail_to", "tg_token", "tg_chat"):
+                sk = "station_" + key
+                if d.cfg.get(sk) is not None:
+                    cfg[key] = d.cfg[sk]
+            state = self._st.setdefault(d.id, {})
+            state.setdefault("silent_since", None)
+            state.setdefault("silent_alerted", False)
+            smin = int(cfg.get("alert_silence_min", 0)) if cfg.get("alerts_enabled") else 0
+            live = d.running and d.connected
+            levels = getattr(d, "level_dbfs", self.engine.in_level)
+            silent = live and max(levels or [-90.0]) < -70.0
+            if smin > 0 and silent:
+                state["silent_since"] = state["silent_since"] or now
+                if not state["silent_alerted"] and now - state["silent_since"] >= smin * 60:
+                    state["silent_alerted"] = True
+                    self.notify(f"[MGA Encoder] Sem áudio em {d.cfg.get('name', '?')}",
+                                f"Transmissão: {d.cfg.get('name', '?')}\nSem áudio há {_hms(now-state['silent_since'])}.\nComputador: {host}", cfg=cfg)
             else:
-                if self._silent_alerted and cfg.get("alert_recovered", True):
-                    self.notify("[MGA Encoder] O áudio voltou", f"O sinal de áudio voltou às {_clock(now)}.\nComputador: {host}")
-                self._silent_since, self._silent_alerted = None, False
-        else:
-            self._silent_since, self._silent_alerted = None, False
+                if state["silent_alerted"] and cfg.get("alert_recovered", True) and live:
+                    self.notify(f"[MGA Encoder] Áudio voltou em {d.cfg.get('name', '?')}",
+                                f"O áudio da estação {d.cfg.get('name', '?')} voltou às {_clock(now)}.\nComputador: {host}", cfg=cfg)
+                state["silent_since"], state["silent_alerted"] = None, False

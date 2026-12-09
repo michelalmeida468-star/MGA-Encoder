@@ -15,7 +15,7 @@ from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
-    QRadioButton, QScrollArea, QSplitter, QSpinBox, QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QRadioButton, QScrollArea, QSlider, QSplitter, QSpinBox, QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 import alerts
@@ -87,6 +87,9 @@ class DestDialog(QDialog):
         lay.addWidget(tabs)
         tabs.addTab(self._server_tab(), "Servidor")
         tabs.addTab(self._quality_tab(), "Qualidade")
+        tabs.addTab(self._station_source_tab(), "Fonte de áudio")
+        tabs.addTab(self._station_processing_tab(), "Processamento da estação")
+        tabs.addTab(self._station_meta_alert_tab(), "Metadados e alertas")
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self.reject)
@@ -130,6 +133,124 @@ class DestDialog(QDialog):
             f.addRow(label, wd) if label else f.addRow(wd)
         return w
 
+    def _station_source_tab(self):
+        w = QWidget()
+        f = QFormLayout(w)
+        self.cb_audio_source = QComboBox()
+        self.cb_audio_source.addItem("Usar fonte geral do programa (compartilhada)", "shared")
+        self.cb_audio_source.addItem("Entrada própria (microfone, mesa ou linha)", "input")
+        self.cb_audio_source.addItem("Saída própria (loopback dos alto-falantes)", "output")
+        self.cb_audio_input = QComboBox()
+        self.cb_audio_output = QComboBox()
+        for label, idx in list_input_devices():
+            self.cb_audio_input.addItem(label, label)
+        for label, idx in list_output_devices():
+            self.cb_audio_output.addItem(label, label)
+        self.lb_source_note = QLabel(
+            "Uma fonte exclusiva é capturada e processada separadamente para esta estação. "
+            "A cadeia global de plugins VST/Winamp não é aplicada a fontes exclusivas; "
+            "use o DSP, EQ e de-esser individuais desta estação."
+        )
+        self.lb_source_note.setWordWrap(True)
+        self.lb_source_note.setObjectName("hint")
+        self.cb_audio_source.currentIndexChanged.connect(self._source_rows)
+        f.addRow("Origem do áudio:", self.cb_audio_source)
+        f.addRow("Dispositivo de entrada:", self.cb_audio_input)
+        f.addRow("Dispositivo de saída:", self.cb_audio_output)
+        f.addRow(self.lb_source_note)
+        self._source_rows()
+        return w
+
+    def _source_rows(self, *_):
+        if not hasattr(self, "cb_audio_source"):
+            return
+        mode = self.cb_audio_source.currentData()
+        self.cb_audio_input.setEnabled(mode == "input")
+        self.cb_audio_output.setEnabled(mode == "output")
+
+    def _station_processing_tab(self):
+        w = QWidget()
+        f = QFormLayout(w)
+        self.cb_station_dsp = QComboBox()
+        for name in dsp.PRESETS:
+            self.cb_station_dsp.addItem(name)
+        self.chk_station_deesser = QCheckBox("Ativar de-esser nesta estação")
+        self.station_eq = []
+        eq_box = QGroupBox("Equalização independente (3 bandas)")
+        eq_form = QFormLayout(eq_box)
+        for label, freq in (("Graves · 100 Hz", 100.0), ("Médios · 1 kHz", 1000.0), ("Agudos · 4,5 kHz", 4500.0)):
+            spin = QDoubleSpinBox()
+            spin.setRange(-12.0, 12.0)
+            spin.setDecimals(1)
+            spin.setSingleStep(0.5)
+            spin.setSuffix(" dB")
+            self.station_eq.append((freq, spin))
+            eq_form.addRow(label, spin)
+        self.lb_station_dsp_hint = QLabel(
+            "Este processamento é exclusivo desta transmissão e é aplicado depois da cadeia geral. "
+            "Ajustes de outras estações não alteram este perfil.")
+        self.lb_station_dsp_hint.setWordWrap(True)
+        self.lb_station_dsp_hint.setObjectName("hint")
+        f.addRow("Predefinição DSP:", self.cb_station_dsp)
+        f.addRow("De-esser:", self.chk_station_deesser)
+        f.addRow(eq_box)
+        f.addRow(self.lb_station_dsp_hint)
+        return w
+
+    def _station_meta_alert_tab(self):
+        w = QWidget()
+        f = QFormLayout(w)
+        self.cb_station_meta_mode = QComboBox()
+        self.cb_station_meta_mode.addItem("Herdar metadados gerais", "inherit")
+        self.cb_station_meta_mode.addItem("Texto manual exclusivo", "manual")
+        self.cb_station_meta_mode.addItem("Arquivo exclusivo", "file")
+        self.cb_station_meta_mode.addItem("URL exclusiva", "url")
+        self.e_station_title = QLineEdit()
+        self.e_station_title.setPlaceholderText("Título manual exclusivo (ou vazio)")
+        self.e_station_meta_source = QLineEdit()
+        self.e_station_meta_source.setPlaceholderText("Caminho do arquivo ou endereço URL")
+        self.sp_station_meta_interval = QSpinBox(); self.sp_station_meta_interval.setRange(2, 3600); self.sp_station_meta_interval.setSuffix(" s")
+        self.sp_station_alert_grace = QSpinBox(); self.sp_station_alert_grace.setRange(5, 3600); self.sp_station_alert_grace.setSuffix(" s")
+        self.sp_station_alert_repeat = QSpinBox(); self.sp_station_alert_repeat.setRange(0, 1440); self.sp_station_alert_repeat.setSuffix(" min")
+        self.sp_station_alert_silence = QSpinBox(); self.sp_station_alert_silence.setRange(0, 1440); self.sp_station_alert_silence.setSuffix(" min")
+        self.chk_station_alerts = QCheckBox("Ativar alertas para esta estação")
+        self.chk_station_alerts.setTristate(True)
+        self.chk_station_alerts.setToolTip("Indeterminado = herdar a configuração global; marcado = ativar; desmarcado = desativar.")
+        self.chk_station_recovery = QCheckBox("Avisar quando esta estação voltar ao ar")
+        self.chk_station_tray = QCheckBox("Notificação do Windows")
+        self.chk_station_email = QCheckBox("Enviar por e-mail")
+        self.e_station_smtp_host = QLineEdit(); self.e_station_smtp_host.setPlaceholderText("smtp.gmail.com")
+        self.sp_station_smtp_port = QSpinBox(); self.sp_station_smtp_port.setRange(1, 65535); self.sp_station_smtp_port.setValue(465)
+        self.cb_station_smtp_sec = QComboBox()
+        for label, value in (("SSL", "ssl"), ("STARTTLS", "starttls"), ("Sem criptografia", "none")): self.cb_station_smtp_sec.addItem(label, value)
+        self.e_station_smtp_user = QLineEdit()
+        self.e_station_smtp_pass = QLineEdit(); self.e_station_smtp_pass.setEchoMode(QLineEdit.Password)
+        self.e_station_mail_from = QLineEdit()
+        self.e_station_mail_to = QLineEdit(); self.e_station_mail_to.setPlaceholderText("destino@exemplo.com")
+        self.chk_station_tg = QCheckBox("Enviar por Telegram")
+        self.e_station_tg_token = QLineEdit(); self.e_station_tg_token.setEchoMode(QLineEdit.Password)
+        self.e_station_tg_chat = QLineEdit()
+        f.addRow("Fonte de metadados:", self.cb_station_meta_mode)
+        f.addRow("Texto manual:", self.e_station_title)
+        f.addRow("Arquivo / URL:", self.e_station_meta_source)
+        f.addRow("Intervalo de leitura:", self.sp_station_meta_interval)
+        f.addRow("Alertas:", self.chk_station_alerts)
+        f.addRow("Aguardar queda:", self.sp_station_alert_grace)
+        f.addRow("Repetir aviso:", self.sp_station_alert_repeat)
+        f.addRow("Avisar silêncio após:", self.sp_station_alert_silence)
+        f.addRow(self.chk_station_recovery)
+        f.addRow(QLabel("Canais e credenciais exclusivos desta estação"))
+        f.addRow(self.chk_station_tray); f.addRow(self.chk_station_email)
+        f.addRow("Servidor SMTP:", self.e_station_smtp_host); f.addRow("Porta SMTP:", self.sp_station_smtp_port)
+        f.addRow("Segurança SMTP:", self.cb_station_smtp_sec); f.addRow("Usuário SMTP:", self.e_station_smtp_user)
+        f.addRow("Senha SMTP:", self.e_station_smtp_pass); f.addRow("Remetente:", self.e_station_mail_from)
+        f.addRow("Destinatário(s):", self.e_station_mail_to); f.addRow(self.chk_station_tg)
+        f.addRow("Token do bot:", self.e_station_tg_token); f.addRow("ID do chat:", self.e_station_tg_chat)
+        note = QLabel("Cada estação pode usar notificações próprias. No Windows, as credenciais são protegidas por DPAPI.")
+        note.setWordWrap(True); note.setObjectName("hint")
+        f.addRow(note)
+        return w
+
     def _quality_tab(self):
         w = QWidget()
         f = QFormLayout(w)
@@ -150,6 +271,12 @@ class DestDialog(QDialog):
         self.cb_ch = QComboBox()
         self.cb_ch.addItem("Mono", 1)
         self.cb_ch.addItem("Estéreo", 2)
+        self.sp_station_gain = QDoubleSpinBox()
+        self.sp_station_gain.setRange(-24.0, 12.0)
+        self.sp_station_gain.setDecimals(1)
+        self.sp_station_gain.setSingleStep(0.5)
+        self.sp_station_gain.setSuffix(" dB")
+        self.sp_station_gain.setToolTip("Ganho exclusivo desta estação, aplicado depois do processamento compartilhado.")
         for c in (self.cb_format, self.cb_bitrate, self.cb_sr, self.cb_ch):
             c.activated.connect(self._manual)
         self.cb_format.activated.connect(self._format_compat)
@@ -159,6 +286,7 @@ class DestDialog(QDialog):
         f.addRow("Taxa de bits", self.cb_bitrate)
         f.addRow("Taxa de amostragem", self.cb_sr)
         f.addRow("Canais", self.cb_ch)
+        f.addRow("Ganho desta estação", self.sp_station_gain)
         note = QLabel("Shoutcast aceita apenas MP3 e AAC. Opus usa sempre 48 kHz para melhor resultado. "
                       "Cada transmissão pode ter a sua própria qualidade.")
         note.setObjectName("hint")
@@ -216,6 +344,39 @@ class DestDialog(QDialog):
         self.cb_bitrate.setCurrentIndex(max(0, self.cb_bitrate.findData(int(c["bitrate"]))))
         self.cb_sr.setCurrentIndex(max(0, self.cb_sr.findData(int(c["samplerate"]))))
         self.cb_ch.setCurrentIndex(max(0, self.cb_ch.findData(int(c["channels"]))))
+        self.sp_station_gain.setValue(float(c.get("output_gain_db", 0.0)))
+        station_preset = c.get("station_dsp_preset") or "Neutro (sem processamento)"
+        self.cb_station_dsp.setCurrentIndex(max(0, self.cb_station_dsp.findText(station_preset)))
+        self.chk_station_deesser.setChecked(bool(c.get("station_dsp_deesser", False)))
+        self.cb_audio_source.setCurrentIndex(max(0, self.cb_audio_source.findData(c.get("audio_source_mode", "shared"))))
+        self.cb_audio_input.setCurrentIndex(max(0, self.cb_audio_input.findData(c.get("audio_input_device", ""))))
+        self.cb_audio_output.setCurrentIndex(max(0, self.cb_audio_output.findData(c.get("audio_output_device", ""))))
+        self._source_rows()
+        self.cb_station_meta_mode.setCurrentIndex(max(0, self.cb_station_meta_mode.findData(c.get("station_meta_mode", "inherit"))))
+        self.e_station_title.setText(c.get("station_meta_text", c.get("station_meta_manual", "")))
+        self.e_station_meta_source.setText(c.get("station_meta_file", "") if c.get("station_meta_mode") == "file" else c.get("station_meta_url", ""))
+        self.sp_station_meta_interval.setValue(int(c.get("station_meta_interval", 5) or 5))
+        self.sp_station_alert_grace.setValue(int(c.get("station_alert_grace_s", 30) or 30))
+        self.sp_station_alert_repeat.setValue(int(c.get("station_alert_repeat_min", 30) or 0))
+        self.sp_station_alert_silence.setValue(int(c.get("station_alert_silence_min", 0) or 0))
+        alert_override = c.get("station_alerts_enabled", None)
+        self.chk_station_alerts.setCheckState(Qt.PartiallyChecked if alert_override is None else (Qt.Checked if alert_override else Qt.Unchecked))
+        self.chk_station_recovery.setChecked(bool(c.get("station_alert_recovered", True)))
+        self.chk_station_tray.setChecked(bool(c.get("station_alert_tray", True)))
+        self.chk_station_email.setChecked(bool(c.get("station_alert_email", False)))
+        self.e_station_smtp_host.setText(c.get("station_smtp_host", ""))
+        self.sp_station_smtp_port.setValue(int(c.get("station_smtp_port", 465) or 465))
+        self.cb_station_smtp_sec.setCurrentIndex(max(0, self.cb_station_smtp_sec.findData(c.get("station_smtp_security", "ssl"))))
+        self.e_station_smtp_user.setText(c.get("station_smtp_user", "")); self.e_station_smtp_pass.setText(c.get("station_smtp_pass", ""))
+        self.e_station_mail_from.setText(c.get("station_mail_from", "")); self.e_station_mail_to.setText(c.get("station_mail_to", ""))
+        self.chk_station_tg.setChecked(bool(c.get("station_alert_tg", False)))
+        self.e_station_tg_token.setText(c.get("station_tg_token", "")); self.e_station_tg_chat.setText(c.get("station_tg_chat", ""))
+        eq_values = c.get("station_dsp_eq") or [[100.0, 0.0, 0.8], [1000.0, 0.0, 0.9], [4500.0, 0.0, 0.8]]
+        for i, (freq, spin) in enumerate(self.station_eq):
+            try:
+                spin.setValue(float(eq_values[i][1]))
+            except (IndexError, TypeError, ValueError):
+                spin.setValue(0.0)
         self._format_compat()
 
     def result_cfg(self):
@@ -228,13 +389,43 @@ class DestDialog(QDialog):
                  description=self.e_desc.text(), url=self.e_url.text(), public=self.chk_public.isChecked(),
                  preset=self.cb_preset.currentText(), format=self.cb_format.currentData(),
                  bitrate=self.cb_bitrate.currentData(), samplerate=self.cb_sr.currentData(),
-                 channels=self.cb_ch.currentData())
+                 channels=self.cb_ch.currentData(),
+                 output_gain_db=self.sp_station_gain.value(),
+                 station_dsp_preset=self.cb_station_dsp.currentText(),
+                 station_dsp_deesser=(True if self.chk_station_deesser.isChecked() else None),
+                 station_dsp_eq=[[freq, spin.value(), 0.9] for freq, spin in self.station_eq],
+                 audio_source_mode=self.cb_audio_source.currentData(),
+                 audio_input_device=self.cb_audio_input.currentData() or "",
+                 audio_output_device=self.cb_audio_output.currentData() or "",
+                 station_meta_text=(self.e_station_title.text().strip() if self.cb_station_meta_mode.currentData() == "manual" else ""),
+                 station_meta_mode=self.cb_station_meta_mode.currentData(),
+                 station_meta_manual=self.e_station_title.text().strip(),
+                 station_meta_file=(self.e_station_meta_source.text().strip() if self.cb_station_meta_mode.currentData() == "file" else ""),
+                 station_meta_url=(self.e_station_meta_source.text().strip() if self.cb_station_meta_mode.currentData() == "url" else ""),
+                 station_meta_interval=self.sp_station_meta_interval.value(),
+                 station_alert_grace_s=self.sp_station_alert_grace.value(),
+                 station_alert_repeat_min=self.sp_station_alert_repeat.value(),
+                 station_alert_silence_min=self.sp_station_alert_silence.value(),
+                 station_alerts_enabled=(None if self.chk_station_alerts.checkState() == Qt.PartiallyChecked else self.chk_station_alerts.isChecked()),
+                 station_alert_recovered=self.chk_station_recovery.isChecked(),
+                 station_alert_tray=self.chk_station_tray.isChecked(), station_alert_email=self.chk_station_email.isChecked(),
+                 station_smtp_host=self.e_station_smtp_host.text().strip(), station_smtp_port=self.sp_station_smtp_port.value(),
+                 station_smtp_security=self.cb_station_smtp_sec.currentData(), station_smtp_user=self.e_station_smtp_user.text().strip(),
+                 station_smtp_pass=self.e_station_smtp_pass.text(), station_mail_from=self.e_station_mail_from.text().strip(),
+                 station_mail_to=self.e_station_mail_to.text().strip(), station_alert_tg=self.chk_station_tg.isChecked(),
+                 station_tg_token=self.e_station_tg_token.text().strip(), station_tg_chat=self.e_station_tg_chat.text().strip())
         return c
 
     def _accept(self):
         c = self.result_cfg()
         if not c["host"]:
             QMessageBox.warning(self, "Transmissão", "Informe o endereço do servidor.")
+            return
+        if c.get("audio_source_mode") == "input" and not c.get("audio_input_device"):
+            QMessageBox.warning(self, "Fonte de áudio", "Selecione o dispositivo de entrada desta estação.")
+            return
+        if c.get("audio_source_mode") == "output" and not c.get("audio_output_device"):
+            QMessageBox.warning(self, "Fonte de áudio", "Selecione o dispositivo de saída desta estação.")
             return
         if c["server_type"] != "icecast" and c["format"] in ("vorbis", "opus"):
             QMessageBox.warning(self, "Transmissão", "Shoutcast aceita apenas MP3 e AAC. "
@@ -459,7 +650,16 @@ class MainWindow(QMainWindow):
         self.tbl.verticalHeader().setDefaultSectionSize(29)
         self.tbl.itemChanged.connect(self._dest_checked)
         self.tbl.itemDoubleClicked.connect(lambda *_: self._edit_dest())
-        bl.addWidget(self.tbl, 1)
+        self.tbl.hide()  # modelo interno compatível com as ações existentes
+        self.station_scroll = QScrollArea()
+        self.station_scroll.setWidgetResizable(True)
+        self.station_scroll.setFrameShape(QFrame.NoFrame)
+        self.station_cards_host = QWidget()
+        self.station_cards_layout = QVBoxLayout(self.station_cards_host)
+        self.station_cards_layout.setContentsMargins(2, 2, 2, 2)
+        self.station_cards_layout.setSpacing(8)
+        self.station_scroll.setWidget(self.station_cards_host)
+        bl.addWidget(self.station_scroll, 1)
         br = QHBoxLayout()
         br.setSpacing(5)
         for text, fn in (("Adicionar", self._add_dest), ("Editar", self._edit_dest),
@@ -588,6 +788,10 @@ class MainWindow(QMainWindow):
         report.clicked.connect(self._export_report)
         top.addWidget(report)
         v.addLayout(top)
+        self.dashboard_summary = QLabel("Painel geral: aguardando dados")
+        self.dashboard_summary.setWordWrap(True)
+        self.dashboard_summary.setObjectName("hint")
+        v.addWidget(self.dashboard_summary)
         form = QFormLayout()
         self.st = {}
         for key, label in (("estado", "Estado"), ("servidor", "Servidor"), ("formato", "Formato / qualidade"),
@@ -665,6 +869,17 @@ class MainWindow(QMainWindow):
 
     def _update_status(self, force=False):
         cfgs = self._dests()
+        all_dests = list(self.engine.dests.values())
+        live_count = sum(1 for x in all_dests if x.running and x.connected)
+        running_count = sum(1 for x in all_dests if x.running)
+        error_count = sum(1 for x in all_dests if x.last_error)
+        reconnect_count = sum(int(getattr(x, "reconnects", 0)) for x in all_dests)
+        total_bytes = sum(int(getattr(x, "bytes_sent", 0)) for x in all_dests)
+        dg_all = self.engine.diagnostics()
+        health = "CRÍTICO" if error_count or (running_count and not live_count) else ("ATENÇÃO" if running_count != live_count else "NORMAL")
+        if hasattr(self, "dashboard_summary"):
+            self.dashboard_summary.setText(
+                f"SAÚDE: {health}    |    NO AR: {live_count}/{running_count}    |    FALHAS: {error_count}    |    RECONEXÕES: {reconnect_count}    |    DADOS ENVIADOS: {self._fmt_bytes(total_bytes)}    |    ENCODERS: {dg_all.get('encoder_processes', 0)} ativos")
         names = [c["name"] for c in cfgs]
         have = [self.cb_status.itemText(i) for i in range(self.cb_status.count())]
         if names != have:
@@ -1610,7 +1825,70 @@ class MainWindow(QMainWindow):
             self.tbl.setItem(r, 0, it)
             self.tbl.setItem(r, 1, QTableWidgetItem(""))
         self._tbl_loading = False
+        self._rebuild_station_cards()
         self._update_table_cells()
+
+    def _rebuild_station_cards(self):
+        while self.station_cards_layout.count():
+            item = self.station_cards_layout.takeAt(0)
+            widget = item.widget()
+            if widget: widget.deleteLater()
+        self._station_card_refs = {}
+        for row, cfg in enumerate(self._dests()):
+            card = QFrame(); card.setObjectName("card")
+            card.setStyleSheet("QFrame#card{border:1px solid palette(mid);border-radius:9px;padding:5px;}")
+            outer = QVBoxLayout(card); outer.setContentsMargins(9,7,9,7); outer.setSpacing(5)
+            top = QHBoxLayout()
+            name = QLabel(cfg.get("name", "Estação")); name.setStyleSheet("font-weight:700;font-size:14px")
+            state = QLabel("● PARADA"); state.setMinimumWidth(95)
+            top.addWidget(name, 1); top.addWidget(state)
+            outer.addLayout(top)
+            cap = self.engine._cap or {}
+            mode = cfg.get("audio_source_mode", "shared")
+            if mode == "input":
+                source_desc = "Entrada exclusiva: " + (cfg.get("audio_input_device") or "não selecionada")
+            elif mode == "output":
+                source_desc = "Saída exclusiva: " + (cfg.get("audio_output_device") or "não selecionada")
+            else:
+                source_desc = "Fonte compartilhada: " + (cap.get("device") or "não selecionada")
+            details = QLabel(f"{self._srv_text(cfg)}  ·  {self._fmt_text(cfg)}\n{source_desc}")
+            details.setObjectName("hint"); details.setWordWrap(True); outer.addWidget(details)
+            mid = QHBoxLayout()
+            meter = LevelMeter(); meter.setMinimumHeight(55); meter.setMaximumHeight(65); meter.setMinimumWidth(120)
+            mid.addWidget(meter, 1)
+            controls = QVBoxLayout()
+            gain_label = QLabel(f"Saída: {float(cfg.get('output_gain_db',0.0)):+.1f} dB")
+            slider = QSlider(Qt.Vertical); slider.setRange(-240,120); slider.setValue(int(float(cfg.get('output_gain_db',0.0))*10)); slider.setFixedHeight(72)
+            slider.setToolTip("Ganho exclusivo desta estação (-24 a +12 dB)")
+            def set_gain(value, c=cfg, label=gain_label):
+                db=value/10.0; c['output_gain_db']=db; label.setText(f"Saída: {db:+.1f} dB")
+                self.engine.apply_dest(c)
+            slider.valueChanged.connect(set_gain)
+            slider.sliderReleased.connect(self.s.save)
+            controls.addWidget(gain_label, 0, Qt.AlignHCenter); controls.addWidget(slider, 0, Qt.AlignHCenter)
+            mid.addLayout(controls); outer.addLayout(mid)
+            stats = QLabel("Ouvintes: —  ·  Reconexões: 0  ·  Dados: 0 MB")
+            stats.setObjectName("hint"); outer.addWidget(stats)
+            actions = QHBoxLayout()
+            toggle = QPushButton("■ Parar" if (self.engine.dests.get(cfg['id']) and self.engine.dests[cfg['id']].running) else "▶ Iniciar")
+            edit = QPushButton("Configurar")
+            toggle.clicked.connect(lambda checked=False, r=row: self._card_toggle(r))
+            edit.clicked.connect(lambda checked=False, r=row: self._card_edit(r))
+            actions.addWidget(toggle); actions.addWidget(edit); outer.addLayout(actions)
+            self.station_cards_layout.addWidget(card)
+            self._station_card_refs[cfg['id']] = (state, meter, toggle, slider, gain_label, stats, details)
+        self.station_cards_layout.addStretch(1)
+
+    def _card_toggle(self, row):
+        if not 0 <= row < len(self._dests()): return
+        cfg=self._dests()[row]; d=self.engine.dests.get(cfg['id'])
+        if d and d.running: self.engine.stop_dest(cfg['id'])
+        else: self._start_dest(cfg)
+        self._update_table_cells()
+
+    def _card_edit(self, row):
+        if 0 <= row < len(self._dests()):
+            self.tbl.selectRow(row); self._edit_dest()
 
     @staticmethod
     def _srv_text(c):
@@ -1642,6 +1920,31 @@ class MainWindow(QMainWindow):
             if st.data(Qt.UserRole) != color:
                 st.setData(Qt.UserRole, color)
                 st.setForeground(QColor(color))
+            refs = getattr(self, "_station_card_refs", {}).get(c["id"])
+            if refs:
+                lb, meter, toggle, slider, gain_label, stats, details = refs
+                lb.setText("● NO AR" if running and d.connected else ("● CONECTANDO" if running else "● PARADA"))
+                lb.setStyleSheet(f"color:{color};font-weight:700")
+                mode = c.get("audio_source_mode", "shared")
+                if mode == "input":
+                    source_desc = "Entrada exclusiva: " + (c.get("audio_input_device") or "não selecionada")
+                elif mode == "output":
+                    source_desc = "Saída exclusiva: " + (c.get("audio_output_device") or "não selecionada")
+                else:
+                    cap = self.engine._cap or {}
+                    source_desc = "Fonte compartilhada: " + (cap.get("device") or "não selecionada")
+                details.setText(f"{self._srv_text(c)}  ·  {self._fmt_text(c)}\n{source_desc}")
+                if d:
+                    meter.set_levels(d.level_dbfs[0], d.level_dbfs[1], d.level_dbfs[0], d.level_dbfs[1])
+                    listeners = str(d.listeners) if d.listeners is not None else "—"
+                    uptime = int(d.connected_seconds())
+                    stats.setText(f"Ouvintes: {listeners}  ·  Reconexões: {d.reconnects}  ·  Conectada: {uptime//3600:02d}:{uptime%3600//60:02d}:{uptime%60:02d}  ·  Dados: {d.bytes_sent/1048576:.1f} MB")
+                else:
+                    stats.setText("Ouvintes: —  ·  Reconexões: 0  ·  Dados: 0 MB")
+                toggle.setText("■ Parar" if running else "▶ Iniciar")
+                db=float(c.get("output_gain_db",0.0)); gain_label.setText(f"Saída: {db:+.1f} dB")
+                if not slider.isSliderDown() and slider.value()!=int(db*10):
+                    slider.blockSignals(True); slider.setValue(int(db*10)); slider.blockSignals(False)
         self._tbl_loading = False
 
     def _add_dest(self):
@@ -1844,6 +2147,7 @@ class MainWindow(QMainWindow):
                 self.log.appendPlainText(e.log_q.get_nowait())
             except queue.Empty:
                 break
+        self._update_table_cells()
         self.meter.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
         if self._pages["proc"].isVisible():
             self.meter2.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
