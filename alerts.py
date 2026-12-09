@@ -234,3 +234,56 @@ class AlertManager:
                     self.notify(f"[MGA Encoder] Áudio voltou em {d.cfg.get('name', '?')}",
                                 f"O áudio da estação {d.cfg.get('name', '?')} voltou às {_clock(now)}.\nComputador: {host}", cfg=cfg)
                 state["silent_since"], state["silent_alerted"] = None, False
+
+        # Clipping por estação: observa o contador acumulado do DSP e alerta apenas
+        # quando surgem novas amostras excedentes. O aviso não depende da conexão cair.
+        for d in list(self.engine.dests.values()):
+            cfg = dict(global_cfg)
+            override = d.cfg.get("station_alerts_enabled", None)
+            if override is not None:
+                cfg["alerts_enabled"] = bool(override)
+            for key in ("alert_repeat_min", "alert_recovered", "alert_tray", "alert_email", "alert_tg",
+                        "smtp_provider", "smtp_host", "smtp_port", "smtp_security", "smtp_user",
+                        "smtp_pass", "mail_from", "mail_to", "tg_token", "tg_chat"):
+                station_key = "station_" + key
+                if d.cfg.get(station_key) is not None:
+                    cfg[key] = d.cfg[station_key]
+            state = self._st.setdefault(d.id, {})
+            current = int(getattr(d, "output_clip_samples", 0) or 0)
+            previous = int(state.get("clip_samples_seen", current) or 0)
+            state["clip_samples_seen"] = current
+            live = bool(d.running and d.connected)
+            if not cfg.get("alerts_enabled") or not live:
+                # Mantém a referência atualizada para não disparar aviso atrasado
+                # quando o operador reativar alertas ou reconectar a estação.
+                state["clip_samples_seen"] = current
+                state["clip_last_seen"] = None
+                state["clip_alerted_at"] = None
+                state["clip_alerted"] = False
+                continue
+            if current > previous:
+                state["clip_last_seen"] = now
+                last_alert = state.get("clip_alerted_at")
+                repeat_s = max(0, int(cfg.get("alert_repeat_min", 30) or 0)) * 60
+                due = last_alert is None or (repeat_s > 0 and now - last_alert >= repeat_s)
+                if due:
+                    delta = current - previous
+                    state["clip_alerted_at"] = now
+                    state["clip_alerted"] = True
+                    self.notify(
+                        f"[MGA Encoder] Sobrecarga de áudio em {d.cfg.get('name', '?')}",
+                        f"Estação: {d.cfg.get('name', '?')}\n"
+                        f"Novas amostras acima de 0 dBFS antes do limitador: {delta}\n"
+                        f"Total acumulado nesta sessão: {current}\n"
+                        f"Horário: {_clock(now)}\nComputador: {host}", cfg=cfg)
+            elif state.get("clip_alerted") and state.get("clip_last_seen") is not None:
+                # Considera recuperado após 60 segundos sem novas amostras excedentes.
+                if now - state["clip_last_seen"] >= 60:
+                    if cfg.get("alert_recovered", True):
+                        self.notify(
+                            f"[MGA Encoder] Sobrecarga cessou em {d.cfg.get('name', '?')}",
+                            f"A estação {d.cfg.get('name', '?')} está há 60 segundos sem novas amostras acima de 0 dBFS.\n"
+                            f"Horário: {_clock(now)}\nComputador: {host}", cfg=cfg)
+                    state["clip_alerted"] = False
+                    state["clip_alerted_at"] = None
+                    state["clip_last_seen"] = None

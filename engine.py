@@ -6,6 +6,7 @@ import subprocess
 import sys
 import threading
 import time
+import wave
 
 import numpy as np
 
@@ -175,6 +176,11 @@ class Destination:
         self.started_at = None
         self._proc = None
         self._plock = threading.Lock()
+        self._record_lock = threading.Lock()
+        self._recorder = None
+        self.recording_path = None
+        self.recording_started_at = None
+        self.recording_error = None
         self._out_q = None
         self._sock = None
         self._stop = threading.Event()
@@ -196,10 +202,20 @@ class Destination:
         self._last_conn_err = (None, 0.0)
         # Cadeia nativa independente desta estação (preserva VST/Winamp globais).
         self.station_processor = Processor(None, None)
+        # Medição própria desta transmissão: entrada pré-DSP e saída pós-DSP/ganho/limitador.
+        self.input_level_dbfs = [-90.0, -90.0]
         self.level_dbfs = [-90.0, -90.0]
+        # Saúde de áudio individual: contadores acumulados e silêncio sustentado.
+        self.output_clip_samples = 0
+        self.input_clip_samples = 0
+        self.silence_since = None
+        self.silence_active = False
+        self.last_audio_health = "Sem medição"
+        self._last_health_event = 0.0
         self._station_cap = None
         self._station_q = None
         self._station_thread = None
+        self._station_stop = None
         self._station_last_audio = None
         self._configure_station_dsp(self.cfg)
 
@@ -213,12 +229,45 @@ class Destination:
             self.station_processor.set_controls(eq=eq, deesser=deesser)
 
     def process_station_audio(self, block):
-        """Processa um bloco float32 estéreo com DSP e ganho exclusivos desta estação."""
-        out = self.station_processor.process(block, 48000)
-        out = self.station_processor.apply_output_stage(out)
+        """Mede a entrada e a saída reais desta estação e aplica seu DSP independente."""
+        if getattr(block, "ndim", 0) == 2 and block.shape[0]:
+            in_abs = np.abs(block)
+            in_peak = np.max(in_abs, axis=0)
+            self.input_level_dbfs = [
+                to_db(float(in_peak[0])),
+                to_db(float(in_peak[1] if len(in_peak) > 1 else in_peak[0]))
+            ]
+            self.input_clip_samples += int(np.count_nonzero(in_abs >= 0.999))
+            # Considera silêncio abaixo de -60 dBFS; exige persistência para evitar falsos positivos.
+            rms = float(np.sqrt(np.mean(np.square(block, dtype=np.float64))))
+            now = time.monotonic()
+            if to_db(rms) <= -60.0:
+                if self.silence_since is None:
+                    self.silence_since = now
+                self.silence_active = (now - self.silence_since) >= 5.0
+            else:
+                self.silence_since = None
+                self.silence_active = False
+        processed = self.station_processor.process(block, 48000)
+        pre_limiter = self.station_processor.apply_output_gain(processed)
+        if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
+            self.output_clip_samples += int(np.count_nonzero(np.abs(pre_limiter) > 1.0))
+        out = self.station_processor.apply_limiter(pre_limiter)
         if getattr(out, "ndim", 0) == 2 and out.shape[0]:
-            peak = np.max(np.abs(out), axis=0)
-            self.level_dbfs = [to_db(float(peak[0])), to_db(float(peak[1] if len(peak) > 1 else peak[0]))]
+            out_abs = np.abs(out)
+            peak = np.max(out_abs, axis=0)
+            self.level_dbfs = [
+                to_db(float(peak[0])),
+                to_db(float(peak[1] if len(peak) > 1 else peak[0]))
+            ]
+        if self.silence_active:
+            self.last_audio_health = "Silêncio > 5 s"
+        elif self.output_clip_samples:
+            self.last_audio_health = "Sobrecarga detectada"
+        elif max(self.input_level_dbfs) < -40.0:
+            self.last_audio_health = "Sinal baixo"
+        else:
+            self.last_audio_health = "Áudio normal"
         return out
 
     def log(self, msg):
@@ -288,7 +337,9 @@ class Destination:
 
     def stop(self):
         if not self.running and self._proc is None:
+            self.stop_recording()
             return
+        self.stop_recording()
         self.running = False
         self._stop.set()
         self._stop_station_capture()
@@ -307,13 +358,15 @@ class Destination:
         self.log("Encerrada.")
 
     def _start_station_capture(self):
-        """Abre uma fonte de áudio exclusiva e um worker isolado para esta estação."""
+        """Abre uma fonte exclusiva e um worker isolado desta estação."""
         mode = self.cfg.get("audio_source_mode", "shared")
         if mode == "shared":
             return
-        self._station_q = queue.Queue(maxsize=40)
+        if self._station_cap is not None:
+            raise RuntimeError("Já existe uma captura exclusiva ativa nesta estação.")
+        station_q = queue.Queue(maxsize=40)
+        station_stop = threading.Event()
         label = self.cfg.get("audio_input_device" if mode == "input" else "audio_output_device", "")
-        gen = time.monotonic_ns()
         if mode == "input":
             if sd is None:
                 raise RuntimeError("sounddevice indisponível para a fonte independente.")
@@ -326,18 +379,31 @@ class Destination:
             ch = max(1, min(2, int(info["max_input_channels"])))
             def callback(indata, frames, time_info, status):
                 try:
-                    self._station_q.put_nowait((indata.copy(), status))
+                    station_q.put_nowait((indata.copy(), status))
                 except queue.Full:
-                    try: self._station_q.get_nowait()
-                    except queue.Empty: pass
-                    try: self._station_q.put_nowait((indata.copy(), status))
-                    except queue.Full: pass
+                    try:
+                        station_q.get_nowait()
+                    except queue.Empty:
+                        pass
+                    try:
+                        station_q.put_nowait((indata.copy(), status))
+                    except queue.Full:
+                        pass
             stream = sd.InputStream(device=idx, channels=ch, samplerate=sr, blocksize=1024,
                                     dtype="float32", callback=callback)
-            stream.start()
-            close = lambda: (stream.stop(), stream.close())
-            device_name = info["name"]
-            kind = "input"
+            try:
+                stream.start()
+            except Exception:
+                try:
+                    stream.close()
+                finally:
+                    raise
+            def close():
+                try:
+                    stream.stop()
+                finally:
+                    stream.close()
+            device_name, kind = info["name"], "input"
         elif mode == "output":
             if pyaudio is None:
                 raise RuntimeError("PyAudioWPatch indisponível para captura independente da saída.")
@@ -350,66 +416,98 @@ class Destination:
                 def callback(in_data, frame_count, time_info, status):
                     try:
                         raw = np.frombuffer(in_data, dtype=np.float32).reshape(-1, ch).copy()
-                        self._station_q.put_nowait((raw, status))
-                    except queue.Full:
-                        try: self._station_q.get_nowait()
-                        except queue.Empty: pass
-                        try: self._station_q.put_nowait((raw, status))
-                        except Exception: pass
+                        try:
+                            station_q.put_nowait((raw, status))
+                        except queue.Full:
+                            try:
+                                station_q.get_nowait()
+                            except queue.Empty:
+                                pass
+                            try:
+                                station_q.put_nowait((raw, status))
+                            except queue.Full:
+                                pass
                     except Exception as exc:
                         self.log(f"Erro na captura independente: {exc}")
                     return (None, pyaudio.paContinue)
                 stream = pa.open(format=pyaudio.paFloat32, channels=ch, rate=sr, input=True,
-                                 input_device_index=info["index"], frames_per_buffer=1024, stream_callback=callback)
+                                 input_device_index=info["index"], frames_per_buffer=1024,
+                                 stream_callback=callback)
             except Exception:
                 pa.terminate()
                 raise
             def close():
                 try:
-                    stream.stop_stream(); stream.close()
+                    if stream.is_active():
+                        stream.stop_stream()
+                    stream.close()
                 finally:
                     pa.terminate()
             device_name, kind = info["name"], "output"
         else:
             raise RuntimeError("Modo de fonte independente desconhecido.")
-        self._station_cap = {"kind": kind, "sr": sr, "ch": ch, "device": device_name,
-                             "rs": self.eng._make_resampler(sr), "close": close}
+
+        cap = {"kind": kind, "sr": sr, "ch": ch, "device": device_name,
+               "rs": self.eng._make_resampler(sr), "close": close}
+        self._station_q = station_q
+        self._station_stop = station_stop
+        self._station_cap = cap
+
         def worker():
-            cap = self._station_cap
-            while not self._stop.is_set():
+            last_audio = None
+            while not self._stop.is_set() and not station_stop.is_set():
                 try:
-                    raw, status = self._station_q.get(timeout=0.05)
+                    raw, status = station_q.get(timeout=0.05)
                 except queue.Empty:
-                    # Mantém o encoder alimentado com silêncio quando a fonte fica muda,
-                    # evitando que o servidor encerre a conexão por ausência de payload.
-                    if self._station_last_audio is None or time.monotonic() - self._station_last_audio >= 0.1:
+                    if last_audio is None or time.monotonic() - last_audio >= 0.1:
                         try:
                             silence = np.zeros((4800, 2), dtype=np.float32)
                             out = self.process_station_audio(silence)
                             self.write((np.clip(out, -1.0, 1.0) * 32767.0).astype("<i2").tobytes())
                         except Exception as exc:
-                            self.log(f"Falha ao manter silêncio na fonte independente: {exc}")
+                            if not station_stop.is_set() and not self._stop.is_set():
+                                self.log(f"Falha ao manter silêncio na fonte independente: {exc}")
                     continue
+                if station_stop.is_set() or self._stop.is_set():
+                    break
                 try:
                     block = self.eng._prep(raw, cap)
                     if block.shape[0]:
                         out = self.process_station_audio(block)
                         self.write((np.clip(out, -1.0, 1.0) * 32767.0).astype("<i2").tobytes())
-                        self._station_last_audio = time.monotonic()
+                        last_audio = time.monotonic()
                 except Exception as exc:
-                    self.log(f"Falha no processamento da fonte independente: {exc}")
-        self._station_thread = threading.Thread(target=worker, name=f"MGA-StationAudio-{self.id}", daemon=True)
-        self._station_thread.start()
+                    if not station_stop.is_set() and not self._stop.is_set():
+                        self.log(f"Falha no processamento da fonte independente: {exc}")
+
+        thread = threading.Thread(target=worker, name=f"MGA-StationAudio-{self.id}", daemon=True)
+        self._station_thread = thread
+        try:
+            thread.start()
+        except Exception:
+            station_stop.set()
+            try:
+                close()
+            finally:
+                self._station_cap = self._station_q = self._station_thread = self._station_stop = None
+            raise
         self.log(f"Fonte independente ativa: {device_name} ({sr} Hz, {ch} canal(is))")
 
     def _stop_station_capture(self):
         cap, self._station_cap = self._station_cap, None
-        if cap:
-            try: cap["close"]()
-            except Exception as exc: self.log(f"Aviso ao fechar fonte independente: {exc}")
+        station_stop, self._station_stop = self._station_stop, None
         thread, self._station_thread = self._station_thread, None
+        if station_stop:
+            station_stop.set()
+        if cap:
+            try:
+                cap["close"]()
+            except Exception as exc:
+                self.log(f"Aviso ao fechar fonte independente: {exc}")
         if thread and thread.is_alive() and thread is not threading.current_thread():
-            thread.join(timeout=2.0)
+            thread.join(timeout=3.0)
+            if thread.is_alive():
+                self.log("Aviso: worker da fonte exclusiva não encerrou no prazo de segurança.")
         self._station_q = None
 
     def _close_sock(self):
@@ -421,7 +519,55 @@ class Destination:
                 pass
 
     # ---------------------------------------------------------------- áudio
+    def start_recording(self, path: str):
+        """Grava em WAV o PCM estéreo processado que esta estação envia ao encoder."""
+        if not self.running:
+            raise RuntimeError("Inicie a transmissão antes de começar a gravação.")
+        with self._record_lock:
+            if self._recorder is not None:
+                raise RuntimeError("Esta estação já está gravando.")
+            recorder = wave.open(path, "wb")
+            try:
+                recorder.setnchannels(2)
+                recorder.setsampwidth(2)
+                recorder.setframerate(INT_SR)
+            except Exception:
+                recorder.close()
+                raise
+            self._recorder = recorder
+            self.recording_path = path
+            self.recording_started_at = time.monotonic()
+            self.recording_error = None
+        self.event("info", f"Gravação WAV iniciada: {os.path.basename(path)}")
+        return path
+
+    def stop_recording(self):
+        with self._record_lock:
+            recorder, self._recorder = self._recorder, None
+            path, self.recording_path = self.recording_path, None
+            self.recording_started_at = None
+            if recorder is not None:
+                recorder.close()
+        if path:
+            self.event("info", f"Gravação WAV finalizada: {os.path.basename(path)}")
+        return path
+
     def write(self, pcm: bytes):
+        with self._record_lock:
+            recorder = self._recorder
+            if recorder is not None:
+                try:
+                    recorder.writeframesraw(pcm)
+                except Exception as exc:
+                    self.recording_error = str(exc)
+                    try:
+                        recorder.close()
+                    except Exception:
+                        pass
+                    self._recorder = None
+                    self.recording_path = None
+                    self.recording_started_at = None
+                    self.event("erro", f"Falha na gravação WAV: {exc}")
         with self._plock:
             p = self._proc
             ok = p.write(pcm) if p else True
@@ -441,23 +587,44 @@ class Destination:
 
     # ---------------------------------------------------------------- mudanças com a transmissão no ar
     def apply(self, new_cfg) -> str:
-        """Aplica novas configurações SEM parar o programa. Devolve uma descrição do que foi feito."""
-        old, new = self.cfg, dict(new_cfg)
+        """Aplica configurações; alterações de fonte são transacionadas com rollback."""
+        old = dict(self.cfg)
+        new = dict(new_cfg)
+        source_keys = ("audio_source_mode", "audio_input_device", "audio_output_device")
+        source_changed = any(old.get(k, "shared") != new.get(k, "shared") for k in source_keys)
+
+        if self.running and source_changed:
+            new_mode = new.get("audio_source_mode", "shared")
+            if new_mode == "shared" and self.eng._cap is None:
+                return "Fonte não alterada: ative primeiro a captura compartilhada ou selecione uma fonte exclusiva."
+            self._stop_station_capture()
+            self.cfg = new
+            try:
+                if new_mode != "shared":
+                    self._start_station_capture()
+            except Exception as exc:
+                self._stop_station_capture()
+                self.cfg = old
+                rollback_error = None
+                if old.get("audio_source_mode", "shared") != "shared":
+                    try:
+                        self._start_station_capture()
+                    except Exception as rollback_exc:
+                        rollback_error = rollback_exc
+                self._configure_station_dsp(old)
+                self.event("erro", f"Falha ao trocar fonte; configuração anterior restaurada: {exc}")
+                if rollback_error:
+                    self.event("erro", f"Não foi possível reabrir a fonte anterior: {rollback_error}")
+                    return f"Falha ao trocar fonte: {exc}. A fonte anterior também não pôde ser reaberta: {rollback_error}"
+                return f"Fonte não alterada; a configuração anterior foi restaurada: {exc}"
+            self._configure_station_dsp(new)
+            self.event("info", "Fonte de áudio desta estação atualizada")
+            return "Fonte de áudio desta estação atualizada."
+
         self.cfg = new
         self._configure_station_dsp(new)
         if not self.running:
             return "Salvo."
-        source_keys = ("audio_source_mode", "audio_input_device", "audio_output_device")
-        if any(old.get(k, "shared") != new.get(k, "shared") for k in source_keys):
-            self._stop_station_capture()
-            if new.get("audio_source_mode", "shared") != "shared":
-                try:
-                    self._start_station_capture()
-                except Exception as exc:
-                    self.log(f"Não foi possível trocar a fonte independente: {exc}")
-                    self._reconnect.set()
-                    return f"Configuração salva, mas a fonte não foi aberta: {exc}"
-            return "Fonte de áudio desta estação atualizada."
         self.event("info", "Configuração alterada ao vivo")
         ogg = new["format"] in ("vorbis", "opus")
         conn = any(old.get(k) != new.get(k) for k in self.CONN_KEYS)
@@ -1002,6 +1169,7 @@ class Engine:
             d = self.dests[cfg["id"]] = Destination(self, cfg)
         elif not d.running:
             d.cfg = dict(cfg)
+            d._configure_station_dsp(d.cfg)
         d.start()
         return d
 

@@ -285,9 +285,10 @@ class LevelMeter(QWidget):
     RULER_H, ROW_H, GAP = 16, 9, 1
     SEG, SEG_GAP = 4, 1
 
-    def __init__(self):
+    def __init__(self, station_style=False):
         super().__init__()
-        self.setMinimumHeight(48)
+        self.station_style = bool(station_style)
+        self.setMinimumHeight(58 if self.station_style else 48)
         self.il = self.ir = self.l = self.r = -90.0
         self.hold = [(-90.0, 0.0)] * 4                 # (nível, instante) do marcador de pico de cada barra
         self.threshold = None
@@ -308,6 +309,69 @@ class LevelMeter(QWidget):
         if any(abs(a - b) > 0.4 for a, b in zip(n, old)):
             self.il, self.ir, self.l, self.r = n
             self.update()
+
+    def _paint_station_meter(self):
+        """Duas barras de saída L/R no estilo console, com escala dBFS e pico numérico."""
+        w, h = self.width(), self.height()
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        palette = self.palette()
+        text_color = palette.windowText().color()
+        dim = QColor(text_color)
+        dim.setAlpha(155)
+        left, right = 24.0, max(110.0, float(w) - 62.0)
+        top = 18.0
+        row_h = 12.0
+        gap = 8.0
+        ticks = (-60, -40, -30, -20, -12, -6, -3, 0)
+
+        def xpos(db):
+            db = max(-60.0, min(0.0, float(db)))
+            return left + (db + 60.0) / 60.0 * (right - left)
+
+        font = QFont(self.font())
+        font.setPointSizeF(max(7.0, font.pointSizeF() - 1.0))
+        p.setFont(font)
+        p.setPen(dim)
+        for tick in ticks:
+            x = xpos(tick)
+            label = "0" if tick == 0 else str(tick).replace("-", "−")
+            p.drawText(QRectF(x - 14, 0, 28, 13), Qt.AlignCenter, label)
+            p.drawLine(QPointF(x, 13), QPointF(x, 16))
+
+        for index, (channel, value) in enumerate((("L", self.l), ("R", self.r))):
+            y = top + index * (row_h + gap)
+            p.setPen(dim)
+            p.drawText(QRectF(0, y - 1, 17, row_h + 2), Qt.AlignCenter, channel)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(95, 100, 110, 48))
+            p.drawRoundedRect(QRectF(left, y, right - left, row_h), 3, 3)
+
+            level = max(-60.0, min(0.0, float(value)))
+            end = xpos(level)
+            if end > left:
+                p.save()
+                p.setClipRect(QRectF(left, y, end - left, row_h))
+                p.setPen(Qt.NoPen)
+                p.setBrush(QColor("#20d45a"))
+                p.drawRect(QRectF(left, y, xpos(-12) - left, row_h))
+                p.setBrush(QColor("#ffc928"))
+                p.drawRect(QRectF(xpos(-12), y, xpos(-6) - xpos(-12), row_h))
+                p.setBrush(QColor("#f04444"))
+                p.drawRect(QRectF(xpos(-6), y, right - xpos(-6), row_h))
+                p.restore()
+
+            hold_value, _ = self.hold[index + 2]
+            if hold_value > -59.5:
+                p.setPen(QPen(QColor(255, 255, 255, 235), 2))
+                hx = xpos(hold_value)
+                p.drawLine(QPointF(hx, y - 1), QPointF(hx, y + row_h + 1))
+
+            p.setPen(zone_color(value) if value > -59.5 else dim)
+            number = "−∞" if value <= -59.5 else f"{value:.1f}".replace("-", "−")
+            p.drawText(QRectF(right + 5, y - 1, 56, row_h + 2), Qt.AlignRight | Qt.AlignVCenter, number)
+
+        p.end()
 
     def _row_y(self, i):
         return self.RULER_H + i * (self.ROW_H + self.GAP) + (5 if i >= 2 else 0)
@@ -378,6 +442,9 @@ class LevelMeter(QWidget):
         self._static, self._lit, self._key = st, lit, (w, h, dpr, self.bg.name(), pal.cacheKey())
 
     def paintEvent(self, _):
+        if self.station_style:
+            self._paint_station_meter()
+            return
         w, h = self.width(), self.height()
         if self._key != (w, h, self.devicePixelRatioF(), self.bg.name(), self.palette().cacheKey()):
             self._build()
