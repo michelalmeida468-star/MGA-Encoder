@@ -1,0 +1,29 @@
+name: Validar inicialização do MGA Encoder
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  startup-smoke:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Instalar dependências do aplicativo
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Validar construção da janela principal e abertura de Opções
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/smoke_startup.py
