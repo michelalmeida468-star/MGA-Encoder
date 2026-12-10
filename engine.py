@@ -2,6 +2,8 @@
 import collections
 import os
 import queue
+import json
+import struct
 import subprocess
 import sys
 import threading
@@ -28,10 +30,184 @@ from dsp import Processor
 from servers import ConnectError, connect_source, fetch_stats, update_metadata
 from vstchain import VstChain
 from winamp_dsp import WinampChain
+from settings import data_dir
 
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 INT_SR = 48000          # formato interno: 48 kHz estéreo (tudo é convertido para ele)
 FRAME_BYTES = 4         # int16 x 2 canais
+
+_RECORDING_JOURNAL_LOCK = threading.Lock()
+
+def _recording_journal_path():
+    return os.path.join(str(data_dir()), "recording_recovery.json")
+
+def _recording_history_path():
+    return os.path.join(str(data_dir()), "recording_history.json")
+
+def _load_recording_history():
+    try:
+        with open(_recording_history_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+def _remember_recording(path, station_id="", station_name="Estação"):
+    if not path:
+        return
+    entry = {"path": os.path.abspath(path), "station_id": str(station_id),
+             "station_name": str(station_name), "recorded_at": time.time()}
+    try:
+        history = _load_recording_history()
+        history = [x for x in history if os.path.abspath(x.get("path", "")) != entry["path"]]
+        history.append(entry)
+        # Mantém um histórico limitado para evitar crescimento indefinido.
+        _save_json_atomic(_recording_history_path(), history[-500:])
+    except Exception:
+        pass
+
+def _save_json_atomic(path, data):
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=2)
+        f.flush()
+        os.fsync(f.fileno())
+    os.replace(tmp, path)
+
+def diagnose_wav_file(path, station_name=""):
+    """Audita estrutura PCM WAV, tamanho físico/lógico, alinhamento e duração."""
+    result = {"path": os.path.abspath(path) if path else "", "station_name": station_name,
+              "status": "inconsistente", "size_bytes": 0, "duration_seconds": 0.0,
+              "frames": 0, "sample_rate": 0, "channels": 0, "issues": []}
+    try:
+        if not path or not os.path.isfile(path):
+            result["issues"].append("Arquivo não encontrado")
+            return result
+        size = os.path.getsize(path)
+        result["size_bytes"] = size
+        if size < 44:
+            result["issues"].append("Arquivo menor que o cabeçalho WAV mínimo")
+            return result
+        with open(path, "rb") as f:
+            header = f.read(44)
+        if header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+            result["issues"].append("Assinatura RIFF/WAVE inválida")
+            return result
+        riff_size = struct.unpack_from("<I", header, 4)[0]
+        fmt_size = struct.unpack_from("<I", header, 16)[0]
+        audio_format, channels, sample_rate, byte_rate, block_align, bits = struct.unpack_from("<HHIIHH", header, 20)
+        data_size = struct.unpack_from("<I", header, 40)[0]
+        result.update({"sample_rate": sample_rate, "channels": channels, "bits_per_sample": bits})
+        if fmt_size < 16 or audio_format != 1:
+            result["issues"].append("Formato não é PCM WAV padrão")
+        if channels < 1 or sample_rate < 1 or bits < 1 or block_align < 1:
+            result["issues"].append("Parâmetros de áudio inválidos no cabeçalho")
+            return result
+        expected_align = channels * ((bits + 7) // 8)
+        if block_align != expected_align:
+            result["issues"].append(f"Alinhamento de quadro divergente ({block_align}; esperado {expected_align})")
+        expected_rate = sample_rate * block_align
+        if byte_rate != expected_rate:
+            result["issues"].append(f"Taxa de bytes divergente ({byte_rate}; esperado {expected_rate})")
+        physical_data = max(0, size - 44)
+        if riff_size + 8 != size:
+            result["issues"].append(f"Tamanho RIFF declarado ({riff_size + 8} bytes) difere do arquivo ({size} bytes)")
+        if data_size != physical_data:
+            result["issues"].append(f"Dados declarados ({data_size} bytes) diferem dos dados físicos ({physical_data} bytes)")
+        if physical_data % block_align:
+            result["issues"].append("Dados terminam no meio de um quadro de áudio")
+        usable_data = min(data_size, physical_data)
+        usable_data -= usable_data % block_align
+        frames = usable_data // block_align
+        result["frames"] = frames
+        result["duration_seconds"] = frames / float(sample_rate)
+        try:
+            with wave.open(path, "rb") as wav:
+                result["wave_frames"] = wav.getnframes()
+                if (wav.getnchannels(), wav.getframerate(), wav.getsampwidth() * 8) != (channels, sample_rate, bits):
+                    result["issues"].append("Parâmetros lidos pela biblioteca WAV divergem do cabeçalho")
+        except Exception as exc:
+            result["issues"].append("Leitura WAV falhou: " + str(exc))
+        result["status"] = "íntegro" if not result["issues"] else "inconsistente"
+        if frames == 0:
+            result["issues"].append("Arquivo não contém áudio")
+            result["status"] = "incompleto"
+    except Exception as exc:
+        result["issues"].append("Falha na análise: " + str(exc))
+    return result
+
+def diagnose_recording_history():
+    """Audita os arquivos WAV registrados pelo aplicativo, sem modificar os arquivos."""
+    reports = []
+    for item in _load_recording_history():
+        reports.append(diagnose_wav_file(item.get("path", ""), item.get("station_name", "Estação")))
+    return reports
+
+def _load_recording_journal():
+    try:
+        with open(_recording_journal_path(), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, list) else []
+    except Exception:
+        return []
+
+def _save_recording_journal(items):
+    _save_json_atomic(_recording_journal_path(), items)
+
+def _register_recording(path, station_id, station_name):
+    entry = {"path": os.path.abspath(path), "station_id": str(station_id),
+             "station_name": str(station_name), "started_at": time.time(),
+             "channels": 2, "sample_width": 2, "sample_rate": INT_SR}
+    with _RECORDING_JOURNAL_LOCK:
+        items = [x for x in _load_recording_journal() if x.get("path") != entry["path"]]
+        items.append(entry)
+        _save_recording_journal(items)
+
+def _unregister_recording(path):
+    if not path:
+        return
+    target = os.path.abspath(path)
+    with _RECORDING_JOURNAL_LOCK:
+        items = [x for x in _load_recording_journal() if os.path.abspath(x.get("path", "")) != target]
+        _save_recording_journal(items)
+
+def recover_interrupted_recordings():
+    """Finaliza cabeçalhos WAV de gravações interrompidas por queda/encerramento abrupto."""
+    recovered, skipped = [], []
+    with _RECORDING_JOURNAL_LOCK:
+        items = _load_recording_journal()
+        remaining = []
+        for item in items:
+            path = item.get("path", "")
+            try:
+                if not path or not os.path.isfile(path):
+                    skipped.append(path or "Arquivo sem caminho")
+                    continue
+                size = os.path.getsize(path)
+                data_size = max(0, size - 44)
+                data_size -= data_size % 4  # quadro estéreo de 16 bits
+                if size < 44 or data_size <= 0 or data_size > 0xFFFFFFFF - 36:
+                    skipped.append(path)
+                    remaining.append(item)
+                    continue
+                with open(path, "r+b") as f:
+                    header = f.read(44)
+                    if len(header) != 44 or header[:4] != b"RIFF" or header[8:12] != b"WAVE":
+                        skipped.append(path)
+                        remaining.append(item)
+                        continue
+                    f.seek(4); f.write(struct.pack("<I", 36 + data_size))
+                    f.seek(40); f.write(struct.pack("<I", data_size))
+                    f.flush(); os.fsync(f.fileno())
+                _remember_recording(path, item.get("station_id", ""), item.get("station_name", "Estação"))
+                recovered.append({"path": path, "station_name": item.get("station_name", "Estação"),
+                                  "bytes": data_size})
+            except Exception:
+                remaining.append(item)
+                skipped.append(path)
+        _save_recording_journal(remaining)
+    return recovered, skipped
 
 CODEC_ARGS = {
     "mp3": ["-c:a", "libmp3lame", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3"],
@@ -534,10 +710,16 @@ class Destination:
             except Exception:
                 recorder.close()
                 raise
+            try:
+                _register_recording(path, self.id, self.cfg.get("name", "Estação"))
+            except Exception:
+                recorder.close()
+                raise RuntimeError("Não foi possível criar o registro de recuperação da gravação.")
             self._recorder = recorder
             self.recording_path = path
             self.recording_started_at = time.monotonic()
             self.recording_error = None
+            self._record_sync_at = time.monotonic()
         self.event("info", f"Gravação WAV iniciada: {os.path.basename(path)}")
         return path
 
@@ -548,6 +730,9 @@ class Destination:
             self.recording_started_at = None
             if recorder is not None:
                 recorder.close()
+            if path:
+                _remember_recording(path, self.id, self.cfg.get("name", "Estação"))
+                _unregister_recording(path)
         if path:
             self.event("info", f"Gravação WAV finalizada: {os.path.basename(path)}")
         return path
@@ -558,15 +743,22 @@ class Destination:
             if recorder is not None:
                 try:
                     recorder.writeframesraw(pcm)
+                    now = time.monotonic()
+                    if now - getattr(self, "_record_sync_at", 0.0) >= 5.0:
+                        recorder._file.flush()
+                        os.fsync(recorder._file.fileno())
+                        self._record_sync_at = now
                 except Exception as exc:
                     self.recording_error = str(exc)
                     try:
                         recorder.close()
                     except Exception:
                         pass
+                    failed_path = self.recording_path
                     self._recorder = None
                     self.recording_path = None
                     self.recording_started_at = None
+                    _unregister_recording(failed_path)
                     self.event("erro", f"Falha na gravação WAV: {exc}")
         with self._plock:
             p = self._proc

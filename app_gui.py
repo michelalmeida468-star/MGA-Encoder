@@ -26,7 +26,7 @@ import themes
 from version import AUTHOR, __version__
 from widgets import Fader, LevelMeter, WheelGuard
 import vstchain
-from engine import list_input_devices, list_output_devices, loopback_available
+from engine import list_input_devices, list_output_devices, loopback_available, recover_interrupted_recordings, diagnose_recording_history
 from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
                       set_windows_startup)
 
@@ -494,6 +494,36 @@ class MainWindow(QMainWindow):
         self.timer.start(100)
         self._wheel_guard = WheelGuard(self)                  # roda do mouse rola a página em vez de mexer em campos
         QApplication.instance().installEventFilter(self._wheel_guard)
+        recovered, recovery_skipped = recover_interrupted_recordings()
+        if recovered:
+            lines = [f"{item['station_name']}: {item['path']}" for item in recovered]
+            self._log_line(f"Recuperação automática: {len(recovered)} gravação(ões) WAV finalizada(s) após encerramento inesperado.")
+            QMessageBox.information(self, "Gravações recuperadas",
+                "O MGA Encoder encontrou gravações interrompidas e recuperou seus cabeçalhos WAV.\n\n" +
+                "\n".join(lines[:8]) + ("\n…" if len(lines) > 8 else "") +
+                "\n\nOs arquivos podem ser reproduzidos normalmente; o trecho final ainda pode estar incompleto.")
+        if recovery_skipped:
+            self._log_line(f"Recuperação de gravação: {len(recovery_skipped)} arquivo(s) não puderam ser finalizados automaticamente.")
+        # Auditoria automática, somente leitura, dos WAVs conhecidos pelo histórico.
+        try:
+            wav_reports = diagnose_recording_history()
+            wav_issues = [item for item in wav_reports if item.get("status") != "íntegro"]
+            self._log_line(f"Diagnóstico WAV: {len(wav_reports) - len(wav_issues)} íntegro(s), {len(wav_issues)} com inconsistências.")
+            if wav_issues:
+                lines = []
+                for item in wav_issues[:8]:
+                    size_mb = item.get("size_bytes", 0) / (1024 * 1024)
+                    duration = max(0, int(item.get("duration_seconds", 0)))
+                    mm, ss = divmod(duration, 60)
+                    lines.append(f"{item.get('station_name', 'Estação')} · {item.get('status', 'inconsistente')}\n"
+                                 f"{item.get('path', '')}\n"
+                                 f"Tamanho: {size_mb:.2f} MB · Duração legível: {mm:02d}:{ss:02d}\n"
+                                 f"- " + "\n- ".join(item.get("issues", [])[:3]))
+                QMessageBox.warning(self, "Diagnóstico de gravações WAV",
+                    "Foram encontradas gravações que merecem verificação. Os arquivos não foram alterados.\n\n" +
+                    "\n\n".join(lines) + ("\n\nOutros arquivos também apresentam alertas." if len(wav_issues) > 8 else ""))
+        except Exception as exc:
+            self._log_line(f"Não foi possível executar o diagnóstico WAV: {exc}")
         if self.cfg.get("connect_on_open"):
             QTimer.singleShot(1500, lambda: self.start_all(auto=True))
 
@@ -1934,6 +1964,9 @@ class MainWindow(QMainWindow):
         self._station_expand_refs = {}
         self._station_record_buttons = {}
         self._station_record_info = {}
+        self._station_record_detail = {}
+        self._station_record_open = {}
+        self._station_record_stats_cache = {}
         for row, cfg in enumerate(self._dests()):
             card = QFrame()
             card.setObjectName("stationCard")
@@ -2016,9 +2049,20 @@ class MainWindow(QMainWindow):
             arrow.setObjectName("stationAction")
             arrow.setFixedWidth(28)
             arrow.setToolTip("Expandir/recolher detalhes da estação")
-            for button in (toggle, metadata, record, edit, remove, arrow):
-                head.addWidget(button)
+            # A faixa principal contém apenas identificação e indicadores. Os comandos
+            # ficam numa segunda linha para não serem empurrados para fora da janela
+            # em telas menores (o que tornava Configurar/Remover inacessíveis).
+            head.addWidget(arrow)
             outer.addLayout(head)
+
+            actions = QHBoxLayout()
+            actions.setSpacing(6)
+            for button in (toggle, metadata, record, edit, remove):
+                button.setMinimumWidth(0)
+                button.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
+                actions.addWidget(button)
+            actions.addStretch(1)
+            outer.addLayout(actions)
 
             # Indicador secundário: só aparece durante a gravação para manter a faixa limpa.
             record_info = QLabel("")
@@ -2027,6 +2071,22 @@ class MainWindow(QMainWindow):
             record_info.setWordWrap(True)
             record_info.setVisible(False)
             outer.addWidget(record_info)
+            record_detail_row = QWidget()
+            record_detail_layout = QHBoxLayout(record_detail_row)
+            record_detail_layout.setContentsMargins(4, 0, 4, 2)
+            record_detail_layout.setSpacing(8)
+            record_detail = QLabel("")
+            record_detail.setObjectName("stationMeta")
+            record_detail.setWordWrap(True)
+            record_detail_layout.addWidget(record_detail, 1)
+            open_record_folder = QPushButton("Abrir pasta")
+            open_record_folder.setObjectName("stationAction")
+            open_record_folder.setFixedHeight(25)
+            open_record_folder.setToolTip("Abrir no Explorador a pasta onde o WAV está sendo gravado")
+            open_record_folder.setEnabled(False)
+            record_detail_layout.addWidget(open_record_folder)
+            record_detail_row.setVisible(False)
+            outer.addWidget(record_detail_row)
 
             # Área expandida: detalhes técnicos completos, medidores e ganho individual.
             details_panel = QWidget()
@@ -2080,6 +2140,7 @@ class MainWindow(QMainWindow):
             toggle.clicked.connect(lambda checked=False, sid=station_id: self._card_toggle_by_id(sid))
             metadata.clicked.connect(lambda checked=False, sid=station_id: self._card_metadata_by_id(sid))
             record.clicked.connect(lambda checked=False, sid=station_id: self._card_record_by_id(sid))
+            open_record_folder.clicked.connect(lambda checked=False, sid=station_id: self._open_recording_folder(sid))
             edit.clicked.connect(lambda checked=False, sid=station_id: self._card_edit_by_id(sid))
             duplicate.clicked.connect(lambda checked=False, sid=station_id: self._card_duplicate_by_id(sid))
             remove.clicked.connect(lambda checked=False, sid=station_id: self._card_remove_by_id(sid))
@@ -2094,6 +2155,8 @@ class MainWindow(QMainWindow):
             self._station_expand_refs[station_id] = (quick_meter, summary, fmt, agc, dsp_state, details_panel, arrow)
             self._station_record_buttons[station_id] = record
             self._station_record_info[station_id] = record_info
+            self._station_record_detail[station_id] = (record_detail_row, record_detail)
+            self._station_record_open[station_id] = open_record_folder
 
         self.station_cards_layout.addStretch(1)
 
@@ -2123,9 +2186,10 @@ class MainWindow(QMainWindow):
         self._update_table_cells()
 
     def _card_edit_by_id(self, station_id):
-        row = next((i for i, item in enumerate(self._dests()) if item.get("id") == station_id), -1)
-        if row >= 0:
-            self._edit_dest(row=row)
+        # Resolver novamente pelo ID evita editar a estação errada caso a lista
+        # tenha sido reordenada enquanto o cartão estava aberto.
+        if any(item.get("id") == station_id for item in self._dests()):
+            self._edit_dest(station_id=station_id)
 
     def _card_metadata_by_id(self, station_id):
         row = next((i for i, item in enumerate(self._dests()) if item.get("id") == station_id), -1)
@@ -2159,6 +2223,23 @@ class MainWindow(QMainWindow):
             self._log_line(f"[{cfg.get('name', 'Estação')}] Gravação WAV iniciada: {path}")
         self._update_table_cells()
 
+    def _open_recording_folder(self, station_id):
+        """Abre a pasta do arquivo WAV da estação selecionada."""
+        d = self.engine.dests.get(station_id)
+        path = getattr(d, "recording_path", None) if d else None
+        if not path:
+            cached = getattr(self, "_station_record_stats_cache", {}).get(station_id, {})
+            path = cached.get("path")
+        if not path:
+            self._warn("Não há um arquivo de gravação ativo para esta estação.")
+            return
+        folder = os.path.dirname(os.path.abspath(path)) or os.getcwd()
+        if not os.path.isdir(folder):
+            self._warn("A pasta de gravação não está disponível.")
+            return
+        if not QDesktopServices.openUrl(QUrl.fromLocalFile(folder)):
+            self._warn("O Windows não conseguiu abrir a pasta de gravação.")
+
     def _card_duplicate_by_id(self, station_id):
         row = next((i for i, item in enumerate(self._dests()) if item.get("id") == station_id), -1)
         if row < 0:
@@ -2177,17 +2258,26 @@ class MainWindow(QMainWindow):
         if row < 0:
             return
         cfg = self._dests()[row]
+        station_name = cfg.get("name", "Estação")
         answer = QMessageBox.question(
             self, "Remover estação",
-            f"Remover a estação “{cfg.get('name', 'Estação')}”? Esta ação não pode ser desfeita."
+            f"Remover a estação “{station_name}”? A transmissão será parada, se estiver no ar. Esta ação não pode ser desfeita."
         )
         if answer != QMessageBox.Yes:
             return
-        self.engine.remove_dest(station_id)
+
+        # Atualiza a lista persistida primeiro. Se o disco impedir a gravação,
+        # mantém a estação no painel e informa o motivo, sem remoção fantasma.
+        previous = list(self._dests())
         del self._dests()[row]
-        self.s.save()
+        if not self.s.save():
+            self.cfg["destinations"] = previous
+            self._refresh_table()
+            QMessageBox.critical(self, "Não foi possível remover", self._settings_save_error())
+            return
+        self.engine.remove_dest(station_id)
         self._refresh_table()
-        self._log_line(f"[{cfg.get('name', 'Estação')}] Estação removida.")
+        self._log_line(f"[{station_name}] Estação removida.")
 
     def _card_toggle(self, row):
         if not 0 <= row < len(self._dests()): return
@@ -2255,6 +2345,54 @@ class MainWindow(QMainWindow):
                     record_info.setText("Falha na gravação: " + str(d.recording_error))
                     record_info.setVisible(True)
                     record_info.setStyleSheet("QLabel#stationRecordInfo{color:#d97706;font-size:11px;font-weight:600;border:0;padding:2px 4px;}")
+            detail_refs = getattr(self, "_station_record_detail", {}).get(c["id"])
+            open_folder_button = getattr(self, "_station_record_open", {}).get(c["id"])
+            if detail_refs:
+                detail_row, detail_label = detail_refs
+                detail_row.setVisible(recording)
+                if recording:
+                    path = str(d.recording_path)
+                    cache = self._station_record_stats_cache.get(c["id"], {})
+                    now_mono = time.monotonic()
+                    if cache.get("path") != path or now_mono - cache.get("checked_at", 0) >= 2.0:
+                        try:
+                            file_bytes = os.path.getsize(path) if os.path.isfile(path) else 0
+                            free_bytes = shutil.disk_usage(os.path.dirname(os.path.abspath(path)) or os.getcwd()).free
+                            cache = {"path": path, "checked_at": now_mono, "file_bytes": file_bytes, "free_bytes": free_bytes}
+                        except OSError as exc:
+                            cache = {"path": path, "checked_at": now_mono, "error": str(exc)}
+                        self._station_record_stats_cache[c["id"]] = cache
+                    if "error" in cache:
+                        detail_label.setText("Não foi possível consultar o arquivo ou o espaço livre: " + cache["error"])
+                        detail_label.setStyleSheet("color:#d97706;font-weight:600;")
+                    else:
+                        size_mb = cache.get("file_bytes", 0) / (1024 * 1024)
+                        free_bytes = cache.get("free_bytes", 0)
+                        free_gb = free_bytes / (1024 ** 3)
+                        # Proteção por estação: avisa com 1 GB e encerra apenas o WAV
+                        # ao atingir 256 MB, preservando a transmissão ao vivo.
+                        warning_limit = 1024 ** 3
+                        critical_limit = 256 * 1024 ** 2
+                        if free_bytes <= critical_limit and d and d.recording_path:
+                            stopped_path = d.stop_recording()
+                            d.recording_error = ("Gravação interrompida com segurança: espaço livre no disco "
+                                                 "atingiu 256 MB. A transmissão permaneceu no ar.")
+                            d.event("erro", d.recording_error)
+                            self._log_line(f"[{c.get('name', 'Estação')}] {d.recording_error} Arquivo: {stopped_path}")
+                            detail_label.setStyleSheet("color:#dc4545;font-weight:700;")
+                            detail_label.setText(d.recording_error)
+                        elif free_bytes <= warning_limit:
+                            detail_label.setStyleSheet("color:#d97706;font-weight:700;")
+                            detail_label.setText(f"ATENÇÃO: pouco espaço em disco · WAV: {size_mb:.2f} MB · Livre: {free_gb:.2f} GB. A gravação será encerrada ao atingir 256 MB livres.")
+                        else:
+                            detail_label.setStyleSheet("")
+                            detail_label.setText(f"Arquivo WAV: {size_mb:.2f} MB  ·  Espaço livre no disco: {free_gb:.2f} GB")
+                    detail_label.setToolTip(path)
+                else:
+                    detail_label.setText("")
+            if open_folder_button is not None:
+                open_folder_button.setEnabled(recording)
+                open_folder_button.setVisible(recording)
             refs = getattr(self, "_station_card_refs", {}).get(c["id"])
             if refs:
                 lb, meter, toggle, slider, gain_label, stats, details, source_summary = refs
@@ -2330,26 +2468,56 @@ class MainWindow(QMainWindow):
             self.s.save()
             self._refresh_table()
 
-    def _edit_dest(self, row=None, tab_index=None):
-        r = self._sel_row() if row is None else row
+    def _settings_save_error(self):
+        error = getattr(self.s, "last_error", None)
+        return f"As configurações não foram gravadas no disco.\n\nDetalhes: {error}" if error else "As configurações não foram gravadas no disco. Verifique a permissão da pasta de dados do MGA Encoder."
+
+    def _edit_dest(self, row=None, tab_index=None, station_id=None):
+        if station_id is not None:
+            r = next((i for i, item in enumerate(self._dests()) if item.get("id") == station_id), -1)
+        else:
+            r = self._sel_row() if row is None else row
         if r < 0 or r >= len(self._dests()):
+            QMessageBox.information(self, "Configurar estação", "Selecione uma estação válida no painel.")
             return
-        c = self._dests()[r]
-        d = self.engine.dests.get(c["id"])
+        original = copy.deepcopy(self._dests()[r])
+        target_id = original.get("id")
+        d = self.engine.dests.get(target_id)
         running = bool(d and d.running)
-        dlg = DestDialog(c, running=running, parent=self)
+        dlg = DestDialog(original, running=running, parent=self)
         if tab_index is not None:
             tabs = dlg.findChild(QTabWidget)
             if tabs is not None:
                 tabs.setCurrentIndex(tab_index)
         if dlg.exec():
             new = dlg.result_cfg()
-            new["peak"] = c.get("peak", 0)
-            self._dests()[r] = new
+            new["id"] = target_id  # a edição nunca cria uma identidade nova
+            new["peak"] = original.get("peak", 0)
+            current_row = next((i for i, item in enumerate(self._dests()) if item.get("id") == target_id), -1)
+            if current_row < 0:
+                QMessageBox.warning(self, "Configurar estação", "Esta estação não está mais cadastrada. Atualize o painel e tente novamente.")
+                return
+
+            # Primeiro aplica a alteração no motor; uma troca de fonte recusada
+            # não deve ficar gravada como se tivesse sido concluída.
             msg = self.engine.apply_dest(new) if running else "Salvo."
+            if running and (msg.startswith("Fonte não alterada") or msg.startswith("Falha ao trocar fonte")):
+                self._dests()[current_row] = original
+                QMessageBox.warning(self, "Configuração não aplicada", msg)
+                self._refresh_table()
+                return
+
+            self._dests()[current_row] = new
+            if not self.s.save():
+                self._dests()[current_row] = original
+                if running:
+                    self.engine.apply_dest(original)
+                QMessageBox.critical(self, "Falha ao salvar estação", self._settings_save_error())
+                self._refresh_table()
+                return
+
             self._log_line(f"[{new['name']}] {msg}")
             self.statusBar().showMessage(msg, 10000)
-            self.s.save()
             self._refresh_table()
 
     def _dup_dest(self):

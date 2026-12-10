@@ -227,8 +227,10 @@ class Settings:
         return Settings._complete(d)
 
     def save(self):
+        """Grava as configurações e informa falhas ao chamador, sem ocultá-las."""
+        tmp = self.path.with_suffix(".tmp")
+        self.last_error = None
         try:
-            tmp = self.path.with_suffix(".tmp")
             cur = dict(self.data)
             for k in SECRET_KEYS:
                 cur[k] = secure.protect(cur.get(k, ""))
@@ -242,8 +244,15 @@ class Settings:
                 "active_profile": self.active_profile,
             }, ensure_ascii=False, indent=2), encoding="utf-8")
             tmp.replace(self.path)
-        except Exception:
-            pass
+            return True
+        except Exception as exc:
+            self.last_error = str(exc)
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            return False
 
     def save_profile(self, name):
         profile = {k: copy.deepcopy(v) for k, v in self.data.items() if k not in NON_PROFILE}
