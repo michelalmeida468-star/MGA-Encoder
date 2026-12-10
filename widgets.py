@@ -503,3 +503,65 @@ class WheelGuard(QObject):
                 QApplication.sendEvent(parent.viewport(), fwd)
             return True
         return False
+
+
+class VerticalLevelMeter(QWidget):
+    """VU de pico estéreo compacto, com duas colunas verticais independentes."""
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.left = self.right = -90.0
+        self.hold = [-90.0, -90.0]
+        self.hold_at = [0.0, 0.0]
+        self.setMinimumSize(42, 150)
+        self.setMaximumWidth(52)
+        self.setToolTip("VU estéreo individual da estação · pico digital dBFS")
+
+    def set_levels(self, left, right):
+        now = time.monotonic()
+        values = [float(left), float(right)]
+        changed = False
+        for i, value in enumerate(values):
+            current = self.left if i == 0 else self.right
+            if value > self.hold[i] or now - self.hold_at[i] > 1.2:
+                self.hold[i] = value if value > self.hold[i] else max(value, self.hold[i] - 5.0)
+                self.hold_at[i] = now
+            if abs(value - current) > 0.25:
+                changed = True
+        self.left, self.right = values
+        if changed:
+            self.update()
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = self.rect().adjusted(2, 2, -2, -2)
+        p.setPen(Qt.NoPen)
+        p.setBrush(QColor(35, 40, 50, 35))
+        p.drawRoundedRect(QRectF(r), 5, 5)
+        top, bottom = r.top() + 17, r.bottom() - 17
+        bar_h = max(20.0, bottom - top)
+        gap, bar_w = 5.0, max(8.0, (r.width() - 13.0) / 2.0)
+        x0 = r.left() + (r.width() - (bar_w * 2 + gap)) / 2.0
+        font = QFont(self.font()); font.setPointSize(max(7, font.pointSize() - 1)); font.setBold(True)
+        p.setFont(font)
+        p.setPen(self.palette().windowText().color())
+        p.drawText(QRectF(r.left(), r.top(), r.width(), 13), Qt.AlignCenter, "VU · dBFS")
+        for i, (name, value) in enumerate((("L", self.left), ("R", self.right))):
+            x = x0 + i * (bar_w + gap)
+            p.setPen(Qt.NoPen); p.setBrush(QColor(100, 108, 120, 55))
+            p.drawRoundedRect(QRectF(x, top, bar_w, bar_h), 3, 3)
+            frac = max(0.0, min(1.0, (value + 60.0) / 60.0))
+            filled = bar_h * frac
+            if filled > 0:
+                y = bottom - filled
+                p.save(); p.setClipRect(QRectF(x, y, bar_w, filled))
+                p.setBrush(QColor("#20c56a")); p.drawRect(QRectF(x, bottom - bar_h * 0.80, bar_w, bar_h * 0.80))
+                p.setBrush(QColor("#f0c43a")); p.drawRect(QRectF(x, bottom - bar_h * 0.90, bar_w, bar_h * 0.10))
+                p.setBrush(QColor("#e34b4b")); p.drawRect(QRectF(x, top, bar_w, bar_h * 0.10))
+                p.restore()
+            hold_y = bottom - bar_h * max(0.0, min(1.0, (self.hold[i] + 60.0) / 60.0))
+            if self.hold[i] > -59.5:
+                p.setPen(QPen(QColor("#ffffff"), 2)); p.drawLine(QPointF(x - 1, hold_y), QPointF(x + bar_w + 1, hold_y))
+            p.setPen(self.palette().windowText().color())
+            p.drawText(QRectF(x - 2, bottom + 2, bar_w + 4, 13), Qt.AlignCenter, name)
+        p.end()

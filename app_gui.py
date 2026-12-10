@@ -24,7 +24,7 @@ import dsp
 import rds
 import themes
 from version import AUTHOR, __version__
-from widgets import Fader, LevelMeter, WheelGuard
+from widgets import Fader, LevelMeter, VerticalLevelMeter, WheelGuard
 import vstchain
 from engine import list_input_devices, list_output_devices, loopback_available, recover_interrupted_recordings, diagnose_recording_history
 from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
@@ -71,14 +71,18 @@ def validate_dest(c):
 
 # =============================================================================== diálogo de transmissão
 class DestDialog(QDialog):
-    def __init__(self, cfg, running=False, parent=None, engine=None, on_gain_changed=None):
+    def __init__(self, cfg, running=False, parent=None, engine=None, on_gain_changed=None, on_source_preview=None):
         super().__init__(parent)
         self.setWindowTitle(f"Estação — {cfg.get('name', 'MGA Encoder 4.0')}")
         self.resize(820, 700)
         self.setMinimumSize(700, 580)
         self.cfg = dict(cfg)
+        self._initial_cfg = copy.deepcopy(cfg)
         self.engine = engine
         self.on_gain_changed = on_gain_changed
+        self.on_source_preview = on_source_preview
+        self._previewed_source = False
+        self._dialog_closing = False
         self._original_gain = float(cfg.get("output_gain_db", 0.0) or 0.0)
         self._gain_changed = False
         self._loading = True
@@ -93,7 +97,9 @@ class DestDialog(QDialog):
             QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
                 border: 2px solid #4388d8; border-radius: 5px; }
             QComboBox QAbstractItemView::item:selected { background: #245da8; color: white; }
-            QPushButton:hover { border: 1px solid #4388d8; }
+            QPushButton:hover { border: 1px solid #4388d8; background: rgba(67,136,216,0.10); }
+            QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QLineEdit:hover { border: 1px solid #4388d8; }
+            QCheckBox::indicator:checked { background: #245da8; border: 1px solid #4388d8; }
         """)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 12)
@@ -109,7 +115,6 @@ class DestDialog(QDialog):
         tabs = QTabWidget()
         tabs.setDocumentMode(True)
         tabs.setMovable(False)
-        lay.addWidget(tabs, 1)
 
         def add_scroll_tab(widget, title):
             scroll = QScrollArea()
@@ -122,10 +127,18 @@ class DestDialog(QDialog):
         add_scroll_tab(self._monitor_tab(), "Monitoramento")
         add_scroll_tab(self._server_tab(), "Servidor")
         add_scroll_tab(self._quality_tab(), "Qualidade")
+        add_scroll_tab(self._station_processing_tab(), "Processamento")
         add_scroll_tab(self._station_source_tab(), "Fonte de áudio")
         add_scroll_tab(self._station_meta_alert_tab(), "Metadados e alertas")
         self.tabs = tabs
         tabs.currentChanged.connect(self._tab_selection_effect)
+        # VU e fader ficam fora das abas: permanecem visíveis enquanto o usuário
+        # navega por qualquer configuração desta estação.
+        content_row = QHBoxLayout()
+        content_row.setSpacing(10)
+        content_row.addWidget(tabs, 1)
+        content_row.addWidget(self._station_controls_panel(), 0)
+        lay.addLayout(content_row, 1)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self._cancel)
@@ -174,27 +187,33 @@ class DestDialog(QDialog):
         self.monitor_health.setWordWrap(True)
         info.addWidget(self.monitor_health)
         info.addSpacing(10)
-        self.monitor_meter = LevelMeter(station_style=True)
-        self.monitor_meter.setMinimumHeight(78)
-        self.monitor_meter.setMaximumHeight(90)
-        info.addWidget(self.monitor_meter)
         info.addStretch(1)
         root.addLayout(info, 1)
+        root.addStretch(1)
+        return w
 
+    def _station_controls_panel(self):
+        panel = QWidget()
+        panel.setMinimumWidth(104)
+        panel.setMaximumWidth(116)
+        row = QHBoxLayout(panel)
+        row.setContentsMargins(5, 8, 5, 8)
+        row.setSpacing(6)
         fader_col = QVBoxLayout()
-        fader_title = QLabel("NÍVEL DE TRANSMISSÃO")
+        fader_col.setSpacing(5)
+        fader_title = QLabel("SAÍDA")
         fader_title.setAlignment(Qt.AlignCenter)
-        fader_title.setStyleSheet("font-weight:800;font-size:11px;letter-spacing:0.5px;")
+        fader_title.setStyleSheet("font-weight:800;font-size:10px;letter-spacing:0.3px;")
         fader_col.addWidget(fader_title)
         self.station_gain_value = QLabel(f"{self._original_gain:+.1f} dB")
         self.station_gain_value.setAlignment(Qt.AlignCenter)
-        self.station_gain_value.setStyleSheet("font-size:20px;font-weight:800;color:#4388d8;")
+        self.station_gain_value.setStyleSheet("font-size:12px;font-weight:800;color:#4388d8;")
         fader_col.addWidget(self.station_gain_value)
         self.station_gain_slider = QSlider(Qt.Vertical)
         self.station_gain_slider.setRange(-240, 120)
         self.station_gain_slider.setValue(int(self._original_gain * 10))
-        self.station_gain_slider.setMinimumHeight(250)
-        self.station_gain_slider.setFixedWidth(52)
+        self.station_gain_slider.setMinimumHeight(150)
+        self.station_gain_slider.setFixedWidth(24)
         self.station_gain_slider.setTickPosition(QSlider.TicksBothSides)
         self.station_gain_slider.setTickInterval(60)
         self.station_gain_slider.setToolTip("Ajusta somente o nível enviado por esta estação. Faixa: -24 a +12 dB.")
@@ -202,11 +221,14 @@ class DestDialog(QDialog):
         self.station_gain_slider.sliderReleased.connect(self._gain_slider_released)
         fader_col.addWidget(self.station_gain_slider, 1, Qt.AlignHCenter)
         self.station_gain_zero = QPushButton("0 dB")
+        self.station_gain_zero.setFixedHeight(24)
         self.station_gain_zero.clicked.connect(lambda: self.station_gain_slider.setValue(0))
         fader_col.addWidget(self.station_gain_zero)
-        fader_col.addStretch(1)
-        root.addLayout(fader_col)
-        return w
+        row.addLayout(fader_col, 1)
+        self.monitor_meter = VerticalLevelMeter()
+        self.monitor_meter.setFixedWidth(46)
+        row.addWidget(self.monitor_meter, 0, Qt.AlignRight | Qt.AlignVCenter)
+        return panel
 
     def _gain_slider_changed(self, value):
         if self._loading:
@@ -226,6 +248,14 @@ class DestDialog(QDialog):
         self.reject()
 
     def reject(self):
+        self._dialog_closing = True
+        # Ao cancelar, restaura a fonte anterior ou encerra a pré-escuta da estação ainda não salva.
+        if getattr(self, "_previewed_source", False) and self.on_source_preview:
+            try:
+                self.on_source_preview(copy.deepcopy(self._initial_cfg), True)
+            except Exception:
+                pass
+            self._previewed_source = False
         # Também desfaz o fader se o usuário fechar a janela pelo X.
         if getattr(self, "_gain_changed", False) and self.on_gain_changed:
             self.on_gain_changed(self.cfg.get("id"), self._original_gain, True)
@@ -236,8 +266,8 @@ class DestDialog(QDialog):
         if not self.engine:
             return
         d = self.engine.dests.get(self.cfg.get("id"))
-        if not d or not d.running:
-            self.monitor_state.setText("● PARADA")
+        if not d:
+            self.monitor_state.setText("● SEM FONTE")
             self.monitor_state.setStyleSheet("font-size:18px;font-weight:800;color:#8b929c;")
             self.monitor_listeners.setText("Ouvintes agora: —")
             self.monitor_listener_peak.setText(f"Pico de ouvintes: {int(self.cfg.get('peak', 0) or 0)}")
@@ -245,15 +275,17 @@ class DestDialog(QDialog):
             self.monitor_input_peak.setText("Pico de entrada: L — dBFS · R — dBFS")
             self.monitor_uptime.setText("Tempo conectado: —")
             self.monitor_sent.setText("Dados enviados: —")
-            self.monitor_health.setText("Saúde do áudio: —")
-            self.monitor_meter.set_levels(-90, -90, -90, -90)
+            self.monitor_health.setText("Saúde do áudio: aguardando seleção da fonte")
+            self.monitor_meter.set_levels(-90, -90)
+            active = False
         else:
             live = bool(d.connected)
-            state = "NO AR" if live else "CONECTANDO"
-            color = "#20a464" if live else "#d18a22"
+            has_source = bool(getattr(d, "_station_cap", None))
+            state = "NO AR" if d.running and live else ("CONECTANDO" if d.running else ("MONITORANDO FONTE" if has_source else "FONTE INDISPONÍVEL"))
+            color = "#20a464" if d.running and live else ("#d18a22" if d.running else ("#4388d8" if has_source else "#c34b4b"))
             self.monitor_state.setText(f"● {state}")
             self.monitor_state.setStyleSheet(f"font-size:18px;font-weight:800;color:{color};")
-            listeners = str(d.listeners) if d.listeners is not None else "—"
+            listeners = str(d.listeners) if d.running and d.listeners is not None else "—"
             self.monitor_listeners.setText(f"Ouvintes agora: {listeners}")
             parent_cfg = next((item for item in getattr(self.parent(), "_dests", lambda: [])()
                                if item.get("id") == self.cfg.get("id")), None)
@@ -267,20 +299,12 @@ class DestDialog(QDialog):
             in_left, in_right = d.input_level_dbfs
             self.monitor_peak.setText(f"Pico de saída: L {left:.1f} dBFS · R {right:.1f} dBFS")
             self.monitor_input_peak.setText(f"Pico de entrada: L {in_left:.1f} dBFS · R {in_right:.1f} dBFS")
-            self.monitor_meter.set_levels(left, right, in_left, in_right)
+            self.monitor_meter.set_levels(left, right)
             elapsed = int(d.connected_seconds())
-            self.monitor_uptime.setText(f"Tempo conectado: {elapsed//3600:02d}:{elapsed%3600//60:02d}:{elapsed%60:02d}")
-            self.monitor_sent.setText(f"Dados enviados: {d.bytes_sent / 1048576:.2f} MB")
+            self.monitor_uptime.setText(f"Tempo conectado: {elapsed//3600:02d}:{elapsed%3600//60:02d}:{elapsed%60:02d}" if d.running else "Tempo conectado: —")
+            self.monitor_sent.setText(f"Dados enviados: {d.bytes_sent / 1048576:.2f} MB" if d.running else "Dados enviados: —")
             self.monitor_health.setText(f"Saúde do áudio: {getattr(d, 'last_audio_health', 'Sem medição')} · Reconexões: {d.reconnects}")
-        try:
-            if d and getattr(d, "station_processor", None):
-                active = bool(d.station_processor.active())
-                if self.cfg.get("audio_source_mode") == "shared":
-                    active = active or bool(self.engine.proc.active())
-            else:
-                active = bool(getattr(self.engine.proc, "_dynamics", None))
-        except Exception:
-            active = False
+            active = bool(getattr(d, "station_processor", None) and d.station_processor.active())
         self.monitor_processing.setText("● Processamento ativo" if active else "○ Processamento inativo")
         self.monitor_processing.setStyleSheet(
             "font-weight:700;padding:7px 9px;border-radius:6px;"
@@ -322,6 +346,32 @@ class DestDialog(QDialog):
             f.addRow(label, wd) if label else f.addRow(wd)
         return w
 
+    def _station_processing_tab(self):
+        w = QWidget()
+        f = QFormLayout(w)
+        self.chk_station_dsp = QCheckBox("Ativar processamento exclusivo desta estação")
+        self.cb_station_dsp_preset = QComboBox()
+        for name in dsp.PRESETS:
+            self.cb_station_dsp_preset.addItem(name, name)
+        self.lb_station_dsp_description = QLabel("")
+        self.lb_station_dsp_description.setWordWrap(True)
+        self.lb_station_dsp_description.setObjectName("hint")
+        self.chk_station_dsp.toggled.connect(self.cb_station_dsp_preset.setEnabled)
+        self.cb_station_dsp_preset.currentIndexChanged.connect(self._station_dsp_preset_changed)
+        f.addRow(self.chk_station_dsp)
+        f.addRow("Perfil de processamento:", self.cb_station_dsp_preset)
+        f.addRow(self.lb_station_dsp_description)
+        note = QLabel("Cada estação processa somente o áudio de sua própria fonte, com estado de dinâmica, preset e limitador independentes. Alterar o perfil de uma estação não modifica as demais.")
+        note.setWordWrap(True); note.setObjectName("hint")
+        f.addRow(note)
+        return w
+
+    def _station_dsp_preset_changed(self, *_):
+        if not hasattr(self, "cb_station_dsp_preset"):
+            return
+        description = dsp.PRESETS.get(self.cb_station_dsp_preset.currentData(), ("", {}))[0]
+        self.lb_station_dsp_description.setText(description)
+
     def _station_source_tab(self):
         w = QWidget()
         f = QFormLayout(w)
@@ -336,11 +386,14 @@ class DestDialog(QDialog):
             self.cb_audio_output.addItem(label, label)
         self.lb_source_note = QLabel(
             "Escolha uma entrada física (microfone, mesa ou linha) ou a saída do computador "
-            "(alto-falantes/fones). Cada estação captura sua própria fonte, sem compartilhar a entrada de outra estação."
+            "(alto-falantes/fones). Ao selecionar o dispositivo, a captura e a modulação desta estação começam imediatamente, "
+            "mesmo antes de colocar a transmissão no ar. Cada estação mantém sua própria fonte."
         )
         self.lb_source_note.setWordWrap(True)
         self.lb_source_note.setObjectName("hint")
         self.cb_audio_source.currentIndexChanged.connect(self._source_rows)
+        self.cb_audio_input.currentIndexChanged.connect(self._schedule_source_preview)
+        self.cb_audio_output.currentIndexChanged.connect(self._schedule_source_preview)
         f.addRow("Tipo de fonte:", self.cb_audio_source)
         f.addRow("Entrada disponível:", self.cb_audio_input)
         f.addRow("Alto-falante / saída:", self.cb_audio_output)
@@ -354,6 +407,28 @@ class DestDialog(QDialog):
         mode = self.cb_audio_source.currentData()
         self.cb_audio_input.setEnabled(mode == "input")
         self.cb_audio_output.setEnabled(mode == "output")
+        self._schedule_source_preview()
+
+    def _schedule_source_preview(self, *_):
+        if self._loading or self._dialog_closing or not self.on_source_preview:
+            return
+        QTimer.singleShot(180, self._preview_source_now)
+
+    def _preview_source_now(self):
+        if self._loading or self._dialog_closing or not self.on_source_preview:
+            return
+        cfg = self.result_cfg()
+        selected = cfg.get("audio_input_device") if cfg.get("audio_source_mode") == "input" else cfg.get("audio_output_device")
+        if not selected:
+            return
+        try:
+            message = self.on_source_preview(cfg, False)
+            self._previewed_source = True
+            self.lb_source_note.setText("● " + str(message or "Fonte individual ativa; modulação em andamento."))
+            self.lb_source_note.setStyleSheet("color:#20a464;font-weight:700;padding:6px;")
+        except Exception as exc:
+            self.lb_source_note.setText("Não foi possível iniciar a fonte: " + str(exc))
+            self.lb_source_note.setStyleSheet("color:#d34b4b;font-weight:700;padding:6px;")
 
     def _station_meta_alert_tab(self):
         w = QWidget()
@@ -523,6 +598,11 @@ class DestDialog(QDialog):
         self.e_station_tg_token.setText(c.get("station_tg_token", "")); self.e_station_tg_chat.setText(c.get("station_tg_chat", ""))
         self.station_gain_slider.setValue(int(float(c.get("output_gain_db", 0.0) or 0.0) * 10))
         self.station_gain_value.setText(f"{self.station_gain_slider.value() / 10.0:+.1f} dB")
+        self.chk_station_dsp.setChecked(bool(c.get("station_dsp_enabled", True)))
+        dsp_index = self.cb_station_dsp_preset.findData(c.get("station_dsp_preset", "MGA | Equilíbrio"))
+        self.cb_station_dsp_preset.setCurrentIndex(max(0, dsp_index))
+        self.cb_station_dsp_preset.setEnabled(self.chk_station_dsp.isChecked())
+        self._station_dsp_preset_changed()
         self._format_compat()
 
     def result_cfg(self):
@@ -537,6 +617,8 @@ class DestDialog(QDialog):
                  bitrate=self.cb_bitrate.currentData(), samplerate=self.cb_sr.currentData(),
                  channels=self.cb_ch.currentData(),
                  output_gain_db=self.station_gain_slider.value() / 10.0,
+                 station_dsp_enabled=self.chk_station_dsp.isChecked(),
+                 station_dsp_preset=self.cb_station_dsp_preset.currentData(),
                  audio_source_mode=self.cb_audio_source.currentData(),
                  audio_input_device=self.cb_audio_input.currentData() or "",
                  audio_output_device=self.cb_audio_output.currentData() or "",
@@ -574,6 +656,7 @@ class DestDialog(QDialog):
             QMessageBox.warning(self, "Transmissão", "Shoutcast aceita apenas MP3 e AAC. "
                                                      "Escolha outro formato ou use Icecast.")
             return
+        self._dialog_closing = True
         self.accept()
 
 
@@ -610,6 +693,7 @@ class MainWindow(QMainWindow):
         self._refresh_table()
         self._apply_dsp()
         self._apply_output_gain()
+        self._start_station_previews()
         if self.cfg.get("auto_start_on_signal"):
             self._apply_source()
         self._restore_geometry()
@@ -2252,7 +2336,7 @@ class MainWindow(QMainWindow):
     def _card_metadata_by_id(self, station_id):
         row = next((i for i, item in enumerate(self._dests()) if item.get("id") == station_id), -1)
         if row >= 0:
-            self._edit_dest(row=row, tab_index=4)
+            self._edit_dest(row=row, tab_index=5)
 
     def _card_record_by_id(self, station_id):
         d = self.engine.dests.get(station_id)
@@ -2468,10 +2552,8 @@ class MainWindow(QMainWindow):
                 try:
                     if d and getattr(d, "station_processor", None):
                         active_processing = bool(d.station_processor.active())
-                        if mode == "shared":
-                            active_processing = active_processing or bool(self.engine.proc.active())
                     else:
-                        active_processing = bool(getattr(self.engine.proc, "_dynamics", None))
+                        active_processing = False
                 except Exception:
                     active_processing = False
                 processing_label.setText("● Processamento ativo" if active_processing else "○ Processamento inativo")
@@ -2481,6 +2563,16 @@ class MainWindow(QMainWindow):
                 )
                 toggle.setText("■ Parar" if running else "▶ Iniciar")
         self._tbl_loading = False
+
+    def _start_station_previews(self):
+        """Inicia a modulação de cada fonte salva, sem colocar a transmissão no ar."""
+        for cfg in list(self._dests()):
+            try:
+                result = self.engine.preview_dest_source(cfg)
+                if result.startswith("Falha") or result.startswith("Fonte não alterada"):
+                    self._log_line(f"[{cfg.get('name', 'Estação')}] Pré-escuta indisponível: {result}")
+            except Exception as exc:
+                self._log_line(f"[{cfg.get('name', 'Estação')}] Pré-escuta indisponível: {exc}")
 
     def _migrate_station_sources(self):
         """Converte fontes compartilhadas antigas para uma seleção própria por estação."""
@@ -2507,18 +2599,44 @@ class MainWindow(QMainWindow):
             return
         cfg["output_gain_db"] = float(gain_db)
         d = self.engine.dests.get(station_id)
-        if d and d.running:
-            updated = dict(cfg)
-            self.engine.apply_dest(updated)
+        if d and getattr(d, "station_processor", None):
+            d.station_processor.set_output_gain_db(float(gain_db))
         if persist:
             self.s.save()
 
+    def _preview_station_source(self, cfg, restore=False):
+        station_id = cfg.get("id")
+        if restore:
+            exists = any(item.get("id") == station_id for item in self._dests())
+            if exists:
+                result = self.engine.apply_dest(cfg)
+                if result.startswith("Falha") or result.startswith("Fonte não alterada"):
+                    raise RuntimeError(result)
+                return "Fonte anterior restaurada."
+            self.engine.remove_dest(station_id)
+            return "Pré-escuta cancelada."
+        result = self.engine.preview_dest_source(cfg)
+        if result.startswith("Falha") or result.startswith("Fonte não alterada"):
+            raise RuntimeError(result)
+        return result
+
     def _add_dest(self):
         dlg = DestDialog(new_destination(self._dests()), parent=self, engine=self.engine,
-                         on_gain_changed=self._station_gain_changed)
+                         on_gain_changed=self._station_gain_changed, on_source_preview=self._preview_station_source)
         if dlg.exec():
-            self._dests().append(dlg.result_cfg())
-            self.s.save()
+            cfg = dlg.result_cfg()
+            self._dests().append(cfg)
+            result = self.engine.apply_dest(cfg)
+            if result.startswith("Falha") or result.startswith("Fonte não alterada"):
+                self._dests().pop()
+                self.engine.remove_dest(cfg.get("id"))
+                QMessageBox.warning(self, "Fonte de áudio", result)
+                return
+            if not self.s.save():
+                self._dests().pop()
+                self.engine.remove_dest(cfg.get("id"))
+                QMessageBox.critical(self, "Falha ao salvar estação", self._settings_save_error())
+                return
             self._refresh_table()
 
     def _settings_save_error(self):
@@ -2538,7 +2656,7 @@ class MainWindow(QMainWindow):
         d = self.engine.dests.get(target_id)
         running = bool(d and d.running)
         dlg = DestDialog(original, running=running, parent=self, engine=self.engine,
-                         on_gain_changed=self._station_gain_changed)
+                         on_gain_changed=self._station_gain_changed, on_source_preview=self._preview_station_source)
         if tab_index is not None:
             tabs = dlg.findChild(QTabWidget)
             if tabs is not None:
@@ -2554,8 +2672,8 @@ class MainWindow(QMainWindow):
 
             # Primeiro aplica a alteração no motor; uma troca de fonte recusada
             # não deve ficar gravada como se tivesse sido concluída.
-            msg = self.engine.apply_dest(new) if running else "Salvo."
-            if running and (msg.startswith("Fonte não alterada") or msg.startswith("Falha ao trocar fonte")):
+            msg = self.engine.apply_dest(new)
+            if msg.startswith("Fonte não alterada") or msg.startswith("Falha ao trocar fonte") or msg.startswith("Falha ao iniciar"):
                 self._dests()[current_row] = original
                 QMessageBox.warning(self, "Configuração não aplicada", msg)
                 self._refresh_table()
@@ -2564,8 +2682,7 @@ class MainWindow(QMainWindow):
             self._dests()[current_row] = new
             if not self.s.save():
                 self._dests()[current_row] = original
-                if running:
-                    self.engine.apply_dest(original)
+                self.engine.apply_dest(original)
                 QMessageBox.critical(self, "Falha ao salvar estação", self._settings_save_error())
                 self._refresh_table()
                 return

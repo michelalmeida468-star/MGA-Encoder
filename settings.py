@@ -53,6 +53,8 @@ DEST_DEFAULTS = {
     "samplerate": 44100,
     "channels": 2,
     "output_gain_db": 0.0,          # fader exclusivo desta transmissão, depois do processamento
+    "station_dsp_enabled": True,
+    "station_dsp_preset": "MGA | Equilíbrio",
     "station_meta_mode": "inherit",
     "station_meta_manual": "",
     "station_meta_file": "",
@@ -213,8 +215,8 @@ class Settings:
     def _complete(d):
         out = copy.deepcopy(DEST_DEFAULTS)
         out.update(d)
-        # Remove os antigos controles de DSP/EQ independentes por estação.
-        for legacy_key in ("station_dsp_preset", "station_dsp_eq", "station_dsp_deesser"):
+        # Mantém somente o perfil DSP independente; equalizador manual por estação foi removido.
+        for legacy_key in ("station_dsp_eq", "station_dsp_deesser"):
             out.pop(legacy_key, None)
         if not out["id"]:
             out["id"] = uuid.uuid4().hex[:8]
