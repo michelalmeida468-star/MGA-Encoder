@@ -381,6 +381,7 @@ class Destination:
         # Medição própria desta transmissão: entrada pré-DSP e saída pós-DSP/ganho/limitador.
         self.input_level_dbfs = [-90.0, -90.0]
         self.level_dbfs = [-90.0, -90.0]
+        self.level_rms_dbfs = [-90.0, -90.0]
         # Saúde de áudio individual: contadores acumulados e silêncio sustentado.
         self.output_clip_samples = 0
         self.input_clip_samples = 0
@@ -443,6 +444,11 @@ class Destination:
             self.level_dbfs = [
                 to_db(float(peak[0])),
                 to_db(float(peak[1] if len(peak) > 1 else peak[0]))
+            ]
+            rms_channels = np.sqrt(np.mean(np.square(out, dtype=np.float64), axis=0))
+            self.level_rms_dbfs = [
+                to_db(float(rms_channels[0])),
+                to_db(float(rms_channels[1] if len(rms_channels) > 1 else rms_channels[0]))
             ]
         if self.silence_active:
             self.last_audio_health = "Silêncio > 5 s"

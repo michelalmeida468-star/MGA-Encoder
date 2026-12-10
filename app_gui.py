@@ -930,16 +930,17 @@ class MainWindow(QMainWindow):
         # atalhos de Dashboard/Configurações no canto superior direito.
         app_header = QHBoxLayout()
         app_header.setContentsMargins(10, 2, 10, 8)
-        brand = QLabel("MGA Encoder")
-        brand.setStyleSheet("font-size:22px;font-weight:650;letter-spacing:0.3px;")
+        brand = QLabel("MGA Encoder 4.0")
+        brand.setStyleSheet("font-size:25px;font-weight:650;letter-spacing:0.2px;color:#f1f3f4;padding:6px 0;")
         app_header.addWidget(brand)
         app_header.addStretch(1)
-        self.nav_stations = QPushButton("Estações")
+        self.nav_stations = QPushButton("▦  Estações")
         self.nav_settings = QPushButton("⚙  Configurações")
         for nav in (self.nav_stations, self.nav_settings):
-            nav.setMinimumHeight(40)
-            nav.setMinimumWidth(142)
+            nav.setMinimumHeight(48)
+            nav.setMinimumWidth(155)
             nav.setCursor(Qt.PointingHandCursor)
+            nav.setStyleSheet("QPushButton{background:#3a3b40;color:#f1f3f4;border:1px solid #45464b;border-radius:9px;padding:7px 16px;font-size:12px;font-weight:650;} QPushButton:hover{background:#484a50;border-color:#62656c;} QPushButton:pressed{background:#303136;}")
             app_header.addWidget(nav)
         v.addLayout(app_header)
 
@@ -957,7 +958,10 @@ class MainWindow(QMainWindow):
         stations_layout.setSpacing(8)
         stations_header = QHBoxLayout()
         add_station_btn = QPushButton("＋  Adicionar estação")
-        add_station_btn.setMinimumHeight(34)
+        add_station_btn.setMinimumHeight(48)
+        add_station_btn.setMinimumWidth(205)
+        add_station_btn.setCursor(Qt.PointingHandCursor)
+        add_station_btn.setStyleSheet("QPushButton{background:#3a3b40;color:#f1f3f4;border:1px solid #45464b;border-radius:9px;padding:7px 16px;font-size:13px;font-weight:650;} QPushButton:hover{background:#484a50;border-color:#62656c;} QPushButton:pressed{background:#303136;}")
         add_station_btn.clicked.connect(self._add_dest)
         stations_header.addWidget(add_station_btn)
         stations_layout.addLayout(stations_header)
@@ -971,6 +975,7 @@ class MainWindow(QMainWindow):
         self.btn_title.clicked.connect(self._send_title)
         np_row.addWidget(self.e_now, 1)
         np_row.addWidget(self.btn_title)
+        np_row.setVisible(False)  # metadados gerais permanecem disponíveis nas configurações, fora do console principal
         stations_layout.addLayout(np_row)
         self.main_tabs.addTab(stations_page, "Estações")
 
@@ -1047,6 +1052,7 @@ class MainWindow(QMainWindow):
 
         v.addWidget(self.main_tabs, 1)
         self.main_tabs.setCurrentIndex(0)
+        self.setStyleSheet(self.styleSheet() + "\nQMainWindow{background:#202124;} QWidget#stationCardsHost{background:transparent;} QLabel{selection-background-color:#3b78c8;} QPushButton{font-size:11px;} QTabBar::tab:selected{background:#245da8;color:white;border:1px solid #4388d8;} ")
 
         self._build_pages()
 
@@ -2182,6 +2188,7 @@ class MainWindow(QMainWindow):
         self._update_table_cells()
 
     def _rebuild_station_cards(self):
+        """Cartões de estação no padrão visual do console de referência."""
         while self.station_cards_layout.count():
             item = self.station_cards_layout.takeAt(0)
             widget = item.widget()
@@ -2194,113 +2201,138 @@ class MainWindow(QMainWindow):
         self._station_record_detail = {}
         self._station_record_open = {}
         self._station_record_stats_cache = {}
+        self._station_visual_refs = {}
 
         for cfg in self._dests():
             station_id = cfg["id"]
             card = QFrame()
             card.setObjectName("stationCard")
-            card.setStyleSheet(
-                "QFrame#stationCard{background:palette(base);border:1px solid palette(mid);border-radius:10px;}"
-                "QFrame#stationCard:hover{border:1px solid #4388d8;background:palette(alternate-base);}"
-                "QLabel#stationMeta{color:palette(mid);font-size:11px;border:0;}"
-                "QLabel#stationState{font-size:10px;font-weight:800;padding:5px 7px;border-radius:6px;background:palette(alternate-base);border:0;}"
-                "QLabel#stationTech{font-size:11px;font-weight:650;border:0;padding:0 4px;}"
-                "QLabel#stationProcessing{font-size:11px;font-weight:700;padding:5px 8px;border-radius:6px;background:palette(alternate-base);border:0;}"
-                "QPushButton#stationAction{min-height:30px;max-height:32px;padding:3px 11px;border-radius:6px;font-size:11px;}"
-            )
+            card.setStyleSheet("""
+                QFrame#stationCard { background:#292a2e; border:1px solid #3b3c40; border-radius:15px; }
+                QFrame#stationCard:hover { border:1px solid #55575d; }
+                QLabel#stationName { color:#f1f3f4; font-size:18px; font-weight:700; border:0; }
+                QLabel#stationMeta { color:#aeb0b5; font-size:11px; border:0; }
+                QLabel#stationTech { color:#d2d4d8; font-size:11px; font-weight:650; border:0; }
+                QLabel#stationState { font-size:11px; font-weight:800; padding:5px 8px; border-radius:7px; background:#34363a; border:0; }
+                QLabel#stationProcessing { color:#aeb0b5; font-size:10px; font-weight:700; border:0; }
+                QLabel#stationMetric { color:#b8bbc1; font-size:11px; border:0; }
+                QLabel#stationDb { color:#e4e6e9; font-size:11px; font-weight:650; border:0; min-width:48px; }
+                QProgressBar#stationVu { background:#17181a; border:0; border-radius:3px; height:13px; text-align:center; }
+                QProgressBar#stationVu::chunk { background:#20cf55; border-radius:3px; }
+                QPushButton#stationAction { background:#3a3b40; color:#e7e8ea; border:1px solid #414348; border-radius:7px; padding:5px 13px; min-height:31px; font-size:11px; }
+                QPushButton#stationAction:hover { background:#484a50; border-color:#686b72; }
+                QPushButton#stationStart { background:#27bd5b; color:white; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }
+                QPushButton#stationStart:hover { background:#35d36b; }
+                QPushButton#stationStop { background:#c94742; color:white; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }
+                QPushButton#stationStart:disabled, QPushButton#stationStop:disabled { background:#55575c; color:#aeb0b5; }
+            """)
             outer = QVBoxLayout(card)
-            outer.setContentsMargins(13, 10, 13, 10)
-            outer.setSpacing(8)
+            outer.setContentsMargins(16, 12, 16, 12)
+            outer.setSpacing(9)
 
-            head = QHBoxLayout()
-            head.setSpacing(10)
-            name = QLabel(cfg.get("name", "Estação"))
-            name.setMinimumWidth(110)
-            name.setMaximumWidth(190)
-            name.setStyleSheet("font-size:16px;font-weight:750;border:0;")
-            head.addWidget(name)
-
-            state = QLabel("● PARADA")
-            state.setObjectName("stationState")
-            state.setMinimumWidth(90)
-            state.setAlignment(Qt.AlignCenter)
+            # Linha principal: estado, nome, parâmetros, processamento e comandos.
+            head = QHBoxLayout(); head.setSpacing(11)
+            state = QLabel("● PARADA"); state.setObjectName("stationState")
+            state.setMinimumWidth(88); state.setAlignment(Qt.AlignCenter)
             head.addWidget(state)
-
-            summary = QLabel(self._fmt_text(cfg))
-            summary.setObjectName("stationTech")
-            summary.setMinimumWidth(145)
-            summary.setToolTip("Formato, bitrate, canais e frequência de amostragem")
+            name = QLabel(cfg.get("name", "Estação")); name.setObjectName("stationName")
+            name.setMinimumWidth(95); name.setMaximumWidth(175)
+            head.addWidget(name)
+            summary = QLabel(self._fmt_text(cfg)); summary.setObjectName("stationTech")
+            summary.setMinimumWidth(125); summary.setToolTip("Formato, bitrate, canais e frequência")
             head.addWidget(summary)
-
-            source_summary = QLabel(self._station_source_text(cfg))
-            source_summary.setObjectName("stationMeta")
-            source_summary.setMinimumWidth(120)
-            source_summary.setMaximumWidth(280)
-            source_summary.setToolTip(self._station_source_text(cfg))
-            head.addWidget(source_summary, 1)
-
-            processing = QLabel("Processamento inativo")
-            processing.setObjectName("stationProcessing")
-            processing.setMinimumWidth(145)
-            processing.setAlignment(Qt.AlignCenter)
+            processing = QLabel("PROCESSAMENTO INATIVO"); processing.setObjectName("stationProcessing")
+            processing.setMinimumWidth(120); processing.setAlignment(Qt.AlignCenter)
             head.addWidget(processing)
+
+            # Indicador resumido de nível no próprio cartão (pico do canal mais alto).
+            mini_vu = QProgressBar(); mini_vu.setObjectName("stationVu")
+            mini_vu.setRange(0, 600); mini_vu.setValue(0); mini_vu.setTextVisible(False)
+            mini_vu.setFixedWidth(145); mini_vu.setFixedHeight(12)
+            mini_vu.setToolTip("Pico de saída desta estação, escala de -60 a 0 dBFS")
+            head.addWidget(mini_vu)
+
+            toggle = QPushButton("▶ Iniciar"); toggle.setObjectName("stationStart")
+            toggle.setMinimumWidth(112)
+            head.addWidget(toggle)
+            metadata = QPushButton("Metadados"); metadata.setObjectName("stationAction")
+            record = QPushButton("● Gravar"); record.setObjectName("stationAction")
+            remove = QPushButton("Remover"); remove.setObjectName("stationAction")
+            expand = QPushButton("⌄"); expand.setObjectName("stationAction")
+            expand.setFixedWidth(42); expand.setToolTip("Expandir/recolher detalhes da estação")
+            for button in (metadata, record, remove, expand): head.addWidget(button)
             outer.addLayout(head)
 
-            actions = QHBoxLayout()
-            actions.setSpacing(7)
-            toggle = QPushButton("▶ Iniciar")
-            metadata = QPushButton("Metadados")
-            record = QPushButton("● Gravar")
-            edit = QPushButton("Abrir estação")
-            duplicate = QPushButton("Duplicar")
-            remove = QPushButton("Remover")
-            for button in (toggle, metadata, record, edit, duplicate, remove):
-                button.setObjectName("stationAction")
-                button.setSizePolicy(QSizePolicy.Minimum, QSizePolicy.Fixed)
-                actions.addWidget(button)
-            actions.addStretch(1)
-            outer.addLayout(actions)
+            # Área expandida com VU estéreo e telemetria exclusivos da estação.
+            details = QWidget(); details.setObjectName("stationDetails")
+            detail_layout = QVBoxLayout(details)
+            detail_layout.setContentsMargins(3, 4, 3, 1); detail_layout.setSpacing(7)
+            source_row = QHBoxLayout()
+            source = QLabel(self._station_source_text(cfg)); source.setObjectName("stationMeta")
+            source.setMinimumWidth(180); source_row.addWidget(source, 1)
+            fmt = QLabel("PICO dBFS                         RMS dBFS"); fmt.setObjectName("stationMeta"); fmt.setAlignment(Qt.AlignRight)
+            source_row.addWidget(fmt)
+            detail_layout.addLayout(source_row)
 
-            record_info = QLabel("")
-            record_info.setObjectName("stationRecordInfo")
-            record_info.setStyleSheet("QLabel#stationRecordInfo{color:#dc4545;font-size:11px;font-weight:600;border:0;padding:2px 4px;}")
-            record_info.setWordWrap(True)
-            record_info.setVisible(False)
-            outer.addWidget(record_info)
+            vu_refs=[]
+            for channel in ("L", "R"):
+                vu_row=QHBoxLayout(); vu_row.setSpacing(8)
+                ch=QLabel(channel); ch.setObjectName("stationMetric"); ch.setFixedWidth(16)
+                bar=QProgressBar(); bar.setObjectName("stationVu"); bar.setRange(0,600); bar.setValue(0); bar.setTextVisible(False); bar.setFixedHeight(14)
+                db=QLabel("−90.0"); db.setObjectName("stationDb"); db.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
+                rms=QLabel("−90.0"); rms.setObjectName("stationDb"); rms.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
+                rms.setStyleSheet("color:#9da1a8;font-size:10px;min-width:48px;")
+                vu_row.addWidget(ch); vu_row.addWidget(bar,1); vu_row.addWidget(db); vu_row.addWidget(rms)
+                detail_layout.addLayout(vu_row); vu_refs.append((bar,db,rms))
+            scale = QLabel("−60                                      −40                 −30                −20                −12          −6       −3       0")
+            scale.setObjectName("stationMeta"); scale.setStyleSheet("color:#8d9096;font-size:10px;")
+            detail_layout.addWidget(scale)
+            metrics = QLabel("00h 00m 00s  ·  Enviados: 0.00 MB  ·  Latência: —  ·  Erros: 0  ·  Reconexões: 0  ·  Ouvintes: — (0 pico)")
+            metrics.setObjectName("stationMetric"); detail_layout.addWidget(metrics)
+            program = QLabel("Programa  ·  Sem metadados  ·  Captura: —")
+            program.setObjectName("stationMetric"); detail_layout.addWidget(program)
+            processing_detail = QLabel("Processamento: inativo")
+            processing_detail.setObjectName("stationMeta"); detail_layout.addWidget(processing_detail)
+            details.setVisible(True)
+            outer.addWidget(details)
 
-            record_detail_row = QWidget()
-            record_detail_layout = QHBoxLayout(record_detail_row)
-            record_detail_layout.setContentsMargins(4, 0, 4, 2)
-            record_detail_layout.setSpacing(8)
-            record_detail = QLabel("")
-            record_detail.setObjectName("stationMeta")
-            record_detail.setWordWrap(True)
-            record_detail_layout.addWidget(record_detail, 1)
-            open_record_folder = QPushButton("Abrir pasta")
-            open_record_folder.setObjectName("stationAction")
-            open_record_folder.setFixedHeight(25)
-            open_record_folder.setToolTip("Abrir no Explorador a pasta onde o WAV está sendo gravado")
-            open_record_folder.setEnabled(False)
-            record_detail_layout.addWidget(open_record_folder)
-            record_detail_row.setVisible(False)
+            record_info = QLabel(""); record_info.setObjectName("stationRecordInfo")
+            record_info.setStyleSheet("QLabel#stationRecordInfo{color:#ef6464;font-size:11px;font-weight:600;border:0;padding:2px 4px;}")
+            record_info.setWordWrap(True); record_info.setVisible(False); outer.addWidget(record_info)
+            record_detail_row = QWidget(); record_detail_layout = QHBoxLayout(record_detail_row)
+            record_detail_layout.setContentsMargins(4,0,4,2); record_detail_layout.setSpacing(8)
+            record_detail = QLabel(""); record_detail.setObjectName("stationMeta"); record_detail.setWordWrap(True)
+            record_detail_layout.addWidget(record_detail,1)
+            open_record_folder = QPushButton("Abrir pasta"); open_record_folder.setObjectName("stationAction")
+            open_record_folder.setFixedHeight(25); open_record_folder.setEnabled(False)
+            record_detail_layout.addWidget(open_record_folder); record_detail_row.setVisible(False)
             outer.addWidget(record_detail_row)
 
             toggle.clicked.connect(lambda checked=False, sid=station_id: self._card_toggle_by_id(sid))
             metadata.clicked.connect(lambda checked=False, sid=station_id: self._card_metadata_by_id(sid))
             record.clicked.connect(lambda checked=False, sid=station_id: self._card_record_by_id(sid))
             open_record_folder.clicked.connect(lambda checked=False, sid=station_id: self._open_recording_folder(sid))
-            edit.clicked.connect(lambda checked=False, sid=station_id: self._card_edit_by_id(sid))
-            duplicate.clicked.connect(lambda checked=False, sid=station_id: self._card_duplicate_by_id(sid))
             remove.clicked.connect(lambda checked=False, sid=station_id: self._card_remove_by_id(sid))
+            expand.clicked.connect(lambda checked=False, sid=station_id: self._toggle_station_details(sid))
 
             self.station_cards_layout.addWidget(card)
-            self._station_card_refs[station_id] = (state, toggle, source_summary, processing, summary)
+            self._station_card_refs[station_id] = (state, toggle, source, processing, summary)
+            self._station_expand_refs[station_id] = (details, expand)
+            self._station_visual_refs[station_id] = {"mini":mini_vu,"vu":vu_refs,"metrics":metrics,"program":program,"processing":processing_detail}
             self._station_record_buttons[station_id] = record
             self._station_record_info[station_id] = record_info
             self._station_record_detail[station_id] = (record_detail_row, record_detail)
             self._station_record_open[station_id] = open_record_folder
-
         self.station_cards_layout.addStretch(1)
+
+    def _toggle_station_details(self, station_id):
+        refs = getattr(self, "_station_expand_refs", {}).get(station_id)
+        if not refs:
+            return
+        details, button = refs
+        visible = not details.isVisible()
+        details.setVisible(visible)
+        button.setText("⌃" if visible else "⌄")
 
     @staticmethod
     def _station_source_text(cfg):
@@ -2562,6 +2594,37 @@ class MainWindow(QMainWindow):
                     + ("color:#20a464;background:rgba(32,164,100,0.12);" if active_processing else "color:palette(mid);background:palette(alternate-base);")
                 )
                 toggle.setText("■ Parar" if running else "▶ Iniciar")
+                toggle.setObjectName("stationStop" if running else "stationStart")
+                toggle.style().unpolish(toggle); toggle.style().polish(toggle)
+                visual = getattr(self, "_station_visual_refs", {}).get(c["id"])
+                if visual:
+                    levels = list(getattr(d, "level_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
+                    rms_levels = list(getattr(d, "level_rms_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
+                    for value, rms_value, (bar, db_label, rms_label) in zip(levels[:2], rms_levels[:2], visual["vu"]):
+                        db = max(-60.0, min(0.0, float(value)))
+                        bar.setValue(int((db + 60.0) * 10))
+                        db_label.setText(f"{float(value):.1f}")
+                        rms_label.setText(f"{float(rms_value):.1f}")
+                        if db >= -6:
+                            bar.setStyleSheet("QProgressBar#stationVu::chunk{background:#e9b323;border-radius:3px;}")
+                        elif db >= -1:
+                            bar.setStyleSheet("QProgressBar#stationVu::chunk{background:#e34b43;border-radius:3px;}")
+                        else:
+                            bar.setStyleSheet("QProgressBar#stationVu::chunk{background:#20cf55;border-radius:3px;}")
+                    peak = max(levels) if levels else -90.0
+                    visual["mini"].setValue(int((max(-60.0,min(0.0,peak))+60.0)*10))
+                    elapsed = int(d.connected_seconds()) if d else 0
+                    listeners = d.listeners if d and d.running and d.listeners is not None else "—"
+                    peak_listeners = max(int(c.get("peak",0) or 0), int(d.server_peak or 0) if d else 0)
+                    sent = (d.bytes_sent / 1048576.0) if d else 0.0
+                    latency = getattr(d, "latency_ms", None) if d else None
+                    latency_text = f"{latency:.0f} ms" if isinstance(latency,(int,float)) else "—"
+                    errors = int(getattr(d,"attempts",0) or 0) if d else 0
+                    reconnects = int(getattr(d,"reconnects",0) or 0) if d else 0
+                    visual["metrics"].setText(f"{elapsed//3600:02d}h {elapsed%3600//60:02d}m {elapsed%60:02d}s  ·  Enviados: {sent:.2f} MB  ·  Latência: {latency_text}  ·  Erros/tentativas: {errors}  ·  Reconexões: {reconnects}  ·  Ouvintes: {listeners} ({peak_listeners} pico)")
+                    now_title = self.engine.station_now_playing.get(c["id"]) or self.engine.now_playing or c.get("station_title") or "Sem metadados"
+                    visual["program"].setText(f"Programa  ·  {now_title}  ·  Fonte: {self._station_source_text(c)}")
+                    visual["processing"].setText("● Processamento ativo" if active_processing else "○ Processamento inativo")
         self._tbl_loading = False
 
     def _start_station_previews(self):

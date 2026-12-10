@@ -5,9 +5,9 @@ DEFAULT_THEME = "Escuro (padrão)"
 
 # window = fundo; base = campos de texto/listas; card = painel de estatísticas; hint = texto secundário
 THEMES = {
-    "Escuro (padrão)": dict(window="#1e222c", base="#161921", text="#e6e9f0", button="#2d3342", highlight="#2b69e0",
-                            hl_text="#ffffff", card="#1e2430", hint="#8ea0b8", border="#3a4152", meter_bg="#262a34",
-                            big="#ffffff", good="#2ecc71", warn="#f39c12", bad="#e74c3c", muted="#95a5a6"),
+    "Escuro (padrão)": dict(window="#202124", base="#202124", text="#e8eaed", button="#3a3b40", highlight="#4388d8",
+                            hl_text="#ffffff", card="#292a2e", hint="#aeb0b5", border="#3b3c40", meter_bg="#17181a",
+                            big="#ffffff", good="#27c65b", warn="#f0b323", bad="#e34b43", muted="#9da0a6"),
     "Claro": dict(window="#f1f4f9", base="#ffffff", text="#1d2433", button="#e1e7f0", highlight="#2563eb",
                   hl_text="#ffffff", card="#ffffff", hint="#5b6b84", border="#c4cddb", meter_bg="#d9dfe9",
                   big="#0f172a", good="#15803d", warn="#b45309", bad="#c0392b", muted="#6b7280"),
