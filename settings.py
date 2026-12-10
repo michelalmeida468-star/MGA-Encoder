@@ -109,7 +109,7 @@ DEFAULTS = {
     "light_mode": None,            # None = automático (liga em computadores com 2 núcleos ou menos)
     "connect_on_open": False,
     "now_playing": "",
-    "theme": "Escuro (padrão)",
+    "theme": "MGA Studio",
     "window_geometry": "",
     # RDS / título da música
     "rds_mode": "manual",          # manual | file | url

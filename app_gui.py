@@ -10,9 +10,9 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QByteArray, QRect, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QByteArray, QRect, Qt, QTimer, QUrl, QThread, Signal
 from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
-                           QPainter, QPixmap, QPen, QPalette)
+                           QPainter, QPixmap, QPen, QPalette, QImage)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox as _QtCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFileDialog, QColorDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
@@ -95,6 +95,20 @@ def _ffmpeg_can_encode_aac_profile(ffmpeg, profile, bitrate, samplerate, channel
         return False
 
 
+class EncoderProbeThread(QThread):
+    """Consulta suporte do FFmpeg fora da thread gráfica."""
+    result_ready = Signal(str, bool)
+
+    def __init__(self, ffmpeg_path):
+        super().__init__()
+        self.ffmpeg_path = str(ffmpeg_path or "")
+
+    def run(self):
+        available = _ffmpeg_has_encoder(self.ffmpeg_path, "libfdk_aac")
+        self.result_ready.emit(self.ffmpeg_path, bool(available))
+
+
+
 SERVER_TYPES = [("Icecast 2 (2.4 ou superior)", "icecast"), ("Shoutcast v1", "shoutcast1"),
                 ("Shoutcast v2", "shoutcast2")]
 SERVER_SHORT = {"icecast": "Icecast", "shoutcast1": "Shoutcast v1", "shoutcast2": "Shoutcast v2"}
@@ -104,6 +118,8 @@ BITRATES = [16, 20, 24, 32, 40, 48, 56, 64, 72, 80, 96, 128, 160, 192, 256, 320]
 SAMPLERATES = [22050, 32000, 44100, 48000]
 
 _AUDIO_DEVICE_CACHE = {"input": None, "output": None}
+_AAC_ENCODER_CACHE = {}
+_ENCODER_PROBE_THREADS = []
 
 def resource(name):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -518,6 +534,31 @@ class DestDialog(QDialog):
         self.btn_station_meta_browse.setVisible(mode in ("file", "xml_file"))
         self.sp_station_meta_interval.setEnabled(source)
 
+    def _start_aac_encoder_probe(self, ffmpeg_path):
+        if not ffmpeg_path:
+            _AAC_ENCODER_CACHE[ffmpeg_path] = False
+            note = getattr(self, "_aac_probe_note", None)
+            if note is not None:
+                note.setText("FFmpeg não foi localizado. AAC-LC depende do FFmpeg padrão; HE-AAC exige uma compilação com libfdk_aac.")
+            return
+        worker = EncoderProbeThread(ffmpeg_path)
+        self._aac_probe_thread = worker
+        _ENCODER_PROBE_THREADS.append(worker)
+        worker.result_ready.connect(self._aac_encoder_probe_finished)
+        worker.finished.connect(lambda w=worker: _ENCODER_PROBE_THREADS.remove(w) if w in _ENCODER_PROBE_THREADS else None)
+        worker.start()
+
+    def _aac_encoder_probe_finished(self, ffmpeg_path, available):
+        _AAC_ENCODER_CACHE[ffmpeg_path] = bool(available)
+        note = getattr(self, "_aac_probe_note", None)
+        if note is not None:
+            if available:
+                note.setText("✓ Encoder HE-AAC detectado. AAC-LC, HE-AAC e HE-AAC v2 podem ser selecionados conforme a compatibilidade do servidor.")
+                note.setStyleSheet("color:#16a879;font-weight:700;")
+            else:
+                note.setText("HE-AAC e HE-AAC v2 exigem FFmpeg 64-bit com libfdk_aac. AAC-LC usa o FFmpeg padrão.")
+                note.setStyleSheet("")
+
     def _quality_tab(self):
         w = QWidget()
         f = QFormLayout(w)
@@ -529,8 +570,15 @@ class DestDialog(QDialog):
         self.cb_format = QComboBox()
         for t, d in FORMATS:
             self.cb_format.addItem(t, d)
-        aacplus_ffmpeg = getattr(self.engine, "ffmpeg_aacplus", "") or getattr(self.engine, "ffmpeg", None)
-        aacplus_available = _ffmpeg_has_encoder(aacplus_ffmpeg, "libfdk_aac")
+        aacplus_ffmpeg = str(getattr(self.engine, "ffmpeg_aacplus", "") or getattr(self.engine, "ffmpeg", None) or "")
+        # Nunca executar ffmpeg -encoders dentro da thread gráfica: esse subprocesso
+        # podia bloquear a abertura de cada janela de estação por vários segundos.
+        aacplus_available = _AAC_ENCODER_CACHE.get(aacplus_ffmpeg)
+        if aacplus_available is None:
+            self._aac_probe_note = QLabel("Verificando suporte a HE-AAC em segundo plano…")
+            self._aac_probe_note.setObjectName("hint")
+            self._aac_probe_note.setWordWrap(True)
+            self._start_aac_encoder_probe(aacplus_ffmpeg)
         self.cb_bitrate = QComboBox()
         for b in BITRATES:
             self.cb_bitrate.addItem(f"{b} kbps", b)
@@ -546,7 +594,9 @@ class DestDialog(QDialog):
         self.cb_sr.activated.connect(self._format_compat)
         f.addRow("Predefinição de qualidade", self.cb_preset)
         f.addRow("Formato", self.cb_format)
-        if not aacplus_available:
+        if aacplus_available is None:
+            f.addRow(self._aac_probe_note)
+        elif not aacplus_available:
             aac_note = QLabel("HE-AAC e HE-AAC v2 ficam disponíveis ao instalar uma compilação 64-bit do FFmpeg com libfdk_aac, como ffmpeg-aacplus.exe ao lado do programa. AAC-LC usa o FFmpeg padrão.")
             aac_note.setObjectName("hint")
             aac_note.setWordWrap(True)
@@ -717,27 +767,41 @@ class DestDialog(QDialog):
 
 
 class WatermarkPage(QWidget):
-    """Fundo da página com o símbolo original do MGA como marca-d'água."""
+    """Fundo do console com o símbolo isolado do MGA, sem o quadrado do ícone."""
     def __init__(self, image_path, parent=None):
         super().__init__(parent)
-        self._watermark = QPixmap(image_path)
+        source = QImage(image_path).convertToFormat(QImage.Format_ARGB32)
+        # Remove o fundo roxo do ícone e conserva somente as ondas azuis,
+        # o núcleo branco e o indicador vermelho. Assim a marca-d'água não
+        # vira um quadrado borrado no meio da tela.
+        for yy in range(source.height()):
+            for xx in range(source.width()):
+                color = source.pixelColor(xx, yy)
+                hue, saturation, value, _ = color.getHsvF()
+                keep_blue = 0.49 <= hue <= 0.63 and saturation > 0.25 and value > 0.35
+                keep_red = (hue <= 0.035 or hue >= 0.955) and saturation > 0.45 and value > 0.35
+                keep_white = saturation < 0.16 and value > 0.82
+                if not (keep_blue or keep_red or keep_white):
+                    color.setAlpha(0)
+                    source.setPixelColor(xx, yy, color)
+        self._watermark = QPixmap.fromImage(source)
         self.setAttribute(Qt.WA_StyledBackground, True)
         self.setAutoFillBackground(False)
 
     def paintEvent(self, event):
-        # O fundo do widget fica transparente; o símbolo é pintado antes dos
-        # cartões filhos, aparecendo apenas nos espaços livres da lista.
         super().paintEvent(event)
         if self._watermark.isNull():
             return
-        side = max(220, min(430, int(min(max(self.width(), 1), max(self.height(), 1)) * 0.55)))
-        pixmap = self._watermark.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
+        side = max(210, min(370, int(min(max(self.width(), 1), max(self.height(), 1)) * 0.40)))
+        mark = self._watermark.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         painter = QPainter(self)
+        painter.setRenderHint(QPainter.Antialiasing, True)
         painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        painter.setOpacity(0.20)
-        x = (self.width() - pixmap.width()) // 2
-        y = max(0, (self.height() - pixmap.height()) // 2)
-        painter.drawPixmap(x, y, pixmap)
+        painter.setOpacity(0.105)
+        x = (self.width() - mark.width()) // 2
+        # Keep the watermark in the open lower half of the console, behind empty space.
+        y = min(max(105, int(self.height() * 0.42)), max(0, self.height() - mark.height() - 12))
+        painter.drawPixmap(x, y, mark)
         painter.end()
 
 
@@ -987,10 +1051,9 @@ class MainWindow(QMainWindow):
         self.station_scroll.setWidgetResizable(True)
         self.station_scroll.setFrameShape(QFrame.NoFrame)
         self.station_scroll.setStyleSheet("QScrollArea{background:transparent;border:0;} QScrollArea>QWidget>QWidget{background:transparent;}")
-        self.station_scroll.setStyleSheet("QScrollArea{background:transparent;border:0;} QScrollArea>QWidget>QWidget{background:transparent;}")
         self.station_scroll.viewport().setAttribute(Qt.WA_TranslucentBackground, True)
         self.station_scroll.viewport().setStyleSheet("background:transparent;")
-        self.station_cards_host = WatermarkPage(resource("icon.png"))
+        self.station_cards_host = QWidget()
         self.station_cards_host.setObjectName("stationCardsHost")
         self.station_cards_layout = QVBoxLayout(self.station_cards_host)
         self.station_cards_layout.setContentsMargins(2, 2, 2, 2)
@@ -1011,28 +1074,47 @@ class MainWindow(QMainWindow):
         # atalhos de Dashboard/Configurações no canto superior direito.
         app_header = QHBoxLayout()
         app_header.setContentsMargins(10, 2, 10, 8)
+        brand_icon = QLabel()
+        brand_icon.setObjectName("brandIcon")
+        brand_icon.setPixmap(QPixmap(resource("icon.png")).scaled(42, 42, Qt.KeepAspectRatio, Qt.SmoothTransformation))
+        brand_icon.setFixedSize(46, 46)
+        app_header.addWidget(brand_icon)
+        brand_box = QVBoxLayout()
+        brand_box.setContentsMargins(0, 0, 0, 0)
+        brand_box.setSpacing(0)
         brand = QLabel("MGA Encoder 4.0")
         brand.setObjectName("appBrand")
-        app_header.addWidget(brand)
+        brand_subtitle = QLabel("BROADCAST  ·  STREAMING  ·  PROCESSAMENTO DE ÁUDIO")
+        brand_subtitle.setObjectName("brandSubtitle")
+        brand_box.addWidget(brand)
+        brand_box.addWidget(brand_subtitle)
+        app_header.addLayout(brand_box)
         app_header.addStretch(1)
         self.nav_themes = QPushButton("◐  Temas")
         self.nav_stations = QPushButton("▦  Estações")
         self.nav_settings = QPushButton("⚙  Configurações")
         for nav in (self.nav_themes, self.nav_stations, self.nav_settings):
+            nav.setCheckable(True)
             nav.setMinimumHeight(44)
             nav.setMinimumWidth(132)
             nav.setCursor(Qt.PointingHandCursor)
             nav.setObjectName("mainNavButton")
             app_header.addWidget(nav)
         v.addLayout(app_header)
+        brand_rule = QFrame()
+        brand_rule.setObjectName("brandRule")
+        brand_rule.setFixedHeight(3)
+        v.addWidget(brand_rule)
 
         self.main_tabs = QTabWidget()
         self.main_tabs.setObjectName("mainNavigation")
         self.main_tabs.setDocumentMode(True)
         self.main_tabs.tabBar().hide()
-        self.nav_themes.clicked.connect(lambda: self.main_tabs.setCurrentIndex(2))
-        self.nav_stations.clicked.connect(lambda: self.main_tabs.setCurrentIndex(0))
-        self.nav_settings.clicked.connect(lambda: self.main_tabs.setCurrentIndex(1))
+        self.nav_themes.clicked.connect(lambda: self._navigate_main(2))
+        self.nav_stations.clicked.connect(lambda: self._navigate_main(0))
+        self.nav_settings.clicked.connect(lambda: self._navigate_main(1))
+        self.main_tabs.currentChanged.connect(self._sync_main_navigation)
+        self._sync_main_navigation(0)
 
         # Estações: lista horizontal de faixas expansíveis, uma por destino.
         stations_page = WatermarkPage(resource("icon.png"))
@@ -1040,14 +1122,28 @@ class MainWindow(QMainWindow):
         stations_layout.setContentsMargins(12, 12, 12, 12)
         stations_layout.setSpacing(8)
         stations_header = QHBoxLayout()
-        add_station_btn = QPushButton("＋  Adicionar estação")
+        section_titles = QVBoxLayout()
+        section_titles.setSpacing(1)
+        section_title = QLabel("CENTRAL DE TRANSMISSÃO")
+        section_title.setObjectName("sectionTitle")
+        section_note = QLabel("Gerencie suas rádios, monitore o áudio e controle cada transmissão individualmente.")
+        section_note.setObjectName("sectionSubtitle")
+        section_note.setWordWrap(True)
+        section_titles.addWidget(section_title)
+        section_titles.addWidget(section_note)
+        stations_header.addLayout(section_titles, 1)
+        add_station_btn = QPushButton("＋  ADICIONAR ESTAÇÃO")
         add_station_btn.setMinimumHeight(48)
         add_station_btn.setMinimumWidth(205)
         add_station_btn.setCursor(Qt.PointingHandCursor)
         add_station_btn.setObjectName("addStationButton")
         add_station_btn.clicked.connect(self._add_dest)
-        stations_header.addWidget(add_station_btn)
+        stations_header.addWidget(add_station_btn, 0, Qt.AlignVCenter)
         stations_layout.addLayout(stations_header)
+        section_rule = QFrame()
+        section_rule.setObjectName("sectionRule")
+        section_rule.setFixedHeight(1)
+        stations_layout.addWidget(section_rule)
         stations_layout.addWidget(self.station_scroll, 1)
         np_panel = QWidget()
         np_row = QHBoxLayout(np_panel)
@@ -2100,6 +2196,15 @@ class MainWindow(QMainWindow):
             self.s.save_profile(self.s.active_profile)
         self.s.save()
 
+    def _navigate_main(self, index):
+        self.main_tabs.setCurrentIndex(index)
+        self._sync_main_navigation(index)
+
+    def _sync_main_navigation(self, index):
+        mapping = {2: self.nav_themes, 0: self.nav_stations, 1: self.nav_settings}
+        for button in (self.nav_themes, self.nav_stations, self.nav_settings):
+            button.setChecked(button is mapping.get(index))
+
     # ================================================================ aparência
     def _theme_chosen(self):
         name = self.cb_theme.currentText()
@@ -2282,6 +2387,25 @@ class MainWindow(QMainWindow):
         self._station_record_stats_cache = {}
         self._station_visual_refs = {}
 
+        if not self._dests():
+            empty = QFrame()
+            empty.setObjectName("emptyState")
+            empty_layout = QVBoxLayout(empty)
+            empty_layout.setContentsMargins(22, 24, 22, 24)
+            empty_layout.setSpacing(7)
+            empty_title = QLabel("Sua central está pronta para transmitir")
+            empty_title.setObjectName("emptyStateTitle")
+            empty_title.setAlignment(Qt.AlignCenter)
+            empty_note = QLabel("Adicione uma estação para configurar a fonte de áudio, o processamento e o servidor de streaming.")
+            empty_note.setObjectName("emptyStateNote")
+            empty_note.setAlignment(Qt.AlignCenter)
+            empty_note.setWordWrap(True)
+            empty_layout.addWidget(empty_title)
+            empty_layout.addWidget(empty_note)
+            self.station_cards_layout.addWidget(empty, 0, Qt.AlignHCenter | Qt.AlignTop)
+            self.station_cards_layout.addStretch(1)
+            return
+
         for cfg in self._dests():
             station_id = cfg["id"]
             card = QFrame()
@@ -2292,7 +2416,7 @@ class MainWindow(QMainWindow):
             accent = station_color.name()
             t = self.theme
             card.setStyleSheet(f"""
-                QFrame#stationCard {{ background:{t['card']}; border:1px solid {t['border']}; border-left:5px solid {accent}; border-radius:12px; }}
+                QFrame#stationCard {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {t['card']},stop:1 {t['base']}); border:1px solid {t['border']}; border-left:5px solid {accent}; border-radius:13px; }}
                 QFrame#stationCard:hover {{ border:1px solid {t['highlight']}; border-left:5px solid {accent}; }}
                 QLabel#stationName {{ color:{t['big']}; font-size:18px; font-weight:700; border:0; }}
                 QLabel#stationMeta {{ color:{t['hint']}; font-size:11px; border:0; }}
@@ -2429,7 +2553,7 @@ class MainWindow(QMainWindow):
         if not refs:
             return
         details, button = refs
-        visible = not details.isVisible()
+        visible = not bool(self._station_expanded_state.get(station_id, not details.isHidden()))
         details.setVisible(visible)
         self._station_expanded_state[station_id] = bool(visible)
         button.setText("⌃" if visible else "⌄")
@@ -2471,8 +2595,19 @@ class MainWindow(QMainWindow):
             accent = color.name()
             t = self.theme
             card.setStyleSheet(
-                f"QFrame#stationCard {{ background:{t['card']}; border:1px solid {t['border']}; border-left:5px solid {accent}; border-radius:12px; }}"
+                f"QFrame#stationCard {{ background:qlineargradient(x1:0,y1:0,x2:1,y2:1,stop:0 {t['card']},stop:1 {t['base']}); border:1px solid {t['border']}; border-left:5px solid {accent}; border-radius:13px; }}"
                 f"QFrame#stationCard:hover {{ border:1px solid {t['highlight']}; border-left:5px solid {accent}; }}"
+                f"QLabel#stationName {{ color:{t['big']}; font-size:18px; font-weight:700; border:0; }}"
+                f"QLabel#stationMeta {{ color:{t['hint']}; font-size:11px; border:0; }}"
+                f"QLabel#stationTech {{ color:{t['text']}; font-size:11px; font-weight:650; border:0; }}"
+                f"QLabel#stationState {{ color:{t['text']}; font-size:11px; font-weight:800; padding:5px 8px; border-radius:7px; background:{t['button']}; border:0; }}"
+                f"QLabel#stationProcessing {{ color:{t['hint']}; font-size:10px; font-weight:700; border:0; }}"
+                f"QLabel#stationMetric {{ color:{t['text']}; border:0; font-size:11px; }}"
+                f"QLabel#stationDb {{ color:{t['big']}; font-size:11px; font-weight:650; border:0; min-width:48px; }}"
+                f"QPushButton#stationAction {{ background:{t['button']}; color:{t['text']}; border:1px solid {t['border']}; border-radius:7px; padding:5px 13px; min-height:31px; font-size:11px; }}"
+                f"QPushButton#stationAction:hover {{ background:{t['highlight']}; color:{t['hl_text']}; }}"
+                f"QPushButton#stationStart {{ background:{t['good']}; color:#FFFFFF; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }}"
+                f"QPushButton#stationStop {{ background:{t['bad']}; color:#FFFFFF; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }}"
             )
         color_button = refs.get("color_button")
         if color_button is not None:
@@ -2494,7 +2629,28 @@ class MainWindow(QMainWindow):
             f"QPushButton#{button.objectName()}{{background:{color};color:#fff;border:2px solid #fff;"
             "border-radius:7px;padding:5px 16px;min-height:34px;font-size:12px;font-weight:800;}"
         )
-        QTimer.singleShot(650, lambda b=button: b.setStyleSheet(""))
+        QTimer.singleShot(650, lambda sid=station_id, running=running: self._restore_station_action_style(sid, running))
+
+    def _restore_station_action_style(self, station_id, running):
+        refs = getattr(self, "_station_card_refs", {}).get(station_id)
+        if not refs:
+            return
+        button = refs[1]
+        t = self.theme
+        current = self.engine.dests.get(station_id)
+        running = bool(current and current.running)
+        if running:
+            button.setObjectName("stationStop")
+            button.setText("■ Parar")
+            color = t["bad"]
+        else:
+            button.setObjectName("stationStart")
+            button.setText("▶ Iniciar")
+            color = t["good"]
+        button.setStyleSheet(
+            f"QPushButton#{button.objectName()}{{background:{color};color:#fff;border:1px solid rgba(255,255,255,35);"
+            "border-radius:7px;padding:5px 16px;min-height:34px;font-size:12px;font-weight:800;}"
+        )
 
     def _card_toggle_by_id(self, station_id):
         cfg = next((item for item in self._dests() if item.get("id") == station_id), None)
