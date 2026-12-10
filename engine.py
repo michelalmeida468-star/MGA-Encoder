@@ -212,6 +212,7 @@ def recover_interrupted_recordings():
 CODEC_ARGS = {
     "mp3": ["-c:a", "libmp3lame", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3"],
     "aac": ["-c:a", "aac", "-f", "adts"],
+    "aacplus": ["-c:a", "libfdk_aac", "-profile:a", "aac_he", "-f", "adts"],
     "vorbis": ["-c:a", "libvorbis", "-f", "ogg"],
     "opus": ["-c:a", "libopus", "-application", "audio", "-f", "ogg"],
 }
@@ -1464,9 +1465,9 @@ class Engine:
                     if woke or time.time() - self._station_meta_poll.get(d.id, 0) >= interval:
                         self._station_meta_poll[d.id] = time.time()
                         try:
-                            sc = {"mode": mode, "file": dc.get("station_meta_file", ""),
+                            sc = {"mode": ("file" if mode == "xml_file" else mode), "file": dc.get("station_meta_file", ""),
                                   "url": dc.get("station_meta_url", ""),
-                                  "format": dc.get("station_meta_format", "auto"),
+                                  "format": ("xml" if mode == "xml_file" else dc.get("station_meta_format", "auto")),
                                   "template": dc.get("station_meta_template", ""),
                                   "separator": dc.get("station_meta_separator", "~"),
                                   "fallback": dc.get("station_meta_fallback", "")}

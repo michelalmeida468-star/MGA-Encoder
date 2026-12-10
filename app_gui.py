@@ -5,6 +5,7 @@ import collections
 import copy
 import csv
 import queue
+import subprocess
 import sys
 import threading
 import time
@@ -24,7 +25,7 @@ import dsp
 import rds
 import themes
 from version import AUTHOR, __version__
-from widgets import Fader, LevelMeter, WheelGuard
+from widgets import Fader, LevelMeter, StationLedMeter, WheelGuard
 import vstchain
 from engine import list_input_devices, list_output_devices, loopback_available, recover_interrupted_recordings, diagnose_recording_history
 from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
@@ -33,8 +34,8 @@ from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup
 SERVER_TYPES = [("Icecast 2 (2.4 ou superior)", "icecast"), ("Shoutcast v1", "shoutcast1"),
                 ("Shoutcast v2", "shoutcast2")]
 SERVER_SHORT = {"icecast": "Icecast", "shoutcast1": "Shoutcast v1", "shoutcast2": "Shoutcast v2"}
-FORMATS = [("MP3", "mp3"), ("AAC", "aac"), ("Ogg Vorbis (só Icecast)", "vorbis"), ("Opus (só Icecast)", "opus")]
-FORMAT_SHORT = {"mp3": "MP3", "aac": "AAC", "vorbis": "Vorbis", "opus": "Opus"}
+FORMATS = [("MP3", "mp3"), ("AAC (AAC-LC)", "aac"), ("AAC+ (HE-AAC)", "aacplus"), ("Ogg Vorbis (só Icecast)", "vorbis"), ("Opus (só Icecast)", "opus")]
+FORMAT_SHORT = {"mp3": "MP3", "aac": "AAC", "aacplus": "AAC+", "vorbis": "Vorbis", "opus": "Opus"}
 BITRATES = [24, 32, 48, 64, 96, 128, 160, 192, 256, 320]
 SAMPLERATES = [22050, 32000, 44100, 48000]
 
@@ -117,6 +118,7 @@ class DestDialog(QDialog):
         tabs.setMovable(False)
         tabs.setUsesScrollButtons(False)
         tabs.tabBar().setExpanding(True)
+        tabs.tabBar().setStyleSheet("QTabBar::tab{padding:6px 5px;font-size:9px;min-width:0;} QTabBar::tab:selected{padding-top:9px;}")
 
         def add_scroll_tab(widget, title):
             scroll = QScrollArea()
@@ -131,7 +133,7 @@ class DestDialog(QDialog):
         add_scroll_tab(self._quality_tab(), "Qualidade")
         add_scroll_tab(self._station_processing_tab(), "Processamento")
         add_scroll_tab(self._station_source_tab(), "Fonte de áudio")
-        add_scroll_tab(self._station_meta_alert_tab(), "Configurações")
+        add_scroll_tab(self._station_meta_alert_tab(), "Metadados")
         self.tabs = tabs
         tabs.currentChanged.connect(self._tab_selection_effect)
         lay.addWidget(tabs, 1)
@@ -144,7 +146,7 @@ class DestDialog(QDialog):
         self._update_rows()
         self.monitor_timer = QTimer(self)
         self.monitor_timer.timeout.connect(self._update_monitor)
-        self.monitor_timer.start(350)
+        self.monitor_timer.start(500)
         self._update_monitor()
 
     def _tab_selection_effect(self, index):
@@ -377,13 +379,22 @@ class DestDialog(QDialog):
         f = QFormLayout(w)
         self.cb_station_meta_mode = QComboBox()
         self.cb_station_meta_mode.addItem("Herdar metadados gerais", "inherit")
-        self.cb_station_meta_mode.addItem("Texto manual exclusivo", "manual")
-        self.cb_station_meta_mode.addItem("Arquivo exclusivo", "file")
-        self.cb_station_meta_mode.addItem("URL exclusiva", "url")
+        self.cb_station_meta_mode.addItem("Texto manual", "manual")
+        self.cb_station_meta_mode.addItem("Arquivo TXT", "file")
+        self.cb_station_meta_mode.addItem("Arquivo XML (Excel)", "xml_file")
+        self.cb_station_meta_mode.addItem("URL", "url")
         self.e_station_title = QLineEdit()
         self.e_station_title.setPlaceholderText("Título manual exclusivo (ou vazio)")
         self.e_station_meta_source = QLineEdit()
         self.e_station_meta_source.setPlaceholderText("Caminho do arquivo ou endereço URL")
+        self.btn_station_meta_browse = QPushButton("Procurar…")
+        self.btn_station_meta_browse.clicked.connect(self._browse_station_metadata)
+        meta_source_row = QWidget()
+        meta_source_layout = QHBoxLayout(meta_source_row)
+        meta_source_layout.setContentsMargins(0, 0, 0, 0)
+        meta_source_layout.addWidget(self.e_station_meta_source, 1)
+        meta_source_layout.addWidget(self.btn_station_meta_browse)
+        self._meta_source_row = meta_source_row
         self.sp_station_meta_interval = QSpinBox(); self.sp_station_meta_interval.setRange(2, 3600); self.sp_station_meta_interval.setSuffix(" s")
         self.sp_station_alert_grace = QSpinBox(); self.sp_station_alert_grace.setRange(5, 3600); self.sp_station_alert_grace.setSuffix(" s")
         self.sp_station_alert_repeat = QSpinBox(); self.sp_station_alert_repeat.setRange(0, 1440); self.sp_station_alert_repeat.setSuffix(" min")
@@ -407,7 +418,7 @@ class DestDialog(QDialog):
         self.e_station_tg_chat = QLineEdit()
         f.addRow("Fonte de metadados:", self.cb_station_meta_mode)
         f.addRow("Texto manual:", self.e_station_title)
-        f.addRow("Arquivo / URL:", self.e_station_meta_source)
+        f.addRow("Arquivo TXT / XML ou URL:", self._meta_source_row)
         f.addRow("Intervalo de leitura:", self.sp_station_meta_interval)
         f.addRow("Alertas:", self.chk_station_alerts)
         f.addRow("Aguardar queda:", self.sp_station_alert_grace)
@@ -424,7 +435,26 @@ class DestDialog(QDialog):
         note = QLabel("Cada estação pode usar notificações próprias. No Windows, as credenciais são protegidas por DPAPI.")
         note.setWordWrap(True); note.setObjectName("hint")
         f.addRow(note)
+        self._meta_form = f
+        self.cb_station_meta_mode.currentIndexChanged.connect(self._update_station_meta_rows)
+        self._update_station_meta_rows()
         return w
+
+    def _browse_station_metadata(self):
+        path, _ = QFileDialog.getOpenFileName(self, "Selecionar fonte de metadados", "",
+                                               "Fontes de metadados (*.txt *.xml *.json);;Todos os arquivos (*.*)")
+        if path:
+            self.e_station_meta_source.setText(path)
+
+    def _update_station_meta_rows(self, *_):
+        mode = self.cb_station_meta_mode.currentData()
+        manual = mode == "manual"
+        source = mode in ("file", "xml_file", "url")
+        self._meta_form.setRowVisible(self.e_station_title, manual)
+        self._meta_form.setRowVisible(self._meta_source_row, source)
+        self._meta_form.setRowVisible(self.sp_station_meta_interval, source)
+        self.btn_station_meta_browse.setVisible(mode in ("file", "xml_file"))
+        self.sp_station_meta_interval.setEnabled(source)
 
     def _quality_tab(self):
         w = QWidget()
@@ -521,7 +551,7 @@ class DestDialog(QDialog):
         self._source_rows()
         self.cb_station_meta_mode.setCurrentIndex(max(0, self.cb_station_meta_mode.findData(c.get("station_meta_mode", "inherit"))))
         self.e_station_title.setText(c.get("station_meta_text", c.get("station_meta_manual", "")))
-        self.e_station_meta_source.setText(c.get("station_meta_file", "") if c.get("station_meta_mode") == "file" else c.get("station_meta_url", ""))
+        self.e_station_meta_source.setText(c.get("station_meta_file", "") if c.get("station_meta_mode") in ("file", "xml_file") else c.get("station_meta_url", ""))
         self.sp_station_meta_interval.setValue(int(c.get("station_meta_interval", 5) or 5))
         self.sp_station_alert_grace.setValue(int(c.get("station_alert_grace_s", 30) or 30))
         self.sp_station_alert_repeat.setValue(int(c.get("station_alert_repeat_min", 30) or 0))
@@ -565,7 +595,8 @@ class DestDialog(QDialog):
                  station_meta_text=(self.e_station_title.text().strip() if self.cb_station_meta_mode.currentData() == "manual" else ""),
                  station_meta_mode=self.cb_station_meta_mode.currentData(),
                  station_meta_manual=self.e_station_title.text().strip(),
-                 station_meta_file=(self.e_station_meta_source.text().strip() if self.cb_station_meta_mode.currentData() == "file" else ""),
+                 station_meta_file=(self.e_station_meta_source.text().strip() if self.cb_station_meta_mode.currentData() in ("file", "xml_file") else ""),
+                 station_meta_format=("xml" if self.cb_station_meta_mode.currentData() == "xml_file" else "auto"),
                  station_meta_url=(self.e_station_meta_source.text().strip() if self.cb_station_meta_mode.currentData() == "url" else ""),
                  station_meta_interval=self.sp_station_meta_interval.value(),
                  station_alert_grace_s=self.sp_station_alert_grace.value(),
@@ -622,9 +653,10 @@ class MainWindow(QMainWindow):
         self._ev_shown = (None, -1)
         self.theme = themes.get(self.cfg.get("theme"))
         self.setWindowTitle(f"MGA Encoder {__version__}")
+        self.resize(1100, 720)
         # Permite redimensionar a janela também na vertical; os painéis internos
         # têm limites próprios para evitar que os controles sejam esmagados.
-        self.setMinimumSize(820, 560)
+        self.setMinimumSize(700, 480)
         self._build_ui()
         self._build_tray()
         self.write_ui()
@@ -708,7 +740,7 @@ class MainWindow(QMainWindow):
         # botões que abrem as janelas de configuração
         sr = QHBoxLayout()
         self._page_buttons = {}
-        for key, text in (("source", "Detecção de sinal"), ("proc", "Processamento"), ("rds", "RDS / Título"),
+        for key, text in (("source", "Detecção de sinal"), ("rds", "RDS / Título"),
                           ("alerts", "Alertas"), ("opts", "Opções"), ("status", "Status"), ("log", "Log")):
             btn = QPushButton(text)
             btn.setMinimumHeight(30)
@@ -977,7 +1009,7 @@ class MainWindow(QMainWindow):
         settings_layout_page.addWidget(profile_group)
         pages_group = QGroupBox("Configuração do sistema")
         pages_layout = QGridLayout(pages_group)
-        page_specs = (("source", "Fonte para início automático"), ("proc", "Processamento"),
+        page_specs = (("source", "Fonte para início automático"),
                       ("rds", "RDS / Metadados"), ("alerts", "Alertas"),
                       ("opts", "Opções"), ("status", "Saúde e histórico"), ("log", "Registro de eventos"))
         for i, (key, label) in enumerate(page_specs):
@@ -2135,21 +2167,21 @@ class MainWindow(QMainWindow):
             state.setMinimumWidth(70); state.setAlignment(Qt.AlignCenter)
             head.addWidget(state)
             name = QLabel(cfg.get("name", "Estação")); name.setObjectName("stationName")
-            name.setMinimumWidth(72); name.setMaximumWidth(140)
+            name.setMinimumWidth(60); name.setMaximumWidth(190); name.setWordWrap(True); name.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             head.addWidget(name)
             summary = QLabel(self._fmt_text(cfg)); summary.setObjectName("stationTech")
-            summary.setMinimumWidth(82); summary.setMaximumWidth(145); summary.setToolTip("Formato, bitrate, canais e frequência")
+            summary.setMinimumWidth(62); summary.setMaximumWidth(170); summary.setWordWrap(True); summary.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); summary.setToolTip("Formato, bitrate, canais e frequência")
             head.addWidget(summary)
             processing = QLabel("PROCESSAMENTO INATIVO"); processing.setObjectName("stationProcessing")
-            processing.setMinimumWidth(88); processing.setMaximumWidth(135); processing.setAlignment(Qt.AlignCenter)
+            processing.setMinimumWidth(68); processing.setMaximumWidth(145); processing.setWordWrap(True); processing.setAlignment(Qt.AlignCenter); processing.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             head.addWidget(processing)
 
             # Indicador resumido de nível no próprio cartão (pico do canal mais alto).
-            mini_vu = QProgressBar(); mini_vu.setObjectName("stationVu")
-            mini_vu.setRange(0, 600); mini_vu.setValue(0); mini_vu.setTextVisible(False)
-            mini_vu.setMinimumWidth(55); mini_vu.setMaximumWidth(125); mini_vu.setFixedHeight(12); mini_vu.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            mini_vu.setToolTip("Pico de saída desta estação, escala de -60 a 0 dBFS")
-            head.addWidget(mini_vu)
+            vu_hint = QLabel("VU ESTÉREO")
+            vu_hint.setObjectName("stationMeta")
+            vu_hint.setAlignment(Qt.AlignCenter)
+            vu_hint.setMinimumWidth(58)
+            head.addWidget(vu_hint)
 
             toggle = QPushButton("▶ Iniciar"); toggle.setObjectName("stationStart")
             toggle.setMinimumWidth(84)
@@ -2167,24 +2199,15 @@ class MainWindow(QMainWindow):
             detail_layout.setContentsMargins(3, 4, 3, 1); detail_layout.setSpacing(7)
             source_row = QHBoxLayout()
             source = QLabel(self._station_source_text(cfg)); source.setObjectName("stationMeta")
-            source.setMinimumWidth(180); source_row.addWidget(source, 1)
-            fmt = QLabel("PICO dBFS                         RMS dBFS"); fmt.setObjectName("stationMeta"); fmt.setAlignment(Qt.AlignRight)
+            source.setMinimumWidth(0); source.setWordWrap(True); source_row.addWidget(source, 1)
+            fmt = QLabel("PICO / RMS · dBFS"); fmt.setObjectName("stationMeta"); fmt.setAlignment(Qt.AlignRight)
             source_row.addWidget(fmt)
             detail_layout.addLayout(source_row)
 
-            vu_refs=[]
-            for channel in ("L", "R"):
-                vu_row=QHBoxLayout(); vu_row.setSpacing(8)
-                ch=QLabel(channel); ch.setObjectName("stationMetric"); ch.setFixedWidth(16)
-                bar=QProgressBar(); bar.setObjectName("stationVu"); bar.setRange(0,600); bar.setValue(0); bar.setTextVisible(False); bar.setFixedHeight(14)
-                db=QLabel("−90.0"); db.setObjectName("stationDb"); db.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
-                rms=QLabel("−90.0"); rms.setObjectName("stationDb"); rms.setAlignment(Qt.AlignRight|Qt.AlignVCenter)
-                rms.setStyleSheet("color:#9da1a8;font-size:10px;min-width:48px;")
-                vu_row.addWidget(ch); vu_row.addWidget(bar,1); vu_row.addWidget(db); vu_row.addWidget(rms)
-                detail_layout.addLayout(vu_row); vu_refs.append((bar,db,rms))
-            scale = QLabel("−60             −40             −30             −20          −12       −6      −3     0 dBFS")
-            scale.setObjectName("stationMeta"); scale.setStyleSheet("color:#8d9096;font-size:10px;")
-            detail_layout.addWidget(scale)
+            station_vu = StationLedMeter()
+            station_vu.setMinimumWidth(0)
+            station_vu.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            detail_layout.addWidget(station_vu)
             # Linha inferior: telemetria à esquerda e fader de saída à direita.
             bottom = QHBoxLayout(); bottom.setSpacing(14)
             telemetry = QWidget(); telemetry_layout = QVBoxLayout(telemetry)
@@ -2197,7 +2220,7 @@ class MainWindow(QMainWindow):
             processing_detail.setObjectName("stationMeta"); telemetry_layout.addWidget(processing_detail)
             bottom.addWidget(telemetry, 1)
 
-            fader_box = QWidget(); fader_box.setMinimumWidth(190); fader_box.setMaximumWidth(280)
+            fader_box = QWidget(); fader_box.setMinimumWidth(170); fader_box.setMaximumWidth(300); fader_box.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             fader_layout = QVBoxLayout(fader_box); fader_layout.setContentsMargins(4, 0, 2, 0); fader_layout.setSpacing(2)
             fader_header = QHBoxLayout()
             fader_title = QLabel("NÍVEL DE SAÍDA"); fader_title.setObjectName("stationMeta")
@@ -2211,12 +2234,21 @@ class MainWindow(QMainWindow):
             station_fader.setSingleStep(1); station_fader.setPageStep(10)
             station_fader.setTickPosition(QSlider.TicksBelow); station_fader.setTickInterval(60)
             station_fader.setToolTip("Nível de saída exclusivo desta estação: −24 a +12 dB. Duplo clique não altera; use o controle para ajustar.")
-            station_fader.setStyleSheet("QSlider::groove:horizontal{height:6px;background:#17181a;border-radius:3px;} QSlider::sub-page:horizontal{background:#4388d8;border-radius:3px;} QSlider::add-page:horizontal{background:#45474c;border-radius:3px;} QSlider::handle:horizontal{background:#e8edf5;border:2px solid #4388d8;width:13px;margin:-5px 0;border-radius:7px;}")
+            station_fader.setStyleSheet("QSlider::groove:horizontal{height:6px;background:#17181a;border-radius:3px;} QSlider::sub-page:horizontal{background:#4388d8;border-radius:3px;} QSlider::add-page:horizontal{background:#45474c;border-radius:3px;} QSlider::handle:horizontal{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #ffffff,stop:.45 #c8ccd4,stop:1 #777e8c);border:2px solid #4388d8;width:18px;margin:-8px 0;border-radius:4px;}")
             station_fader.valueChanged.connect(lambda value, sid=station_id, label=fader_value: self._card_gain_changed(sid, value, label, False))
             station_fader.sliderReleased.connect(lambda sid=station_id, slider=station_fader: self._station_gain_changed(sid, slider.value() / 10.0, True))
             fader_layout.addWidget(station_fader)
-            fader_scale = QLabel("−24 dB                                      0 dB             +12 dB")
-            fader_scale.setObjectName("stationMeta"); fader_scale.setStyleSheet("font-size:9px;color:#858991;")
+            station_fader.setMinimumHeight(28)
+            fader_scale = QWidget()
+            fader_scale_layout = QHBoxLayout(fader_scale)
+            fader_scale_layout.setContentsMargins(0, 0, 0, 0)
+            fader_scale_layout.setSpacing(0)
+            for mark in ("−24", "−18", "−12", "−6", "0", "+6", "+12"):
+                tick_label = QLabel(mark)
+                tick_label.setObjectName("stationMeta")
+                tick_label.setAlignment(Qt.AlignHCenter)
+                tick_label.setStyleSheet("font-size:8px;color:#858991;")
+                fader_scale_layout.addWidget(tick_label, 1)
             fader_layout.addWidget(fader_scale)
             bottom.addWidget(fader_box, 0, Qt.AlignRight | Qt.AlignVCenter)
             detail_layout.addLayout(bottom)
@@ -2231,7 +2263,7 @@ class MainWindow(QMainWindow):
             self.station_cards_layout.addWidget(card)
             self._station_card_refs[station_id] = (state, toggle, source, processing, summary)
             self._station_expand_refs[station_id] = (details, expand)
-            self._station_visual_refs[station_id] = {"mini":mini_vu,"vu":vu_refs,"metrics":metrics,"program":program,"processing":processing_detail,"fader":station_fader,"fader_value":fader_value}
+            self._station_visual_refs[station_id] = {"vu_meter":station_vu,"metrics":metrics,"program":program,"processing":processing_detail,"fader":station_fader,"fader_value":fader_value}
         self.station_cards_layout.addStretch(1)
 
     def _toggle_station_details(self, station_id):
@@ -2520,20 +2552,9 @@ class MainWindow(QMainWindow):
                             visual["fader_value"].setText(f"{desired / 10.0:+.1f} dB")
                     levels = list(getattr(d, "level_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
                     rms_levels = list(getattr(d, "level_rms_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
-                    for value, rms_value, (bar, db_label, rms_label) in zip(levels[:2], rms_levels[:2], visual["vu"]):
-                        db = max(-60.0, min(0.0, float(value)))
-                        bar.setValue(int((db + 60.0) * 10))
-                        db_label.setText("CLIP" if float(value) >= 0.0 else f"{float(value):.1f}")
-                        db_label.setStyleSheet("color:#ff5b57;font-weight:900;" if float(value) >= 0.0 else "")
-                        rms_label.setText(f"{float(rms_value):.1f}")
-                        if db >= -3.0:
-                            bar.setStyleSheet("QProgressBar#stationVu::chunk{background:#e34b43;border-radius:3px;}")
-                        elif db >= -12.0:
-                            bar.setStyleSheet("QProgressBar#stationVu::chunk{background:#e9b323;border-radius:3px;}")
-                        else:
-                            bar.setStyleSheet("QProgressBar#stationVu::chunk{background:#20cf55;border-radius:3px;}")
-                    peak = max(levels) if levels else -90.0
-                    visual["mini"].setValue(int((max(-60.0,min(0.0,peak))+60.0)*10))
+                    meter_widget = visual.get("vu_meter")
+                    if meter_widget is not None:
+                        meter_widget.set_levels(levels[0] if levels else -90.0, levels[1] if len(levels) > 1 else -90.0)
                     elapsed = int(d.connected_seconds()) if d else 0
                     listeners = d.listeners if d and d.running and d.listeners is not None else "—"
                     peak_listeners = max(int(c.get("peak",0) or 0), int(d.server_peak or 0) if d else 0)
@@ -2720,6 +2741,17 @@ class MainWindow(QMainWindow):
         if err:
             warn(f"[{c['name']}] {err}")
             return False
+        if c.get("format") == "aacplus":
+            try:
+                probe = subprocess.run([self.engine.ffmpeg, "-hide_banner", "-encoders"],
+                                       capture_output=True, text=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                if "libfdk_aac" not in (probe.stdout or "") + (probe.stderr or ""):
+                    warn("AAC+ (HE-AAC) exige uma versão do FFmpeg compilada com libfdk_aac. "
+                         "Este FFmpeg não oferece esse codificador; escolha AAC-LC ou instale uma compilação compatível.")
+                    return False
+            except Exception as exc:
+                warn(f"Não foi possível verificar o suporte a AAC+: {exc}")
+                return False
         # Fontes exclusivas são abertas pela própria estação em Destination.start().
         # Só a fonte compartilhada depende da captura geral da interface.
         if c.get("audio_source_mode", "shared") == "shared" and not self.engine.capturing:
@@ -2780,7 +2812,7 @@ class MainWindow(QMainWindow):
         if not self._ui_visible():
             ms = 1000
         else:
-            ms = 250 if self.cfg.get("light_mode") else 100
+            ms = 300 if self.cfg.get("light_mode") else 150
         if self.timer.interval() != ms:
             self.timer.setInterval(ms)
         self.engine.process_when_idle = self._ui_visible()      # escondida na bandeja e sem transmitir: não gasta CPU à toa
@@ -2889,9 +2921,9 @@ class MainWindow(QMainWindow):
             self._update_status()
         if now - self._cpu_prev[1] >= 2.0:                # uso de CPU do próprio programa (ajuda a diagnosticar)
             pt = time.process_time()
-            pct = (pt - self._cpu_prev[0]) / (now - self._cpu_prev[1]) * 100
+            pct = (pt - self._cpu_prev[0]) / (now - self._cpu_prev[1]) * 100 / max(1, os.cpu_count() or 1)
             self._cpu_prev = (pt, now)
-            self.lb_cpu.setText(f"CPU do programa: {pct:.0f}% de um núcleo")
+            self.lb_cpu.setText(f"CPU do programa: {pct:.1f}% do processador")
 
     def _tray_alert(self, title, body):
         self.tray.showMessage(title, body, QSystemTrayIcon.Warning, 10000)

@@ -3,7 +3,7 @@ import time
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap, QWheelEvent
-from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QWidget
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QSizePolicy, QWidget
 
 
 # ===== Escalas independentes: ganho dos faders (dB) e nível digital dos medidores (dBFS) =====
@@ -479,6 +479,95 @@ class LevelMeter(QWidget):
             p.setPen(VU_RED if over or v >= -0.1 else (zone_color(v) if v > -59.5 else QColor(150, 150, 150)))
             p.drawText(QRectF(px, self._row_y(row) + 10, 96, 11), Qt.AlignLeft | Qt.AlignVCenter, f"{txt} dBFS")
 
+
+
+class StationLedMeter(QWidget):
+    """VU estéreo horizontal segmentado, com escala numérica dBFS e alerta de clipping."""
+    MARKS = (-60, -40, -30, -20, -12, -6, 0)
+    SEGMENTS = 48
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.left = self.right = -90.0
+        self.clip_left = self.clip_right = False
+        self.setMinimumSize(300, 66)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setToolTip("Medidor de pico digital estéreo horizontal · escala dBFS · verde: normal; amarelo: elevado; vermelho: próximo do clipping.")
+
+    def set_levels(self, left, right):
+        left, right = float(left), float(right)
+        clip_left, clip_right = left >= 0.0, right >= 0.0
+        if (abs(left-self.left) >= 0.25 or abs(right-self.right) >= 0.25 or
+                clip_left != self.clip_left or clip_right != self.clip_right):
+            self.left, self.right = left, right
+            self.clip_left, self.clip_right = clip_left, clip_right
+            self.update()
+
+    @staticmethod
+    def _zone_color(db):
+        if db >= -3.0:
+            return QColor("#ff3038")
+        if db >= -12.0:
+            return QColor("#ffe600")
+        return QColor("#00e676")
+
+    def paintEvent(self, event):
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        w, h = float(self.width()), float(self.height())
+        palette = self.palette()
+        fg = palette.windowText().color()
+        dim = QColor(fg); dim.setAlpha(175)
+        left_pad, right_pad = 24.0, 48.0
+        x0, x1 = left_pad, max(left_pad + 100.0, w - right_pad)
+        ruler_y, row1_y, row2_y = 3.0, 27.0, 47.0
+        row_h = 11.0
+
+        def xpos(db):
+            db = max(-60.0, min(0.0, float(db)))
+            return x0 + ((db + 60.0) / 60.0) * (x1 - x0)
+
+        font = QFont(self.font())
+        font.setPointSizeF(max(7.0, font.pointSizeF() - 1.0))
+        font.setBold(True)
+        p.setFont(font)
+        p.setPen(dim)
+        for mark in self.MARKS:
+            x = xpos(mark)
+            label = "0" if mark == 0 else str(mark).replace("-", "−")
+            p.drawText(QRectF(x - 13.0, ruler_y, 26.0, 12.0), Qt.AlignCenter, label)
+            p.drawLine(QPointF(x, 16.0), QPointF(x, 20.0))
+
+        if self.clip_left or self.clip_right:
+            p.setPen(QColor("#ff3038"))
+            p.drawText(QRectF(w - 43.0, 0.0, 41.0, 13.0), Qt.AlignRight | Qt.AlignVCenter, "CLIP")
+
+        for channel, value, y, clipped in (("L", self.left, row1_y, self.clip_left),
+                                            ("R", self.right, row2_y, self.clip_right)):
+            p.setPen(dim)
+            p.drawText(QRectF(0.0, y - 1.0, 18.0, row_h + 2.0), Qt.AlignCenter, channel)
+            p.setPen(Qt.NoPen)
+            p.setBrush(QColor(95, 100, 110, 55))
+            p.drawRoundedRect(QRectF(x0, y, x1 - x0, row_h), 3.0, 3.0)
+
+            level = max(-60.0, min(0.0, float(value)))
+            lit_count = int(round(((level + 60.0) / 60.0) * self.SEGMENTS)) if value > -60.0 else 0
+            gap = 2.0
+            seg_w = max(1.0, ((x1 - x0) - (self.SEGMENTS - 1) * gap) / self.SEGMENTS)
+            for i in range(self.SEGMENTS):
+                sx = x0 + i * (seg_w + gap)
+                center_db = -60.0 + ((i + 0.5) / self.SEGMENTS) * 60.0
+                color = self._zone_color(center_db)
+                if i >= lit_count:
+                    color.setAlpha(38)
+                p.setPen(Qt.NoPen)
+                p.setBrush(color)
+                p.drawRoundedRect(QRectF(sx, y, seg_w, row_h), 1.5, 1.5)
+
+            if clipped:
+                p.setPen(QPen(QColor("#ffffff"), 2))
+                p.drawLine(QPointF(x1 - 1.0, y - 2.0), QPointF(x1 - 1.0, y + row_h + 2.0))
+        p.end()
 
 
 class WheelGuard(QObject):
