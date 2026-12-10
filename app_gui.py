@@ -600,7 +600,7 @@ class DestDialog(QDialog):
         if aacplus_available is None:
             f.addRow(self._aac_probe_note)
         elif not aacplus_available:
-            aac_note = QLabel("HE-AAC e HE-AAC v2 ficam disponíveis ao instalar uma compilação 64-bit do FFmpeg com libfdk_aac, como ffmpeg-aacplus.exe ao lado do programa. AAC-LC usa o FFmpeg padrão.")
+            aac_note = QLabel("AAC-LC funciona com o codificador incluído. HE-AAC e HE-AAC v2 exigem um FFmpeg 64-bit separado com libfdk_aac, fornecido pelo usuário como ffmpeg-aacplus.exe ao lado do MGA Encoder. Essa compilação não é distribuída junto com o programa por restrições de licença do FFmpeg.")
             aac_note.setObjectName("hint")
             aac_note.setWordWrap(True)
             f.addRow(aac_note)
