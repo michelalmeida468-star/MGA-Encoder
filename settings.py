@@ -52,10 +52,7 @@ DEST_DEFAULTS = {
     "bitrate": 128,
     "samplerate": 44100,
     "channels": 2,
-    "output_gain_db": 0.0,          # ganho exclusivo desta estação, após o DSP compartilhado
-    "station_dsp_preset": "Neutro (sem processamento)",
-    "station_dsp_eq": None,
-    "station_dsp_deesser": None,
+    "output_gain_db": 0.0,          # fader exclusivo desta transmissão, depois do processamento
     "station_meta_mode": "inherit",
     "station_meta_manual": "",
     "station_meta_file": "",
@@ -72,8 +69,8 @@ DEST_DEFAULTS = {
     "station_smtp_host": "", "station_smtp_port": 465, "station_smtp_security": "ssl",
     "station_smtp_user": "", "station_smtp_pass": "", "station_mail_from": "", "station_mail_to": "",
     "station_tg_token": "", "station_tg_chat": "",
-    # Fonte exclusiva: shared mantém a captura geral; input/output abrem dispositivo próprio.
-    "audio_source_mode": "shared",
+    # Cada estação escolhe uma fonte própria: entrada física ou saída/alto-falante.
+    "audio_source_mode": "input",
     "audio_input_device": "",
     "audio_output_device": "",
     "peak": 0,
@@ -216,6 +213,9 @@ class Settings:
     def _complete(d):
         out = copy.deepcopy(DEST_DEFAULTS)
         out.update(d)
+        # Remove os antigos controles de DSP/EQ independentes por estação.
+        for legacy_key in ("station_dsp_preset", "station_dsp_eq", "station_dsp_deesser"):
+            out.pop(legacy_key, None)
         if not out["id"]:
             out["id"] = uuid.uuid4().hex[:8]
         return out

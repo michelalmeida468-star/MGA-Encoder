@@ -396,16 +396,15 @@ class Destination:
         self._configure_station_dsp(self.cfg)
 
     def _configure_station_dsp(self, cfg):
-        name = cfg.get("station_dsp_preset") or "Neutro (sem processamento)"
-        self.station_processor.set_preset(name)
+        """Replica o processamento global nesta estação, sem controles DSP independentes."""
+        global_processor = self.eng.proc
+        self.station_processor._eq_override = global_processor._eq_override
+        self.station_processor._deesser_override = global_processor._deesser_override
+        self.station_processor.set_preset(global_processor.preset)
         self.station_processor.set_output_gain_db(float(cfg.get("output_gain_db", 0.0) or 0.0))
-        eq = cfg.get("station_dsp_eq")
-        deesser = cfg.get("station_dsp_deesser")
-        if eq is not None or deesser is not None:
-            self.station_processor.set_controls(eq=eq, deesser=deesser)
 
-    def process_station_audio(self, block):
-        """Mede a entrada e a saída reais desta estação e aplica seu DSP independente."""
+    def process_station_audio(self, block, already_processed=False):
+        """Mede a estação, aplica DSP global quando necessário e ganho exclusivo antes do encoder."""
         if getattr(block, "ndim", 0) == 2 and block.shape[0]:
             in_abs = np.abs(block)
             in_peak = np.max(in_abs, axis=0)
@@ -424,7 +423,10 @@ class Destination:
             else:
                 self.silence_since = None
                 self.silence_active = False
-        processed = self.station_processor.process(block, 48000)
+        # A fonte compartilhada já chega processada pela cadeia global do motor.
+        # Fontes exclusivas recebem uma instância isolada com o mesmo preset global.
+        processed = (np.asarray(block, dtype=np.float32) if already_processed
+                     else self.station_processor.process(block, 48000))
         pre_limiter = self.station_processor.apply_output_gain(processed)
         if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
             self.output_clip_samples += int(np.count_nonzero(np.abs(pre_limiter) > 1.0))
@@ -1227,7 +1229,7 @@ class Engine:
             if not d.running or d.cfg.get("audio_source_mode", "shared") != "shared":
                 continue
             try:
-                station_out = d.process_station_audio(audio)
+                station_out = d.process_station_audio(audio, already_processed=True)
                 safe = np.clip(station_out, -1.0, 1.0)
                 d.write((safe * 32767.0).astype("<i2").tobytes())
             except Exception as exc:
