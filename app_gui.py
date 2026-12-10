@@ -899,7 +899,7 @@ class MainWindow(QMainWindow):
         # botões que abrem as janelas de configuração
         sr = QHBoxLayout()
         self._page_buttons = {}
-        for key, text in (("source", "Detecção de sinal"), ("rds", "RDS / Título"),
+        for key, text in (("source", "Detecção de sinal"),
                           ("alerts", "Alertas"), ("opts", "Opções"), ("status", "Status"), ("log", "Log")):
             btn = QPushButton(text)
             btn.setMinimumHeight(30)
@@ -1196,8 +1196,8 @@ class MainWindow(QMainWindow):
         pages_group = QGroupBox("Configuração do sistema")
         pages_layout = QGridLayout(pages_group)
         page_specs = (("source", "Fonte para início automático"),
-                      ("rds", "RDS / Metadados"), ("alerts", "Alertas"),
-                      ("opts", "Opções"), ("status", "Saúde e histórico"), ("log", "Registro de eventos"))
+                      ("alerts", "Alertas"), ("opts", "Opções"),
+                      ("status", "Saúde e histórico"), ("log", "Registro de eventos"))
         for i, (key, label) in enumerate(page_specs):
             btn = self._page_buttons[key]
             btn.setMinimumHeight(42)
@@ -1263,7 +1263,7 @@ class MainWindow(QMainWindow):
             lay.setContentsMargins(0, 0, 0, 0)
             lay.addWidget(page if key == "log" else self._scrolled(page))
             dlg.setAttribute(Qt.WA_DeleteOnClose, False)
-            dlg.setMinimumSize(680, 620) if key == "opts" else dlg.setMinimumSize(560, 420)
+            dlg.setMinimumSize((680, 620) if key == "opts" else (560, 420))
             dlg.resize(*size)
             self._pages[key] = dlg
             # Keep the modeless options windows alive when the user resizes them.
@@ -2166,7 +2166,6 @@ class MainWindow(QMainWindow):
         self.chk_light.setChecked(bool(c["light_mode"]))
         self.chk_open.setChecked(bool(c["connect_on_open"]))
         self.chk_vst.setChecked(bool(c["vst_enabled"]))
-        self.cb_rfmt.setCurrentIndex(max(0, self.cb_rfmt.findData(c["rds_format"])))
         self._write_alerts()
         self._loading = False
         self._apply_auto()
