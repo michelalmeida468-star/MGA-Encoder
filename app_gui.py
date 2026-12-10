@@ -103,6 +103,8 @@ FORMAT_SHORT = {"mp3": "MP3", "aac": "AAC-LC", "aac_he": "HE-AAC", "aac_he_v2": 
 BITRATES = [16, 20, 24, 32, 40, 48, 56, 64, 72, 80, 96, 128, 160, 192, 256, 320]
 SAMPLERATES = [22050, 32000, 44100, 48000]
 
+_AUDIO_DEVICE_CACHE = {"input": None, "output": None}
+
 def resource(name):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, name)
@@ -374,9 +376,19 @@ class DestDialog(QDialog):
         self.cb_audio_source.addItem("Alto-falante / saída do computador", "output")
         self.cb_audio_input = QComboBox()
         self.cb_audio_output = QComboBox()
-        for label, idx in list_input_devices():
+        # Reutiliza a enumeração já feita na inicialização: abrir a janela de
+        # configuração não deve bloquear a interface consultando drivers de áudio.
+        input_devices = _AUDIO_DEVICE_CACHE["input"]
+        output_devices = _AUDIO_DEVICE_CACHE["output"]
+        if input_devices is None:
+            input_devices = list_input_devices()
+            _AUDIO_DEVICE_CACHE["input"] = input_devices
+        if output_devices is None:
+            output_devices = list_output_devices()
+            _AUDIO_DEVICE_CACHE["output"] = output_devices
+        for label, idx in input_devices:
             self.cb_audio_input.addItem(label, label)
-        for label, idx in list_output_devices():
+        for label, idx in output_devices:
             self.cb_audio_output.addItem(label, label)
         self.lb_source_note = QLabel(
             "Escolha uma entrada física (microfone, mesa ou linha) ou a saída do computador "
@@ -705,25 +717,26 @@ class DestDialog(QDialog):
 
 
 class WatermarkPage(QWidget):
-    """Página com a marca original do MGA aplicada discretamente ao fundo."""
+    """Fundo da página com o símbolo original do MGA como marca-d'água."""
     def __init__(self, image_path, parent=None):
         super().__init__(parent)
         self._watermark = QPixmap(image_path)
-        self.setAutoFillBackground(True)
+        self.setAttribute(Qt.WA_StyledBackground, True)
+        self.setAutoFillBackground(False)
 
     def paintEvent(self, event):
+        # O fundo do widget fica transparente; o símbolo é pintado antes dos
+        # cartões filhos, aparecendo apenas nos espaços livres da lista.
         super().paintEvent(event)
         if self._watermark.isNull():
             return
-        side = max(180, min(390, int(min(self.width(), self.height()) * 0.58)))
-        pixmap = self._watermark.scaled(
-            side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation
-        )
+        side = max(220, min(430, int(min(max(self.width(), 1), max(self.height(), 1)) * 0.55)))
+        pixmap = self._watermark.scaled(side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation)
         painter = QPainter(self)
         painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
-        painter.setOpacity(0.075)
+        painter.setOpacity(0.20)
         x = (self.width() - pixmap.width()) // 2
-        y = (self.height() - pixmap.height()) // 2
+        y = max(0, (self.height() - pixmap.height()) // 2)
         painter.drawPixmap(x, y, pixmap)
         painter.end()
 
@@ -973,7 +986,12 @@ class MainWindow(QMainWindow):
         self.station_scroll = QScrollArea()
         self.station_scroll.setWidgetResizable(True)
         self.station_scroll.setFrameShape(QFrame.NoFrame)
-        self.station_cards_host = QWidget()
+        self.station_scroll.setStyleSheet("QScrollArea{background:transparent;border:0;} QScrollArea>QWidget>QWidget{background:transparent;}")
+        self.station_scroll.setStyleSheet("QScrollArea{background:transparent;border:0;} QScrollArea>QWidget>QWidget{background:transparent;}")
+        self.station_scroll.viewport().setAttribute(Qt.WA_TranslucentBackground, True)
+        self.station_scroll.viewport().setStyleSheet("background:transparent;")
+        self.station_cards_host = WatermarkPage(resource("icon.png"))
+        self.station_cards_host.setObjectName("stationCardsHost")
         self.station_cards_layout = QVBoxLayout(self.station_cards_host)
         self.station_cards_layout.setContentsMargins(2, 2, 2, 2)
         self.station_cards_layout.setSpacing(8)
@@ -2134,10 +2152,14 @@ class MainWindow(QMainWindow):
         cur_in = self.cfg.get("input_device") or self.cb_device.currentText()
         cur_out = self.cfg.get("output_device") or self.cb_outdev.currentText()
         self.cb_device.clear()
-        for label, _ in list_input_devices():
+        input_devices = list_input_devices()
+        _AUDIO_DEVICE_CACHE["input"] = input_devices
+        for label, _ in input_devices:
             self.cb_device.addItem(label)
         self.cb_outdev.clear()
-        for label, _ in list_output_devices():
+        output_devices = list_output_devices()
+        _AUDIO_DEVICE_CACHE["output"] = output_devices
+        for label, _ in output_devices:
             self.cb_outdev.addItem(label)
         for cb, cur in ((self.cb_device, cur_in), (self.cb_outdev, cur_out)):
             i = cb.findText(cur)
@@ -2238,7 +2260,13 @@ class MainWindow(QMainWindow):
         self._update_table_cells()
 
     def _rebuild_station_cards(self):
-        """Cartões de estação no padrão visual do console de referência."""
+        """Cartões de estação; mantém o estado expandido/recolhido por ID."""
+        previous_visibility = {}
+        for sid, refs in getattr(self, "_station_expand_refs", {}).items():
+            try:
+                previous_visibility[sid] = not refs[0].isHidden()
+            except RuntimeError:
+                pass
         while self.station_cards_layout.count():
             item = self.station_cards_layout.takeAt(0)
             widget = item.widget()
@@ -2246,6 +2274,7 @@ class MainWindow(QMainWindow):
                 widget.deleteLater()
         self._station_card_refs = {}
         self._station_expand_refs = {}
+        self._station_expanded_state = getattr(self, "_station_expanded_state", {})
         self._station_record_buttons = {}  # gravação interna preservada; sem comandos visíveis no cartão
         self._station_record_info = {}
         self._station_record_detail = {}
@@ -2337,7 +2366,7 @@ class MainWindow(QMainWindow):
             bottom = QHBoxLayout(); bottom.setSpacing(14)
             telemetry = QWidget(); telemetry_layout = QVBoxLayout(telemetry)
             telemetry_layout.setContentsMargins(0, 0, 0, 0); telemetry_layout.setSpacing(5)
-            metrics = QLabel("00h 00m 00s  ·  Enviados: 0.00 MB  ·  Latência: —  ·  Erros: 0  ·  Reconexões: 0  ·  Ouvintes: — (0 pico)")
+            metrics = QLabel("00h 00m 00s  ·  Enviados: 0.00 MB  ·  Erros: 0  ·  Reconexões: 0  ·  Ouvintes: — (0 pico)")
             metrics.setObjectName("stationMetric"); metrics.setWordWrap(True); telemetry_layout.addWidget(metrics)
             program = QLabel("Programa  ·  Sem metadados  ·  Captura: —")
             program.setObjectName("stationMetric"); program.setWordWrap(True); telemetry_layout.addWidget(program)
@@ -2377,8 +2406,10 @@ class MainWindow(QMainWindow):
             fader_layout.addWidget(fader_scale)
             bottom.addWidget(fader_box, 0, Qt.AlignRight | Qt.AlignVCenter)
             detail_layout.addLayout(bottom)
-            details.setVisible(True)
-            mini_vu.setVisible(False)
+            expanded = self._station_expanded_state.get(station_id, previous_visibility.get(station_id, True))
+            self._station_expanded_state[station_id] = bool(expanded)
+            details.setVisible(expanded)
+            mini_vu.setVisible(not expanded)
             outer.addWidget(details)
 
             toggle.clicked.connect(lambda checked=False, sid=station_id: self._card_toggle_by_id(sid))
@@ -2390,7 +2421,7 @@ class MainWindow(QMainWindow):
             self.station_cards_layout.addWidget(card)
             self._station_card_refs[station_id] = (state, toggle, source, processing, summary)
             self._station_expand_refs[station_id] = (details, expand)
-            self._station_visual_refs[station_id] = {"vu_meter":station_vu,"mini_vu":mini_vu,"metrics":metrics,"program":program,"processing":processing_detail,"fader":station_fader,"fader_value":fader_value}
+            self._station_visual_refs[station_id] = {"card":card,"color_button":color_btn,"vu_meter":station_vu,"mini_vu":mini_vu,"metrics":metrics,"program":program,"processing":processing_detail,"fader":station_fader,"fader_value":fader_value}
         self.station_cards_layout.addStretch(1)
 
     def _toggle_station_details(self, station_id):
@@ -2400,6 +2431,7 @@ class MainWindow(QMainWindow):
         details, button = refs
         visible = not details.isVisible()
         details.setVisible(visible)
+        self._station_expanded_state[station_id] = bool(visible)
         button.setText("⌃" if visible else "⌄")
         visual = getattr(self, "_station_visual_refs", {}).get(station_id, {})
         mini = visual.get("mini_vu")
@@ -2431,13 +2463,38 @@ class MainWindow(QMainWindow):
             return
         cfg["ui_color"] = color.name()
         self.save()
-        self._rebuild_station_cards()
+        # Atualiza somente o cartão escolhido. Não destrói/recria os demais
+        # widgets, preservando expansão, rolagem, VU e foco das outras estações.
+        refs = getattr(self, "_station_visual_refs", {}).get(station_id, {})
+        card = refs.get("card")
+        if card is not None:
+            accent = color.name()
+            t = self.theme
+            card.setStyleSheet(
+                f"QFrame#stationCard {{ background:{t['card']}; border:1px solid {t['border']}; border-left:5px solid {accent}; border-radius:12px; }}"
+                f"QFrame#stationCard:hover {{ border:1px solid {t['highlight']}; border-left:5px solid {accent}; }}"
+            )
+        color_button = refs.get("color_button")
+        if color_button is not None:
+            color_button.setStyleSheet(f"color:{color.name()};font-size:17px;font-weight:900;padding:2px;")
         self._update_table_cells()
 
     def _card_gain_changed(self, station_id, value, label, persist=False):
         gain_db = float(value) / 10.0
         label.setText(f"{gain_db:+.1f} dB")
         self._station_gain_changed(station_id, gain_db, persist)
+
+    def _animate_station_action(self, station_id, running):
+        refs = getattr(self, "_station_card_refs", {}).get(station_id)
+        if not refs:
+            return
+        button = refs[1]
+        color = self.theme["good"] if running else self.theme["bad"]
+        button.setStyleSheet(
+            f"QPushButton#{button.objectName()}{{background:{color};color:#fff;border:2px solid #fff;"
+            "border-radius:7px;padding:5px 16px;min-height:34px;font-size:12px;font-weight:800;}"
+        )
+        QTimer.singleShot(650, lambda b=button: b.setStyleSheet(""))
 
     def _card_toggle_by_id(self, station_id):
         cfg = next((item for item in self._dests() if item.get("id") == station_id), None)
@@ -2446,8 +2503,10 @@ class MainWindow(QMainWindow):
         d = self.engine.dests.get(station_id)
         if d and d.running:
             self.engine.stop_dest(station_id)
+            self._animate_station_action(station_id, False)
         else:
             self._start_dest(cfg)
+            self._animate_station_action(station_id, True)
         self._update_table_cells()
 
     def _card_edit_by_id(self, station_id):
@@ -2707,11 +2766,9 @@ class MainWindow(QMainWindow):
                     listeners = d.listeners if d and d.running and d.listeners is not None else "—"
                     peak_listeners = max(int(c.get("peak",0) or 0), int(d.server_peak or 0) if d else 0)
                     sent = (d.bytes_sent / 1048576.0) if d else 0.0
-                    latency = getattr(d, "latency_ms", None) if d else None
-                    latency_text = f"{latency:.0f} ms" if isinstance(latency,(int,float)) else "—"
                     errors = int(getattr(d,"attempts",0) or 0) if d else 0
                     reconnects = int(getattr(d,"reconnects",0) or 0) if d else 0
-                    visual["metrics"].setText(f"{elapsed//3600:02d}h {elapsed%3600//60:02d}m {elapsed%60:02d}s  ·  Enviados: {sent:.2f} MB  ·  Latência: {latency_text}  ·  Erros/tentativas: {errors}  ·  Reconexões: {reconnects}  ·  Ouvintes: {listeners} ({peak_listeners} pico)")
+                    visual["metrics"].setText(f"{elapsed//3600:02d}h {elapsed%3600//60:02d}m {elapsed%60:02d}s  ·  Enviados: {sent:.2f} MB  ·  Erros/tentativas: {errors}  ·  Reconexões: {reconnects}  ·  Ouvintes: {listeners} ({peak_listeners} pico)")
                     now_title = self.engine.station_now_playing.get(c["id"]) or self.engine.now_playing or c.get("station_title") or "Sem metadados"
                     visual["program"].setText(f"Programa  ·  {now_title}  ·  Fonte: {self._station_source_text(c)}")
                     visual["processing"].setText("● Processamento ativo" if active_processing else "○ Processamento inativo")

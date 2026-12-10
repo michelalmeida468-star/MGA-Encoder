@@ -9,9 +9,9 @@ from PySide6.QtGui import QColor, QPalette
 DEFAULT_THEME = "Escuro (padrão)"
 
 THEMES = {
-    "Escuro (padrão)": dict(window="#171b22", base="#10141b", text="#e8edf5", button="#2b3442", highlight="#4b91e2", hl_text="#07182b", card="#202936", hint="#aebbd0", border="#39475a", meter_bg="#0b1017", big="#ffffff", good="#28b86b", warn="#f2b84b", bad="#e35d65", muted="#8794a8"),
+    "Escuro (padrão)": dict(window="#111522", base="#0b1020", text="#f2f4ff", button="#252b45", highlight="#477dff", hl_text="#ffffff", card="#171f38", hint="#b7c2e2", border="#35466f", meter_bg="#080d1b", big="#ffffff", good="#19d3a2", warn="#ffc857", bad="#ff3d62", muted="#8997bb"),
     "Grafite": dict(window="#20242b", base="#171b21", text="#edf0f4", button="#343b46", highlight="#82aef5", hl_text="#101a2a", card="#292f38", hint="#b2bbc8", border="#48515e", meter_bg="#12161c", big="#ffffff", good="#52c98a", warn="#f2c15c", bad="#ef7777", muted="#9ca7b5"),
-    "Azul-noite": dict(window="#101b2d", base="#0a1423", text="#e4edff", button="#203451", highlight="#55b9ee", hl_text="#071827", card="#172943", hint="#a6bbda", border="#345071", meter_bg="#081321", big="#f5f8ff", good="#4bd49a", warn="#f4c45e", bad="#ff777d", muted="#8fa8ca"),
+    "Azul-noite": dict(window="#10172b", base="#080f20", text="#eaf0ff", button="#202b49", highlight="#4388ff", hl_text="#ffffff", card="#17213b", hint="#a9b9dc", border="#344c78", meter_bg="#070d19", big="#ffffff", good="#20d6a0", warn="#ffc857", bad="#ff4268", muted="#8fa1c7"),
     "Oceano": dict(window="#0d2632", base="#071b25", text="#e1f4f8", button="#194354", highlight="#45c3d5", hl_text="#06232b", card="#143543", hint="#a4cbd3", border="#2d6474", meter_bg="#071923", big="#f5ffff", good="#55d6b0", warn="#f5c56a", bad="#ff7d88", muted="#91b8c2"),
     "Esmeralda": dict(window="#12251f", base="#0b1915", text="#e5f5ed", button="#214437", highlight="#55c99b", hl_text="#08251a", card="#19372d", hint="#a9cbbb", border="#386452", meter_bg="#091711", big="#f5fff9", good="#6bd69a", warn="#f3c66b", bad="#f27d7d", muted="#91b4a4"),
     "Violeta": dict(window="#211a32", base="#171126", text="#f0eaff", button="#382b55", highlight="#b19aff", hl_text="#20143a", card="#2b2142", hint="#c0b2df", border="#514174", meter_bg="#120d20", big="#ffffff", good="#68d7ae", warn="#f4c86b", bad="#ff8297", muted="#a99bc9"),
@@ -66,7 +66,9 @@ def apply_theme(app, name):
         QHeaderView::section {{ background:{t['button']}; color:{t['text']}; border:0; padding:6px; }}
         QPushButton {{ background:{t['button']}; color:{t['text']}; border:1px solid {t['border']}; border-radius:6px; padding:6px 10px; }}
         QPushButton:hover {{ background:{t['highlight']}; color:{t['hl_text']}; border-color:{t['highlight']}; }}
-        QPushButton:pressed {{ background:{t['card']}; }}
+        QPushButton:pressed {{ background:{t['card']}; padding-top:8px; padding-bottom:4px; }}
+        QPushButton#stationStart:hover {{ background:{t['good']}; border:1px solid rgba(255,255,255,170); }}
+        QPushButton#stationStop:hover {{ background:{t['bad']}; border:1px solid rgba(255,255,255,170); }}
         QPushButton:disabled {{ color:{t['muted']}; background:{t['card']}; }}
         QPushButton#mainNavButton {{ border-radius:9px; padding:8px 13px; min-height:28px; font-weight:650; }}
         QPushButton#addStationButton {{ border-radius:9px; padding:8px 16px; min-height:32px; font-weight:650; }}
