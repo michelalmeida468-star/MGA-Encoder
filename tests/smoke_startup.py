@@ -3,6 +3,11 @@ import os
 import tempfile
 from pathlib import Path
 
+import sys
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
 # Isola configurações e registros do usuário durante o teste.
 _test_home = tempfile.TemporaryDirectory(prefix="mga-smoke-")
 os.environ["APPDATA"] = _test_home.name
