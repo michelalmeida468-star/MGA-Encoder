@@ -704,6 +704,30 @@ class DestDialog(QDialog):
         self.accept()
 
 
+class WatermarkPage(QWidget):
+    """Página com a marca original do MGA aplicada discretamente ao fundo."""
+    def __init__(self, image_path, parent=None):
+        super().__init__(parent)
+        self._watermark = QPixmap(image_path)
+        self.setAutoFillBackground(True)
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if self._watermark.isNull():
+            return
+        side = max(180, min(390, int(min(self.width(), self.height()) * 0.58)))
+        pixmap = self._watermark.scaled(
+            side, side, Qt.KeepAspectRatio, Qt.SmoothTransformation
+        )
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.SmoothPixmapTransform, True)
+        painter.setOpacity(0.075)
+        x = (self.width() - pixmap.width()) // 2
+        y = (self.height() - pixmap.height()) // 2
+        painter.drawPixmap(x, y, pixmap)
+        painter.end()
+
+
 # =============================================================================== janela principal
 class MainWindow(QMainWindow):
     def __init__(self, settings, engine):
@@ -993,7 +1017,7 @@ class MainWindow(QMainWindow):
         self.nav_settings.clicked.connect(lambda: self.main_tabs.setCurrentIndex(1))
 
         # Estações: lista horizontal de faixas expansíveis, uma por destino.
-        stations_page = QWidget()
+        stations_page = WatermarkPage(resource("icon.png"))
         stations_layout = QVBoxLayout(stations_page)
         stations_layout.setContentsMargins(12, 12, 12, 12)
         stations_layout.setSpacing(8)
