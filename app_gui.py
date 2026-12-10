@@ -966,7 +966,8 @@ class MainWindow(QMainWindow):
         stations_header.addWidget(add_station_btn)
         stations_layout.addLayout(stations_header)
         stations_layout.addWidget(self.station_scroll, 1)
-        np_row = QHBoxLayout()
+        np_panel = QWidget()
+        np_row = QHBoxLayout(np_panel)
         np_row.addWidget(QLabel("Título geral:"))
         self.e_now = QLineEdit()
         self.e_now.setPlaceholderText("Artista – Título (utilizado pelas estações configuradas para herdar)")
@@ -975,8 +976,8 @@ class MainWindow(QMainWindow):
         self.btn_title.clicked.connect(self._send_title)
         np_row.addWidget(self.e_now, 1)
         np_row.addWidget(self.btn_title)
-        np_row.setVisible(False)  # metadados gerais permanecem disponíveis nas configurações, fora do console principal
-        stations_layout.addLayout(np_row)
+        np_panel.setVisible(False)  # metadados gerais permanecem disponíveis nas configurações, fora do console principal
+        stations_layout.addWidget(np_panel)
         self.main_tabs.addTab(stations_page, "Estações")
 
         # Página legada mantida oculta; a navegação não oferece mais o painel geral.
