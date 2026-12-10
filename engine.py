@@ -212,7 +212,8 @@ def recover_interrupted_recordings():
 CODEC_ARGS = {
     "mp3": ["-c:a", "libmp3lame", "-write_xing", "0", "-id3v2_version", "0", "-f", "mp3"],
     "aac": ["-c:a", "aac", "-f", "adts"],
-    "aacplus": ["-c:a", "libfdk_aac", "-profile:a", "aac_he", "-f", "adts"],
+    "aac_he": ["-c:a", "libfdk_aac", "-profile:a", "aac_he", "-f", "adts"],
+    "aac_he_v2": ["-c:a", "libfdk_aac", "-profile:a", "aac_he_v2", "-f", "adts"],
     "vorbis": ["-c:a", "libvorbis", "-f", "ogg"],
     "opus": ["-c:a", "libopus", "-application", "audio", "-f", "ogg"],
 }
@@ -493,7 +494,7 @@ class Destination:
         self._reconnect.clear()
         self._respawn_ev.clear()
         self._out_q = queue.Queue(maxsize=300)
-        self._proc = FFmpegProc(self.eng.ffmpeg, self.cfg, self._out_q, self.log)
+        self._proc = FFmpegProc(self.eng.ffmpeg_for(self.cfg), self.cfg, self._out_q, self.log)
         self.bytes_sent = 0
         self.listeners = self.server_peak = None
         self.connected = False
@@ -797,7 +798,7 @@ class Destination:
                     self._out_q.get_nowait()
                 except queue.Empty:
                     break
-            self._proc = FFmpegProc(self.eng.ffmpeg, self.cfg, self._out_q, self.log)
+            self._proc = FFmpegProc(self.eng.ffmpeg_for(self.cfg), self.cfg, self._out_q, self.log)
 
     # ---------------------------------------------------------------- mudanças com a transmissão no ar
     def apply(self, new_cfg) -> str:
@@ -976,6 +977,18 @@ class Destination:
 class Engine:
     def __init__(self, ffmpeg_path="ffmpeg", event_log=None):
         self.ffmpeg = ffmpeg_path
+        # O binário opcional separado evita substituir o FFmpeg GPL padrão por
+        # uma compilação nonfree. O usuário pode fornecer uma build própria com FDK AAC.
+        app_dir = os.path.dirname(os.path.abspath(sys.executable if getattr(sys, "frozen", False) else __file__))
+        resource_dir = getattr(sys, "_MEIPASS", app_dir)
+        self.ffmpeg_aacplus = os.environ.get("MGA_FFMPEG_AACPLUS", "").strip()
+        if not self.ffmpeg_aacplus:
+            binary_name = "ffmpeg-aacplus.exe" if sys.platform == "win32" else "ffmpeg-aacplus"
+            for base in (resource_dir, app_dir):
+                candidate = os.path.join(base, binary_name)
+                if os.path.isfile(candidate):
+                    self.ffmpeg_aacplus = candidate
+                    break
         self.event_log = str(event_log) if event_log else None
         self._ev_lock = threading.Lock()
         self.chain = VstChain()
@@ -1378,6 +1391,13 @@ class Engine:
                 self._sig_since = None
         else:
             self._sig_since = None
+
+    def ffmpeg_for(self, cfg=None):
+        """Escolhe FFmpeg com FDK para HE-AAC; demais formatos usam o binário padrão."""
+        fmt = (cfg or {}).get("format", "")
+        if fmt in ("aac_he", "aac_he_v2", "aacplus") and self.ffmpeg_aacplus:
+            return self.ffmpeg_aacplus
+        return self.ffmpeg
 
     # ------------------------------------------------------------ transmissões
     def start_dest(self, cfg):

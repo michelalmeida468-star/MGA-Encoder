@@ -19,7 +19,10 @@ PRESETS = [
     ("Voz/Fala – MP3 64 kbps mono", dict(format="mp3", bitrate=64, samplerate=44100, channels=1)),
     ("Voz/Fala – AAC 48 kbps mono", dict(format="aac", bitrate=48, samplerate=44100, channels=1)),
     ("Padrão – MP3 128 kbps estéreo", dict(format="mp3", bitrate=128, samplerate=44100, channels=2)),
-    ("Boa – AAC 128 kbps estéreo", dict(format="aac", bitrate=128, samplerate=44100, channels=2)),
+    ("Boa – AAC-LC 128 kbps estéreo", dict(format="aac", bitrate=128, samplerate=44100, channels=2)),
+    ("AAC-LC – 96 kbps estéreo", dict(format="aac", bitrate=96, samplerate=44100, channels=2)),
+    ("HE-AAC – 64 kbps estéreo", dict(format="aac_he", bitrate=64, samplerate=44100, channels=2)),
+    ("HE-AAC v2 – 32 kbps estéreo", dict(format="aac_he_v2", bitrate=32, samplerate=44100, channels=2)),
     ("Alta – MP3 192 kbps estéreo", dict(format="mp3", bitrate=192, samplerate=44100, channels=2)),
     ("Máxima – MP3 320 kbps estéreo", dict(format="mp3", bitrate=320, samplerate=44100, channels=2)),
     ("Vorbis 128 kbps estéreo (Icecast)", dict(format="vorbis", bitrate=128, samplerate=44100, channels=2)),
@@ -215,6 +218,9 @@ class Settings:
     def _complete(d):
         out = copy.deepcopy(DEST_DEFAULTS)
         out.update(d)
+        # Migra o identificador AAC+ legado para HE-AAC v1.
+        if out.get("format") == "aacplus":
+            out["format"] = "aac_he"
         # Mantém somente o perfil DSP independente; equalizador manual por estação foi removido.
         for legacy_key in ("station_dsp_eq", "station_dsp_deesser"):
             out.pop(legacy_key, None)

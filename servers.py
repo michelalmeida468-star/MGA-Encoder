@@ -8,7 +8,7 @@ import urllib.parse
 import urllib.request
 
 ICECAST, SC1, SC2 = "icecast", "shoutcast1", "shoutcast2"
-CONTENT_TYPES = {"mp3": "audio/mpeg", "aac": "audio/aac", "vorbis": "audio/ogg", "opus": "audio/ogg"}
+CONTENT_TYPES = {"mp3": "audio/mpeg", "aac": "audio/aac", "aac_he": "audio/aacp", "aac_he_v2": "audio/aacp", "aacplus": "audio/aacp", "vorbis": "audio/ogg", "opus": "audio/ogg"}
 UA = "MGAEncoder/1.0"
 
 

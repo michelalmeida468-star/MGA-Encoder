@@ -12,12 +12,12 @@ import time
 
 from PySide6.QtCore import QEvent, QByteArray, QRect, Qt, QTimer, QUrl
 from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
-                           QPainter, QPixmap)
+                           QPainter, QPixmap, QPen, QPalette)
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
+    QAbstractItemView, QApplication, QCheckBox as _QtCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
     QFileDialog, QColorDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QRadioButton, QScrollArea, QSlider, QSplitter, QSpinBox, QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QRadioButton, QScrollArea, QSlider, QSplitter, QSpinBox, QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget, QStyle, QStyleOptionButton,
 )
 
 import alerts
@@ -31,12 +31,76 @@ from engine import list_input_devices, list_output_devices, loopback_available, 
 from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
                       set_windows_startup)
 
+class QCheckBox(_QtCheckBox):
+    """Checkbox com marca de seleção desenhada explicitamente em todos os temas."""
+    def paintEvent(self, event):
+        option = QStyleOptionButton()
+        self.initStyleOption(option)
+        painter = QPainter(self)
+        indicator = self.style().subElementRect(QStyle.SE_CheckBoxIndicator, option, self)
+        palette = self.palette()
+        enabled = self.isEnabled()
+        accent = palette.color(palette.Highlight) if enabled else palette.color(palette.Mid)
+        border = palette.color(palette.Mid)
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setPen(QPen(accent if self.isChecked() else border, 1.3))
+        painter.setBrush(accent if self.isChecked() else palette.color(palette.Base))
+        painter.drawRoundedRect(indicator.adjusted(1, 1, -1, -1), 3, 3)
+        if self.isChecked():
+            painter.setPen(QPen(palette.color(palette.HighlightedText), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+            x, y, w, h = indicator.x(), indicator.y(), indicator.width(), indicator.height()
+            painter.drawLine(x + int(w*.22), y + int(h*.53), x + int(w*.43), y + int(h*.72))
+            painter.drawLine(x + int(w*.43), y + int(h*.72), x + int(w*.80), y + int(h*.29))
+        label_rect = self.style().subElementRect(QStyle.SE_CheckBoxContents, option, self)
+        painter.setPen(palette.color(QPalette.Text) if enabled else palette.color(QPalette.Disabled, QPalette.Text))
+        painter.drawText(label_rect, Qt.AlignVCenter | Qt.TextShowMnemonic, self.text())
+        painter.end()
+
+
+def _ffmpeg_has_encoder(ffmpeg, encoder):
+    """Confere o encoder pelo identificador exato informado por ffmpeg -encoders."""
+    if not ffmpeg:
+        return False
+    try:
+        result = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True,
+                                text=True, timeout=6,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        for line in ((result.stdout or "") + "\n" + (result.stderr or "")).splitlines():
+            fields = line.split()
+            if len(fields) >= 2 and fields[1] == encoder:
+                return True
+    except Exception:
+        return False
+    return False
+
+
+def _ffmpeg_can_encode_aac_profile(ffmpeg, profile, bitrate, samplerate, channels):
+    """Teste curto de codificação real, além da simples presença do encoder."""
+    if not _ffmpeg_has_encoder(ffmpeg, "libfdk_aac"):
+        return False
+    if profile not in ("aac_he", "aac_he_v2"):
+        return False
+    if profile == "aac_he_v2" and int(channels) != 2:
+        return False
+    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+           "-i", "anullsrc=r=48000:cl=stereo", "-t", "0.35", "-vn",
+           "-c:a", "libfdk_aac", "-profile:a", profile,
+           "-b:a", f"{int(bitrate)}k", "-ar", str(int(samplerate)),
+           "-ac", str(int(channels)), "-f", "adts", "-y", os.devnull]
+    try:
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        return result.returncode == 0
+    except Exception:
+        return False
+
+
 SERVER_TYPES = [("Icecast 2 (2.4 ou superior)", "icecast"), ("Shoutcast v1", "shoutcast1"),
                 ("Shoutcast v2", "shoutcast2")]
 SERVER_SHORT = {"icecast": "Icecast", "shoutcast1": "Shoutcast v1", "shoutcast2": "Shoutcast v2"}
-FORMATS = [("MP3", "mp3"), ("AAC (AAC-LC)", "aac"), ("AAC+ (HE-AAC)", "aacplus"), ("Ogg Vorbis (só Icecast)", "vorbis"), ("Opus (só Icecast)", "opus")]
-FORMAT_SHORT = {"mp3": "MP3", "aac": "AAC", "aacplus": "AAC+", "vorbis": "Vorbis", "opus": "Opus"}
-BITRATES = [24, 32, 48, 64, 96, 128, 160, 192, 256, 320]
+FORMATS = [("MP3", "mp3"), ("AAC-LC", "aac"), ("HE-AAC (AAC+)", "aac_he"), ("HE-AAC v2 (AAC+ v2)", "aac_he_v2"), ("Ogg Vorbis (só Icecast)", "vorbis"), ("Opus (só Icecast)", "opus")]
+FORMAT_SHORT = {"mp3": "MP3", "aac": "AAC-LC", "aac_he": "HE-AAC", "aac_he_v2": "HE-AAC v2", "aacplus": "HE-AAC", "vorbis": "Vorbis", "opus": "Opus"}
+BITRATES = [16, 20, 24, 32, 40, 48, 56, 64, 72, 80, 96, 128, 160, 192, 256, 320]
 SAMPLERATES = [22050, 32000, 44100, 48000]
 
 def resource(name):
@@ -453,6 +517,8 @@ class DestDialog(QDialog):
         self.cb_format = QComboBox()
         for t, d in FORMATS:
             self.cb_format.addItem(t, d)
+        aacplus_ffmpeg = getattr(self.engine, "ffmpeg_aacplus", "") or getattr(self.engine, "ffmpeg", None)
+        aacplus_available = _ffmpeg_has_encoder(aacplus_ffmpeg, "libfdk_aac")
         self.cb_bitrate = QComboBox()
         for b in BITRATES:
             self.cb_bitrate.addItem(f"{b} kbps", b)
@@ -468,6 +534,11 @@ class DestDialog(QDialog):
         self.cb_sr.activated.connect(self._format_compat)
         f.addRow("Predefinição de qualidade", self.cb_preset)
         f.addRow("Formato", self.cb_format)
+        if not aacplus_available:
+            aac_note = QLabel("HE-AAC e HE-AAC v2 ficam disponíveis ao instalar uma compilação 64-bit do FFmpeg com libfdk_aac, como ffmpeg-aacplus.exe ao lado do programa. AAC-LC usa o FFmpeg padrão.")
+            aac_note.setObjectName("hint")
+            aac_note.setWordWrap(True)
+            f.addRow(aac_note)
         f.addRow("Taxa de bits", self.cb_bitrate)
         f.addRow("Taxa de amostragem", self.cb_sr)
         f.addRow("Canais", self.cb_ch)
@@ -496,10 +567,26 @@ class DestDialog(QDialog):
         self.cb_ch.setCurrentIndex(self.cb_ch.findData(p["channels"]))
 
     def _format_compat(self, *_):
-        if self.cb_format.currentData() == "opus":
+        fmt = self.cb_format.currentData()
+        if fmt == "opus":
             idx = self.cb_sr.findData(48000)
             if idx >= 0:
                 self.cb_sr.setCurrentIndex(idx)
+        if fmt == "aac_he_v2":
+            # HE-AAC v2 usa Parametric Stereo: exige entrada/saída estéreo.
+            idx = self.cb_ch.findData(2)
+            if idx >= 0:
+                self.cb_ch.setCurrentIndex(idx)
+            if self.cb_bitrate.currentData() not in (24, 32, 40, 48):
+                idx = self.cb_bitrate.findData(32)
+                if idx >= 0: self.cb_bitrate.setCurrentIndex(idx)
+            if self.cb_sr.currentData() not in (32000, 44100, 48000):
+                idx = self.cb_sr.findData(44100)
+                if idx >= 0: self.cb_sr.setCurrentIndex(idx)
+        elif fmt == "aac_he":
+            if self.cb_bitrate.currentData() not in (32, 48, 64, 96):
+                idx = self.cb_bitrate.findData(64)
+                if idx >= 0: self.cb_bitrate.setCurrentIndex(idx)
 
     def _manual(self, *_):
         if not self._loading:
@@ -1413,7 +1500,7 @@ class MainWindow(QMainWindow):
         l1.addWidget(fm_note)
         v.addWidget(g1)
 
-        g2 = QGroupBox("Plugins VST2 (.dll) e VST3 (opcional) — aplicados depois da predefinição")
+        g2 = QGroupBox("PLUGINS EXTERNOS — VST2 (.dll) e VST3")
         l2 = QVBoxLayout(g2)
         t = QLabel("Equalizador, compressor, limiter, de-esser, exciter… Os plugins rodam num processo separado: a "
                    "janela do plugin abre sem travar o programa e, se um plugin falhar, a transmissão continua. "
@@ -1437,7 +1524,7 @@ class MainWindow(QMainWindow):
         l2.addWidget(self.lb_vst_state)
         r1, r2 = QHBoxLayout(), QHBoxLayout()
         self.vst_btns = []
-        for text, fn, row in [("Procurar instalados…", self._vst_scan, r1), ("Adicionar plugin (.dll / .vst3)…", self._vst_add_file, r1),
+        for text, fn, row in [("Procurar instalados…", self._vst_scan, r1), ("Adicionar VST2 / VST3…", self._vst_add_file, r1),
                               ("Ler uma pasta de plugins…", self._vst_scan_folder, r1),
                               ("Abrir janela do plugin", self._vst_edit, r2), ("▲", lambda: self._vst_move(-1), r2),
                               ("▼", lambda: self._vst_move(1), r2), ("Remover", self._vst_remove, r2)]:
@@ -2778,16 +2865,22 @@ class MainWindow(QMainWindow):
         if err:
             warn(f"[{c['name']}] {err}")
             return False
-        if c.get("format") == "aacplus":
-            try:
-                probe = subprocess.run([self.engine.ffmpeg, "-hide_banner", "-encoders"],
-                                       capture_output=True, text=True, timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-                if "libfdk_aac" not in (probe.stdout or "") + (probe.stderr or ""):
-                    warn("AAC+ (HE-AAC) exige uma versão do FFmpeg compilada com libfdk_aac. "
-                         "Este FFmpeg não oferece esse codificador; escolha AAC-LC ou instale uma compilação compatível.")
-                    return False
-            except Exception as exc:
-                warn(f"Não foi possível verificar o suporte a AAC+: {exc}")
+        if c.get("format") in ("aac_he", "aac_he_v2", "aacplus"):
+            aac_ffmpeg = self.engine.ffmpeg_for(c)
+            if not _ffmpeg_has_encoder(aac_ffmpeg, "libfdk_aac"):
+                warn("Este perfil exige FFmpeg 64-bit com libfdk_aac. Coloque uma compilação compatível como ffmpeg-aacplus.exe na pasta do MGA Encoder ou defina MGA_FFMPEG_AACPLUS. AAC-LC continua disponível no FFmpeg padrão.")
+                return False
+            if c.get("format") == "aac_he_v2" and int(c.get("channels", 2)) != 2:
+                warn("HE-AAC v2 exige estéreo. Selecione dois canais.")
+                return False
+            if c.get("format") == "aac_he_v2" and int(c.get("bitrate", 32)) not in (24, 32, 40, 48):
+                warn("Para HE-AAC v2, selecione 24, 32, 40 ou 48 kbps.")
+                return False
+            if c.get("format") == "aac_he" and int(c.get("bitrate", 64)) not in (32, 48, 56, 64, 72, 80, 96):
+                warn("Para HE-AAC, selecione um bitrate entre 32 e 96 kbps.")
+                return False
+            if not _ffmpeg_can_encode_aac_profile(aac_ffmpeg, c["format"], c["bitrate"], c["samplerate"], c["channels"]):
+                warn("O FFmpeg foi localizado, mas falhou no teste real de codificação deste perfil AAC. Confira versão, taxa de amostragem, canais e bitrate da compilação FDK AAC.")
                 return False
         # Fontes exclusivas são abertas pela própria estação em Destination.start().
         # Só a fonte compartilhada depende da captura geral da interface.
