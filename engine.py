@@ -966,6 +966,8 @@ class Destination:
     def push_meta(self, delay=0.0):
         if delay:
             time.sleep(delay)
+        if self.cfg.get("server_type") == "internal":
+            return  # O servidor interno ainda não publica metadados ICY dinâmicos.
         text = (self.cfg.get("station_meta_text") or self.eng.station_now_playing.get(self.id) or self.eng.now_playing or "").strip()
         if text and self.connected and text != self._last_sent:
             ok, msg = update_metadata(self.cfg, text)

@@ -36,9 +36,13 @@ DEST_DEFAULTS = {
     "name": "Transmissão 1",
     "auto_start": True,            # entra em "Iniciar todas" e no início automático por sinal
     # servidor
-    "server_type": "icecast",      # icecast | shoutcast1 | shoutcast2
+    "server_type": "icecast",      # icecast | shoutcast1 | shoutcast2 | radioboss_cloud | internal
     "host": "localhost",
     "port": 8000,
+    "bind_host": "0.0.0.0",
+    "max_listeners": 100,
+    "auto_reconnect": True,
+    "reconnect_interval": 5,
     "username": "source",
     "password": "",
     "mount": "/stream",

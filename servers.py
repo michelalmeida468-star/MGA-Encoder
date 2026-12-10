@@ -6,8 +6,17 @@ import socket
 import urllib.error
 import urllib.parse
 import urllib.request
+import http.server
+import queue
+import threading
 
 ICECAST, SC1, SC2 = "icecast", "shoutcast1", "shoutcast2"
+RADIOBOSS_CLOUD = "radioboss_cloud"
+INTERNAL = "internal"
+
+
+def _protocol_type(server_type):
+    return ICECAST if server_type == RADIOBOSS_CLOUD else server_type
 CONTENT_TYPES = {"mp3": "audio/mpeg", "aac": "audio/aac", "aac_he": "audio/aacp", "aac_he_v2": "audio/aacp", "aacplus": "audio/aacp", "vorbis": "audio/ogg", "opus": "audio/ogg"}
 UA = "MGAEncoder/1.0"
 
@@ -37,7 +46,7 @@ def _recv_headers(sock, limit=8192) -> bytes:
 
 def connect_source(cfg) -> socket.socket:
     """Abre a conexão de fonte e devolve o socket pronto para receber áudio."""
-    st = cfg["server_type"]
+    st = _protocol_type(cfg["server_type"])
     host = cfg["host"].strip()
     port = int(cfg["port"])
     ctype = CONTENT_TYPES[cfg["format"]]
@@ -106,7 +115,7 @@ def _http_get(url, auth=None, timeout=6) -> str:
 
 def fetch_stats(cfg):
     """Devolve {'listeners': int, 'peak': int|None} ou None se não achou."""
-    st = cfg["server_type"]
+    st = _protocol_type(cfg["server_type"])
     host, port = cfg["host"].strip(), int(cfg["port"])
     if st == ICECAST:
         data = json.loads(_http_get(f"http://{host}:{port}/status-json.xsl"))
@@ -133,7 +142,7 @@ def fetch_stats(cfg):
 
 def update_metadata(cfg, title: str):
     """Atualiza o título da música no servidor. Devolve (ok, mensagem)."""
-    st = cfg["server_type"]
+    st = _protocol_type(cfg["server_type"])
     host, port = cfg["host"].strip(), int(cfg["port"])
     # Icecast e Shoutcast v2 aceitam UTF-8; o Shoutcast v1 espera ANSI (Windows-1252)
     t = (urllib.parse.quote(title, encoding="cp1252", errors="replace") if st == SC1
@@ -154,3 +163,132 @@ def update_metadata(cfg, title: str):
         return False, f"Servidor recusou o título (HTTP {e.code})."
     except Exception as e:
         return False, f"Falha ao atualizar título: {e}"
+
+
+
+class _LocalBroadcastHTTPServer(http.server.ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+
+
+class InternalStreamServer:
+    """Servidor HTTP interno simples para distribuir o fluxo codificado aos ouvintes."""
+
+    def __init__(self, bind_host, port, mount, max_listeners, audio_format, station_name, bitrate):
+        self.bind_host = bind_host or "0.0.0.0"
+        self.port = int(port)
+        self.mount = _mount({"mount": mount})
+        self.max_listeners = max(1, int(max_listeners or 100))
+        self.audio_format = audio_format
+        self.station_name = station_name or "Rádio MGA"
+        self.bitrate = int(bitrate or 128)
+        self._clients = set()
+        self._lock = threading.Lock()
+        self._server = None
+        self._thread = None
+        self.publisher = self._Publisher(self)
+
+    class _Publisher:
+        def __init__(self, owner):
+            self.owner = owner
+
+        def sendall(self, data):
+            self.owner.publish(data)
+
+        def close(self):
+            return
+
+    def start(self):
+        owner = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.0"
+
+            def log_message(self, *_args):
+                return
+
+            def do_GET(self):
+                requested = urllib.parse.urlsplit(self.path).path
+                if requested != owner.mount:
+                    self.send_error(404, "Caminho de transmissão não encontrado")
+                    return
+                client_queue = queue.Queue(maxsize=128)
+                with owner._lock:
+                    if len(owner._clients) >= owner.max_listeners:
+                        self.send_error(503, "Limite de ouvintes atingido")
+                        return
+                    owner._clients.add(client_queue)
+                try:
+                    content_type = CONTENT_TYPES.get(owner.audio_format, "application/octet-stream")
+                    self.send_response(200, "OK")
+                    self.send_header("Content-Type", content_type)
+                    self.send_header("Cache-Control", "no-cache, no-store")
+                    self.send_header("Connection", "close")
+                    self.send_header("icy-name", owner.station_name)
+                    self.send_header("icy-br", str(owner.bitrate))
+                    self.end_headers()
+                    self.wfile.flush()
+                    while True:
+                        try:
+                            chunk = client_queue.get(timeout=15.0)
+                        except queue.Empty:
+                            continue
+                        if chunk is None:
+                            break
+                        self.wfile.write(chunk)
+                        self.wfile.flush()
+                except (BrokenPipeError, ConnectionResetError, OSError):
+                    pass
+                finally:
+                    with owner._lock:
+                        owner._clients.discard(client_queue)
+
+        self._server = _LocalBroadcastHTTPServer((self.bind_host, self.port), Handler)
+        self.port = int(self._server.server_address[1])
+        self._thread = threading.Thread(target=self._server.serve_forever,
+                                         name=f"MGA-ServidorInterno-{self.port}", daemon=True)
+        self._thread.start()
+        return self
+
+    def publish(self, chunk):
+        if not chunk:
+            return
+        with self._lock:
+            clients = tuple(self._clients)
+        for client_queue in clients:
+            try:
+                client_queue.put_nowait(bytes(chunk))
+            except queue.Full:
+                try:
+                    client_queue.get_nowait()
+                except queue.Empty:
+                    pass
+                try:
+                    client_queue.put_nowait(bytes(chunk))
+                except queue.Full:
+                    pass
+
+    @property
+    def listener_count(self):
+        with self._lock:
+            return len(self._clients)
+
+    def close(self):
+        server, self._server = self._server, None
+        if server is not None:
+            with self._lock:
+                clients = tuple(self._clients)
+            for client_queue in clients:
+                try:
+                    client_queue.put_nowait(None)
+                except queue.Full:
+                    try:
+                        client_queue.get_nowait()
+                        client_queue.put_nowait(None)
+                    except queue.Empty:
+                        pass
+            server.shutdown()
+            server.server_close()
+        thread, self._thread = self._thread, None
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=2.0)

@@ -103,8 +103,10 @@ class EncoderProbeThread(QThread):
 
 
 SERVER_TYPES = [("Icecast 2 (2.4 ou superior)", "icecast"), ("Shoutcast v1", "shoutcast1"),
-                ("Shoutcast v2", "shoutcast2")]
-SERVER_SHORT = {"icecast": "Icecast", "shoutcast1": "Shoutcast v1", "shoutcast2": "Shoutcast v2"}
+                ("Shoutcast v2", "shoutcast2"), ("RadioBOSS Cloud (compatível com Icecast)", "radioboss_cloud"),
+                ("Iniciar servidor interno", "internal")]
+SERVER_SHORT = {"icecast": "Icecast", "shoutcast1": "Shoutcast v1", "shoutcast2": "Shoutcast v2",
+                "radioboss_cloud": "RadioBOSS Cloud", "internal": "Servidor interno"}
 FORMATS = [("MP3", "mp3"), ("AAC-LC", "aac"), ("HE-AAC (AAC+)", "aac_he"), ("HE-AAC v2 (AAC+ v2)", "aac_he_v2"), ("Ogg Vorbis (só Icecast)", "vorbis"), ("Opus (só Icecast)", "opus")]
 FORMAT_SHORT = {"mp3": "MP3", "aac": "AAC-LC", "aac_he": "HE-AAC", "aac_he_v2": "HE-AAC v2", "aacplus": "HE-AAC", "vorbis": "Vorbis", "opus": "Opus"}
 BITRATES = [16, 20, 24, 32, 40, 48, 56, 64, 72, 80, 96, 128, 160, 192, 256, 320]
@@ -138,9 +140,9 @@ def make_icon(live: bool) -> QIcon:
 def validate_dest(c):
     if not c.get("host", "").strip():
         return "Informe o endereço do servidor."
-    if not c.get("password"):
+    if c["server_type"] != "internal" and not c.get("password"):
         return "Informe a senha da fonte."
-    if c["server_type"] != "icecast" and c["format"] in ("vorbis", "opus"):
+    if c["server_type"] not in ("icecast", "radioboss_cloud", "internal") and c["format"] in ("vorbis", "opus"):
         return "Shoutcast aceita apenas MP3 e AAC. Escolha outro formato ou use Icecast."
     return None
 
@@ -328,6 +330,14 @@ class DestDialog(QDialog):
         self.e_host = QLineEdit()
         self.sp_port = QSpinBox()
         self.sp_port.setRange(1, 65534)
+        self.chk_auto_reconnect = QCheckBox("Reconectar automaticamente quando a conexão cair")
+        self.sp_reconnect_seconds = QSpinBox()
+        self.sp_reconnect_seconds.setRange(1, 120)
+        self.sp_reconnect_seconds.setSuffix(" segundos")
+        self.chk_auto_reconnect.toggled.connect(self.sp_reconnect_seconds.setEnabled)
+        self.sp_max_listeners = QSpinBox()
+        self.sp_max_listeners.setRange(1, 10000)
+        self.sp_max_listeners.setValue(100)
         self.lb_hint = QLabel("Porta de escuta do servidor. O encoder usa automaticamente porta + 1.")
         self.lb_hint.setObjectName("hint")
         self.e_user = QLineEdit()
@@ -343,7 +353,9 @@ class DestDialog(QDialog):
         self.chk_public = QCheckBox("Listar em diretórios públicos")
         rows = [("Nome da transmissão", self.e_name), (None, self.chk_auto), ("Tipo de servidor", self.cb_type),
                 ("Endereço (host)", self.e_host), ("Porta", self.sp_port), (None, self.lb_hint),
-                ("Usuário", self.e_user), ("Senha da fonte", self.e_pass), ("Mountpoint", self.e_mount),
+                (None, self.chk_auto_reconnect), ("Intervalo de reconexão", self.sp_reconnect_seconds),
+                ("Máximo de ouvintes", self.sp_max_listeners),
+                ("Usuário", self.e_user), ("Senha da fonte", self.e_pass), ("Ponto de transmissão", self.e_mount),
                 ("Stream ID (SID)", self.sp_sid), ("Senha de admin", self.e_admin),
                 ("Nome da rádio", self.e_sname), ("Gênero", self.e_genre), ("Descrição", self.e_desc),
                 ("Site", self.e_url), (None, self.chk_public)]
@@ -604,11 +616,24 @@ class DestDialog(QDialog):
 
     def _update_rows(self, *_):
         t = self.cb_type.currentData()
-        self.f.setRowVisible(self.e_user, t == "icecast")
-        self.f.setRowVisible(self.e_mount, t == "icecast")
-        self.f.setRowVisible(self.lb_hint, t != "icecast")
+        icecast_family = t in ("icecast", "radioboss_cloud")
+        internal = t == "internal"
+        self.f.setRowVisible(self.e_user, icecast_family)
+        self.f.setRowVisible(self.e_pass, not internal)
+        self.f.setRowVisible(self.e_mount, icecast_family or internal)
+        self.f.setRowVisible(self.lb_hint, not icecast_family)
         self.f.setRowVisible(self.sp_sid, t == "shoutcast2")
         self.f.setRowVisible(self.e_admin, t == "shoutcast2")
+        self.f.setRowVisible(self.sp_max_listeners, internal)
+        if internal:
+            self.lb_hint.setText("O MGA abrirá um endereço de áudio no próprio computador. Para ouvintes externos, libere a porta no roteador e no firewall.")
+            self.e_host.setPlaceholderText("Endereço para os ouvintes (ex.: 192.168.1.20)")
+        elif t == "radioboss_cloud":
+            self.lb_hint.setText("Use o endereço, a porta, o usuário, a senha e o ponto de transmissão informados no painel do RadioBOSS Cloud. A conexão utiliza Icecast.")
+            self.e_host.setPlaceholderText("Endereço fornecido pelo RadioBOSS Cloud")
+        else:
+            self.lb_hint.setText("Porta de escuta do servidor. O Shoutcast recebe a conexão de envio automaticamente na porta + 1.")
+            self.e_host.setPlaceholderText("Endereço do servidor")
 
     def _preset_changed(self, name):
         p = PRESET_MAP.get(name)
@@ -652,6 +677,10 @@ class DestDialog(QDialog):
         self.cb_type.setCurrentIndex(max(0, self.cb_type.findData(c["server_type"])))
         self.e_host.setText(c["host"])
         self.sp_port.setValue(int(c["port"]))
+        self.chk_auto_reconnect.setChecked(bool(c.get("auto_reconnect", True)))
+        self.sp_reconnect_seconds.setValue(max(1, min(120, int(c.get("reconnect_interval", 5) or 5))))
+        self.sp_reconnect_seconds.setEnabled(self.chk_auto_reconnect.isChecked())
+        self.sp_max_listeners.setValue(max(1, min(10000, int(c.get("max_listeners", 100) or 100))))
         self.e_user.setText(c["username"])
         self.e_pass.setText(c["password"])
         self.e_mount.setText(c["mount"])
@@ -705,6 +734,8 @@ class DestDialog(QDialog):
         c = dict(self.cfg)
         c.update(name=self.e_name.text().strip() or "Transmissão", auto_start=self.chk_auto.isChecked(),
                  server_type=self.cb_type.currentData(), host=self.e_host.text().strip(), port=self.sp_port.value(),
+                 bind_host="0.0.0.0", max_listeners=self.sp_max_listeners.value(),
+                 auto_reconnect=self.chk_auto_reconnect.isChecked(), reconnect_interval=self.sp_reconnect_seconds.value(),
                  username=self.e_user.text().strip() or "source", password=self.e_pass.text(),
                  mount=self.e_mount.text().strip() or "/stream", sid=self.sp_sid.value(),
                  admin_password=self.e_admin.text(), station_name=self.e_sname.text(), genre=self.e_genre.text(),
@@ -749,7 +780,7 @@ class DestDialog(QDialog):
         if c.get("audio_source_mode") == "output" and not c.get("audio_output_device"):
             QMessageBox.warning(self, "Fonte de áudio", "Selecione o dispositivo de saída desta estação.")
             return
-        if c["server_type"] != "icecast" and c["format"] in ("vorbis", "opus"):
+        if c["server_type"] not in ("icecast", "radioboss_cloud", "internal") and c["format"] in ("vorbis", "opus"):
             QMessageBox.warning(self, "Transmissão", "Shoutcast aceita apenas MP3 e AAC. "
                                                      "Escolha outro formato ou use Icecast.")
             return
@@ -2812,7 +2843,7 @@ class MainWindow(QMainWindow):
     @staticmethod
     def _srv_text(c):
         s = f"{SERVER_SHORT.get(c['server_type'], c['server_type'])} · {c['host']}:{c['port']}"
-        return s + (c["mount"] if c["server_type"] == "icecast" else "")
+        return s + (c["mount"] if c["server_type"] in ("icecast", "radioboss_cloud", "internal") else "")
 
     @staticmethod
     def _fmt_text(c):

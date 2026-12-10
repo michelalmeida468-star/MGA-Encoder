@@ -180,6 +180,18 @@ PRESETS = {
 
 }
 
+PRESETS.update({
+    "MGA | Valvulado Suave": (
+        "Coloração harmônica discreta, corpo moderado e suavidade. Preserva a dinâmica e evita saturação evidente.",
+        dict(PRESETS["MGA | Suave e Acústico"][1], tube_drive=1.45, tube_mix=0.16, tube_asymmetry=0.025)),
+    "MGA | Valvulado para Locução": (
+        "Coloração harmônica mais presente para voz: densidade e corpo sem exagerar nos graves nem endurecer as sibilâncias.",
+        dict(PRESETS["MGA | Voz e Jornalismo"][1], tube_drive=1.75, tube_mix=0.23, tube_asymmetry=0.045)),
+    "MGA | Valvulado de Estúdio": (
+        "Enriquecimento harmônico moderado, com transparência e definição para música, voz e produção de estúdio.",
+        dict(PRESETS["MGA | Transparente"][1], tube_drive=1.60, tube_mix=0.20, tube_asymmetry=0.035)),
+})
+
 _CROSSOVERS = (120.0, 500.0, 2200.0, 6500.0)
 
 
@@ -211,9 +223,34 @@ class _Crossover:
         return lo, hi
 
 
+class _TubeStage:
+    """Coloração harmônica suave inspirada na saturação de circuitos valvulados.
+
+    Não simula uma válvula física específica. Usa uma curva não linear suave,
+    assimetria controlada e mistura paralela para acrescentar harmônicos sem
+    substituir a dinâmica principal do MGA.
+    """
+    def __init__(self, drive=1.5, mix=0.2, asymmetry=0.03):
+        self.drive = max(1.0, min(3.0, float(drive)))
+        self.mix = max(0.0, min(0.5, float(mix)))
+        self.asymmetry = max(0.0, min(0.12, float(asymmetry)))
+
+    def process(self, block):
+        x = np.asarray(block, dtype=np.float32)
+        if x.ndim != 2 or x.shape[0] == 0 or self.mix <= 0.0:
+            return x
+        driven = np.tanh(x * np.float32(self.drive)).astype(np.float32) / np.float32(self.drive)
+        if self.asymmetry:
+            even = np.square(driven, dtype=np.float32)
+            even -= np.mean(even, axis=0, keepdims=True)
+            driven = driven + even * np.float32(self.asymmetry)
+        return (x * np.float32(1.0 - self.mix) + driven * np.float32(self.mix)).astype(np.float32, copy=False)
+
+
 class _Dynamics:
     def __init__(self, cfg, sr):
         self.cfg, self.sr = cfg, sr
+        self.tube = (_TubeStage(cfg.get('tube_drive', 1.5), cfg.get('tube_mix', 0.0), cfg.get('tube_asymmetry', 0.03)) if cfg.get('tube_mix', 0.0) else None)
         self.agc_gain = 1.0
         self.band_gain = np.ones(5, dtype=np.float64)
         self.subsonic = Pedalboard([HighpassFilter(float(cfg.get("hpf", 28.0))),
@@ -258,6 +295,8 @@ class _Dynamics:
     def process(self, x, sr):
         if x.shape[0] == 0:
             return x
+        if self.tube is not None:
+            x = self.tube.process(x)
         enabled = bool(self.cfg.get("enabled"))
         dt = x.shape[0] / float(sr)
         if enabled:
@@ -391,7 +430,7 @@ class Processor:
         if self._deesser_override is not None:
             cfg["deesser"] = self._deesser_override
         user_eq_active = any(abs(float(b[1])) >= 0.01 for b in cfg.get("user_eq", ()))
-        dynamics = _Dynamics(cfg, 48000) if (cfg.get("enabled") or user_eq_active or cfg.get("deesser")) else None
+        dynamics = _Dynamics(cfg, 48000) if (cfg.get("enabled") or user_eq_active or cfg.get("deesser") or cfg.get("tube_mix", 0.0) > 0.0) else None
         limiter = LookaheadLimiter(cfg.get("ceiling", -1.0), cfg.get("release", 180.0), sample_rate=48000)
         with self._lock:
             self.preset, self._cfg, self._dynamics, self._limiter = name, cfg, dynamics, limiter
