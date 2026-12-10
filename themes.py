@@ -1,72 +1,31 @@
-"""Temas de cores do programa (todos com cores que combinam entre si)."""
+"""Paletas semânticas do MGA Encoder 4.0.
+
+Cada tema define papéis de cor (fundo, superfície, texto, ação e estados).
+Os widgets Qt recebem a paleta e uma folha global, evitando cores fixas em
+abas, diálogos, menus, campos e cartões.
+"""
 from PySide6.QtGui import QColor, QPalette
 
 DEFAULT_THEME = "Escuro (padrão)"
 
-# window = fundo; base = campos de texto/listas; card = painel de estatísticas; hint = texto secundário
 THEMES = {
-    "Escuro (padrão)": dict(window="#202124", base="#202124", text="#e8eaed", button="#3a3b40", highlight="#4388d8",
-                            hl_text="#ffffff", card="#292a2e", hint="#aeb0b5", border="#3b3c40", meter_bg="#17181a",
-                            big="#ffffff", good="#27c65b", warn="#f0b323", bad="#e34b43", muted="#9da0a6"),
-    "Claro": dict(window="#f1f4f9", base="#ffffff", text="#1d2433", button="#e1e7f0", highlight="#2563eb",
-                  hl_text="#ffffff", card="#ffffff", hint="#5b6b84", border="#c4cddb", meter_bg="#d9dfe9",
-                  big="#0f172a", good="#15803d", warn="#b45309", bad="#c0392b", muted="#6b7280"),
-    "Azul-noite": dict(window="#0f1a2e", base="#0b1424", text="#dbe7ff", button="#1b2c4a", highlight="#38bdf8",
-                       hl_text="#04121f", card="#14233d", hint="#7f9cc7", border="#27406b", meter_bg="#16253f",
-                       big="#eaf3ff", good="#34d399", warn="#fbbf24", bad="#f87171", muted="#7f9cc7"),
-    "Esmeralda": dict(window="#10211c", base="#0c1815", text="#dff5ec", button="#1b3a31", highlight="#34d399",
-                      hl_text="#04130d", card="#16302a", hint="#86b5a6", border="#2a5547", meter_bg="#16302a",
-                      big="#effff8", good="#4ade80", warn="#fbbf24", bad="#f87171", muted="#86b5a6"),
-    "Violeta": dict(window="#1c1630", base="#150f26", text="#ece6ff", button="#2d2350", highlight="#a78bfa",
-                    hl_text="#140d2b", card="#241b40", hint="#a595d1", border="#43357a", meter_bg="#2a2048",
-                    big="#f6f2ff", good="#4ade80", warn="#fbbf24", bad="#fb7185", muted="#a595d1"),
-    "Pôr do sol": dict(window="#2a1a1a", base="#201212", text="#ffeede", button="#43271f", highlight="#fb923c",
-                       hl_text="#220e03", card="#36211c", hint="#d1a38f", border="#6a3b2c", meter_bg="#3a2420",
-                       big="#fff6ec", good="#a3e635", warn="#fcd34d", bad="#fb7185", muted="#d1a38f"),
-    "Alto contraste": dict(window="#000000", base="#000000", text="#ffffff", button="#1a1a1a", highlight="#ffd400",
-                           hl_text="#000000", card="#0d0d0d", hint="#d0d0d0", border="#ffffff", meter_bg="#2a2a2a",
-                           big="#ffd400", good="#00ff66", warn="#ffd400", bad="#ff5252", muted="#c0c0c0"),
+    "Escuro (padrão)": dict(window="#171b22", base="#10141b", text="#e8edf5", button="#2b3442", highlight="#4b91e2", hl_text="#07182b", card="#202936", hint="#aebbd0", border="#39475a", meter_bg="#0b1017", big="#ffffff", good="#28b86b", warn="#f2b84b", bad="#e35d65", muted="#8794a8"),
+    "Grafite": dict(window="#20242b", base="#171b21", text="#edf0f4", button="#343b46", highlight="#82aef5", hl_text="#101a2a", card="#292f38", hint="#b2bbc8", border="#48515e", meter_bg="#12161c", big="#ffffff", good="#52c98a", warn="#f2c15c", bad="#ef7777", muted="#9ca7b5"),
+    "Azul-noite": dict(window="#101b2d", base="#0a1423", text="#e4edff", button="#203451", highlight="#55b9ee", hl_text="#071827", card="#172943", hint="#a6bbda", border="#345071", meter_bg="#081321", big="#f5f8ff", good="#4bd49a", warn="#f4c45e", bad="#ff777d", muted="#8fa8ca"),
+    "Oceano": dict(window="#0d2632", base="#071b25", text="#e1f4f8", button="#194354", highlight="#45c3d5", hl_text="#06232b", card="#143543", hint="#a4cbd3", border="#2d6474", meter_bg="#071923", big="#f5ffff", good="#55d6b0", warn="#f5c56a", bad="#ff7d88", muted="#91b8c2"),
+    "Esmeralda": dict(window="#12251f", base="#0b1915", text="#e5f5ed", button="#214437", highlight="#55c99b", hl_text="#08251a", card="#19372d", hint="#a9cbbb", border="#386452", meter_bg="#091711", big="#f5fff9", good="#6bd69a", warn="#f3c66b", bad="#f27d7d", muted="#91b4a4"),
+    "Violeta": dict(window="#211a32", base="#171126", text="#f0eaff", button="#382b55", highlight="#b19aff", hl_text="#20143a", card="#2b2142", hint="#c0b2df", border="#514174", meter_bg="#120d20", big="#ffffff", good="#68d7ae", warn="#f4c86b", bad="#ff8297", muted="#a99bc9"),
+    "Pôr do sol": dict(window="#2b201d", base="#1d1513", text="#fff0e6", button="#493027", highlight="#f39a62", hl_text="#2a1308", card="#392821", hint="#d8b8a8", border="#68483b", meter_bg="#1a110e", big="#fffaf5", good="#a5d879", warn="#f5c56a", bad="#ff8585", muted="#c3a091"),
+    "Magenta": dict(window="#281725", base="#1b101b", text="#faeefa", button="#482c45", highlight="#e78ac8", hl_text="#2a1024", card="#352238", hint="#d2afd0", border="#69456a", meter_bg="#160d17", big="#fffaff", good="#65d5b4", warn="#f3ca69", bad="#ff8296", muted="#b99ab8"),
+    "Dourado": dict(window="#252116", base="#19160e", text="#f6efd9", button="#453b22", highlight="#e3bd61", hl_text="#261b05", card="#332b1b", hint="#cfc09a", border="#655735", meter_bg="#171309", big="#fffbed", good="#a8d77d", warn="#f1c15b", bad="#f08079", muted="#b8a77c"),
+    "Vinho": dict(window="#2b1721", base="#1c0e16", text="#faeaf0", button="#4a2938", highlight="#e8799c", hl_text="#2b101b", card="#38202c", hint="#d7adbd", border="#694255", meter_bg="#170b11", big="#fff8fb", good="#72d59d", warn="#f1c76b", bad="#ff8290", muted="#c19aaa"),
+    "Claro": dict(window="#edf1f6", base="#ffffff", text="#202b3a", button="#dce4ef", highlight="#2869bd", hl_text="#ffffff", card="#ffffff", hint="#52647b", border="#c5d0df", meter_bg="#dce4ed", big="#142033", good="#16834c", warn="#a85e08", bad="#b8323c", muted="#63748a"),
+    "Menta (claro)": dict(window="#edf6f1", base="#ffffff", text="#19382e", button="#d8eae0", highlight="#167d60", hl_text="#ffffff", card="#ffffff", hint="#526f63", border="#bfd8ca", meter_bg="#d7e8de", big="#102b21", good="#167c45", warn="#9a5c0a", bad="#b8323c", muted="#60796d"),
+    "Lavanda (claro)": dict(window="#f3f0fa", base="#ffffff", text="#2a2140", button="#e4def1", highlight="#7052bd", hl_text="#ffffff", card="#ffffff", hint="#655b80", border="#d1c8e5", meter_bg="#e5def0", big="#211833", good="#167c50", warn="#98600d", bad="#b8324c", muted="#756a8e"),
+    "Areia (claro)": dict(window="#f6f0e5", base="#fffdf8", text="#382c1e", button="#eadfc9", highlight="#a95b1c", hl_text="#ffffff", card="#fffdf8", hint="#75664f", border="#d8c9ad", meter_bg="#e9dfcc", big="#2a1e12", good="#397a36", warn="#94540b", bad="#ad3030", muted="#7f7059"),
+    "Céu (claro)": dict(window="#edf4fb", base="#ffffff", text="#172d45", button="#dce8f5", highlight="#246bb5", hl_text="#ffffff", card="#ffffff", hint="#526d89", border="#c4d5e7", meter_bg="#dce7f2", big="#10243a", good="#187b49", warn="#995c0b", bad="#b8323c", muted="#637d98"),
+    "Alto contraste": dict(window="#000000", base="#000000", text="#ffffff", button="#202020", highlight="#ffe04a", hl_text="#000000", card="#101010", hint="#e0e0e0", border="#ffffff", meter_bg="#242424", big="#ffffff", good="#00e676", warn="#ffe04a", bad="#ff5252", muted="#d0d0d0"),
 }
-
-
-THEMES.update({
-    "Grafite": dict(window="#202124", base="#17181a", text="#e8eaed", button="#34363a", highlight="#8ab4f8",
-                    hl_text="#0b1d3a", card="#2a2b2f", hint="#9aa0a6", border="#45484d", meter_bg="#2f3135",
-                    big="#ffffff", good="#81c995", warn="#fdd663", bad="#f28b82", muted="#9aa0a6"),
-    "Oceano": dict(window="#0b2230", base="#071a26", text="#d6eef7", button="#14394f", highlight="#22d3ee",
-                   hl_text="#031a22", card="#102f42", hint="#7fb5c9", border="#1f5673", meter_bg="#123246",
-                   big="#effbff", good="#5eead4", warn="#fbbf24", bad="#fb7185", muted="#7fb5c9"),
-    "Floresta": dict(window="#14231a", base="#0e1a13", text="#e0f0e4", button="#223d2c", highlight="#86efac",
-                     hl_text="#06210f", card="#1b3224", hint="#8fb89d", border="#2f5a40", meter_bg="#1f3a29",
-                     big="#f3fff6", good="#a3e635", warn="#fcd34d", bad="#fda4af", muted="#8fb89d"),
-    "Magenta Neon": dict(window="#1a0f1f", base="#120a16", text="#f7e6fb", button="#33203d", highlight="#f472b6",
-                         hl_text="#2a0820", card="#26172e", hint="#c39bd0", border="#55336a", meter_bg="#2e1c37",
-                         big="#fff0fb", good="#5eead4", warn="#fde047", bad="#fb7185", muted="#c39bd0"),
-    "Dourado": dict(window="#17140d", base="#100e08", text="#f3ead2", button="#332c18", highlight="#facc15",
-                    hl_text="#241c02", card="#221e12", hint="#c2b27a", border="#5a4e25", meter_bg="#2a2415",
-                    big="#fff8e1", good="#a3e635", warn="#fbbf24", bad="#f87171", muted="#c2b27a"),
-    "Carvão e Laranja": dict(window="#1c1c1c", base="#121212", text="#f0f0f0", button="#333333", highlight="#ff8a3d",
-                             hl_text="#241000", card="#262626", hint="#a8a8a8", border="#4a4a4a", meter_bg="#2d2d2d",
-                             big="#ffffff", good="#7ddc6b", warn="#ffc247", bad="#ff6b6b", muted="#a8a8a8"),
-    "Café": dict(window="#241a14", base="#1a120d", text="#f2e6dc", button="#42312a", highlight="#e0a96d",
-                 hl_text="#2a1706", card="#2e221b", hint="#bfa38d", border="#5e4636", meter_bg="#36281f",
-                 big="#fff4e8", good="#9ae6a0", warn="#f6c453", bad="#f08a7a", muted="#bfa38d"),
-    "Vinho": dict(window="#25101a", base="#1b0a12", text="#fbe7ee", button="#44202f", highlight="#e11d48",
-                  hl_text="#ffffff", card="#331926", hint="#d4a0b3", border="#6a3047", meter_bg="#3b1d2b",
-                  big="#fff1f5", good="#86efac", warn="#fcd34d", bad="#fda4af", muted="#d4a0b3"),
-    "Menta (claro)": dict(window="#eef7f2", base="#ffffff", text="#12302a", button="#d6eadf", highlight="#0b7f5f",
-                          hl_text="#ffffff", card="#ffffff", hint="#4f7064", border="#b6d3c6", meter_bg="#d3e6dc",
-                          big="#06241c", good="#15803d", warn="#b45309", bad="#b91c1c", muted="#5b7a6d"),
-    "Lavanda (claro)": dict(window="#f4f1fb", base="#ffffff", text="#251b3f", button="#e4dcf6", highlight="#6d4bd6",
-                            hl_text="#ffffff", card="#ffffff", hint="#6a5c8c", border="#cdc2e6", meter_bg="#e0d8f2",
-                            big="#1a1230", good="#15803d", warn="#b45309", bad="#be123c", muted="#6f6291"),
-    "Areia (claro)": dict(window="#f8f3ea", base="#fffdf8", text="#33291a", button="#ece0c8", highlight="#c2570c",
-                          hl_text="#ffffff", card="#fffdf8", hint="#7a6a4f", border="#d9c9a8", meter_bg="#e8dcc2",
-                          big="#241a0b", good="#3f7d20", warn="#a16207", bad="#b91c1c", muted="#7f7156"),
-    "Céu (claro)": dict(window="#eef5fc", base="#ffffff", text="#10243a", button="#d9e7f6", highlight="#1d6fd1",
-                        hl_text="#ffffff", card="#ffffff", hint="#51708f", border="#bcd0e6", meter_bg="#d5e3f2",
-                        big="#0a1b2e", good="#15803d", warn="#b45309", bad="#c0392b", muted="#5d7a99"),
-})
 
 
 def get(name):
@@ -74,41 +33,60 @@ def get(name):
 
 
 def apply_theme(app, name):
-    """Aplica a paleta e a folha de estilo a todo o programa. Devolve o dicionário de cores."""
+    """Aplica um tema global e consistente a todos os widgets Qt existentes e novos."""
     t = get(name)
     c = {k: QColor(v) for k, v in t.items()}
     p = QPalette()
-    p.setColor(QPalette.Window, c["window"])
-    p.setColor(QPalette.WindowText, c["text"])
-    p.setColor(QPalette.Base, c["base"])
-    p.setColor(QPalette.AlternateBase, c["window"])
-    p.setColor(QPalette.Text, c["text"])
-    p.setColor(QPalette.Button, c["button"])
-    p.setColor(QPalette.ButtonText, c["text"])
-    p.setColor(QPalette.Highlight, c["highlight"])
-    p.setColor(QPalette.HighlightedText, c["hl_text"])
-    p.setColor(QPalette.ToolTipBase, c["button"])
-    p.setColor(QPalette.ToolTipText, c["text"])
-    p.setColor(QPalette.PlaceholderText, c["hint"])
-    p.setColor(QPalette.Link, c["highlight"])
-    p.setColor(QPalette.Disabled, QPalette.Text, c["muted"])
-    p.setColor(QPalette.Disabled, QPalette.ButtonText, c["muted"])
-    p.setColor(QPalette.Disabled, QPalette.WindowText, c["muted"])
+    roles = {
+        QPalette.Window: "window", QPalette.WindowText: "text", QPalette.Base: "base",
+        QPalette.AlternateBase: "card", QPalette.Text: "text", QPalette.Button: "button",
+        QPalette.ButtonText: "text", QPalette.Highlight: "highlight",
+        QPalette.HighlightedText: "hl_text", QPalette.ToolTipBase: "button",
+        QPalette.ToolTipText: "text", QPalette.PlaceholderText: "hint", QPalette.Link: "highlight",
+    }
+    for role, key in roles.items():
+        p.setColor(role, c[key])
+    for role in (QPalette.Text, QPalette.ButtonText, QPalette.WindowText):
+        p.setColor(QPalette.Disabled, role, c["muted"])
     app.setPalette(p)
     app.setStyleSheet(f"""
-        QFrame#card {{ background:{t['card']}; border-radius:10px; }}
-        QLabel#cap {{ color:{t['hint']}; font-size:11px; }}
-        QLabel#big {{ color:{t['big']}; font-size:34px; font-weight:700; }}
-        QLabel#state {{ font-size:15px; font-weight:600; }}
-        QLabel#hint {{ color:{t['hint']}; }}
-        QGroupBox {{ border:1px solid {t['border']}; border-radius:6px; margin-top:12px; padding-top:8px; }}
-        QGroupBox::title {{ subcontrol-origin: margin; left:10px; padding:0 4px; }}
-        QTabWidget::pane {{ border:1px solid {t['border']}; border-radius:4px; }}
-        QHeaderView::section {{ background:{t['button']}; color:{t['text']}; border:0; padding:5px; }}
-        QTableWidget {{ gridline-color:{t['border']}; }}
-        QScrollArea {{ background:transparent; border:0; }}
-        QPushButton {{ padding:5px 10px; }}
-        QSplitter::handle:vertical {{ background:{t['border']}; margin:0px 10px; border-radius:5px; min-height:10px; }}
-        QSplitter::handle:vertical:hover {{ background:{t['highlight']}; }}
+        QWidget {{ color:{t['text']}; }}
+        QMainWindow, QDialog {{ background:{t['window']}; }}
+        QWidget#stationCardsHost, QScrollArea {{ background:transparent; }}
+        QLabel#appBrand {{ color:{t['big']}; font-size:25px; font-weight:700; padding:6px 0; }}
+        QLabel#cap, QLabel#hint, QLabel#stationMeta {{ color:{t['hint']}; }}
+        QFrame#card, QGroupBox {{ background:{t['card']}; border:1px solid {t['border']}; border-radius:8px; }}
+        QGroupBox {{ margin-top:12px; padding-top:9px; }}
+        QGroupBox::title {{ subcontrol-origin:margin; left:10px; padding:0 5px; color:{t['text']}; }}
+        QLineEdit, QPlainTextEdit, QTextEdit, QSpinBox, QDoubleSpinBox, QComboBox, QListWidget, QTableWidget {{
+            background:{t['base']}; color:{t['text']}; border:1px solid {t['border']}; border-radius:5px; padding:5px;
+            selection-background-color:{t['highlight']}; selection-color:{t['hl_text']};
+        }}
+        QComboBox QAbstractItemView {{ background:{t['base']}; color:{t['text']}; selection-background-color:{t['highlight']}; selection-color:{t['hl_text']}; border:1px solid {t['border']}; }}
+        QHeaderView::section {{ background:{t['button']}; color:{t['text']}; border:0; padding:6px; }}
+        QPushButton {{ background:{t['button']}; color:{t['text']}; border:1px solid {t['border']}; border-radius:6px; padding:6px 10px; }}
+        QPushButton:hover {{ background:{t['highlight']}; color:{t['hl_text']}; border-color:{t['highlight']}; }}
+        QPushButton:pressed {{ background:{t['card']}; }}
+        QPushButton:disabled {{ color:{t['muted']}; background:{t['card']}; }}
+        QPushButton#mainNavButton {{ border-radius:9px; padding:8px 13px; min-height:28px; font-weight:650; }}
+        QPushButton#addStationButton {{ border-radius:9px; padding:8px 16px; min-height:32px; font-weight:650; }}
+        QTabWidget::pane {{ background:{t['card']}; border:1px solid {t['border']}; border-radius:6px; }}
+        QTabBar::tab {{ background:{t['button']}; color:{t['text']}; border:1px solid {t['border']}; padding:7px 10px; margin-right:2px; }}
+        QTabBar::tab:selected {{ background:{t['highlight']}; color:{t['hl_text']}; border-color:{t['highlight']}; font-weight:700; }}
+        QTabBar::tab:hover:!selected {{ background:{t['card']}; }}
+        QCheckBox::indicator, QRadioButton::indicator {{ width:14px; height:14px; border:1px solid {t['hint']}; border-radius:3px; background:{t['base']}; }}
+        QCheckBox::indicator:checked, QRadioButton::indicator:checked {{ background:{t['highlight']}; border:1px solid {t['highlight']}; }}
+        QSlider::groove:horizontal {{ height:6px; background:{t['meter_bg']}; border:1px solid {t['border']}; border-radius:3px; }}
+        QSlider::sub-page:horizontal {{ background:{t['highlight']}; border-radius:3px; }}
+        QSlider::handle:horizontal {{ background:{t['big']}; border:2px solid {t['highlight']}; width:16px; margin:-7px 0; border-radius:4px; }}
+        QProgressBar {{ background:{t['meter_bg']}; color:{t['text']}; border:1px solid {t['border']}; border-radius:4px; text-align:center; }}
+        QMenu {{ background:{t['card']}; color:{t['text']}; border:1px solid {t['border']}; }}
+        QMenu::item:selected {{ background:{t['highlight']}; color:{t['hl_text']}; }}
+        QToolTip {{ background:{t['button']}; color:{t['text']}; border:1px solid {t['border']}; }}
+        QScrollBar:vertical {{ background:{t['base']}; width:12px; margin:0; }}
+        QScrollBar::handle:vertical {{ background:{t['button']}; min-height:24px; border-radius:5px; }}
+        QScrollBar::handle:vertical:hover {{ background:{t['highlight']}; }}
+        QSplitter::handle {{ background:{t['border']}; }}
+        QLabel {{ selection-background-color:{t['highlight']}; selection-color:{t['hl_text']}; }}
     """)
     return t

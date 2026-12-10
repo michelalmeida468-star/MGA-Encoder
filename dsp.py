@@ -134,6 +134,50 @@ PRESETS = {
              eq=((140.0, -1.0, 0.8), (2500.0, 1.0, 0.9), (4500.0, 0.5, 0.8),),
              ceiling=-1.2, release=150.0)),
 
+    "MGA | Rádio Popular": (
+        "Som consistente para programação popular e sequências musicais variadas; densidade moderada, graves firmes e voz clara.",
+        dict(enabled=True, agc_target=-18.8, agc_ratio=1.95, agc_max=9.0, agc_min=-7.5,
+             agc_attack=260.0, agc_release=1650.0, gate=-57.0, hpf=30.0,
+             thresholds=(-25.5, -25.0, -24.5, -24.0, -25.0), ratios=(1.85, 1.8, 1.75, 1.7, 1.5),
+             max_reduction=5.0, attacks=(30, 28, 24, 21, 18), releases=(350, 330, 300, 270, 240),
+             band_gains=(0.15, 0.05, 0.0, 0.25, 0.05), coupling=0.30, ceiling=-1.2, release=160.0)),
+    "MGA | Arrocha e Seresta": (
+        "Para arrocha, brega e seresta: controle cuidadoso dos graves, médios estáveis e presença vocal sem excesso de brilho.",
+        dict(enabled=True, agc_target=-19.2, agc_ratio=1.8, agc_max=8.0, agc_min=-7.0,
+             agc_attack=340.0, agc_release=2050.0, gate=-58.0, hpf=28.0,
+             thresholds=(-26.0, -25.0, -24.5, -25.0, -26.0), ratios=(1.8, 1.7, 1.65, 1.6, 1.4),
+             max_reduction=4.5, attacks=(38, 34, 30, 27, 23), releases=(440, 410, 370, 340, 300),
+             band_gains=(0.0, 0.1, 0.0, 0.2, -0.1), coupling=0.34, ceiling=-1.3, release=180.0)),
+    "MGA | Dance e Eletrônica": (
+        "Mais controle de transientes e energia sustentada para dance e eletrônica; limitador conservador para evitar aspereza.",
+        dict(enabled=True, agc_target=-18.5, agc_ratio=2.05, agc_max=9.0, agc_min=-8.0,
+             agc_attack=210.0, agc_release=1500.0, gate=-58.0, hpf=27.0,
+             thresholds=(-27.0, -26.0, -25.0, -24.5, -25.0), ratios=(2.0, 1.9, 1.85, 1.75, 1.55),
+             max_reduction=5.5, attacks=(24, 22, 20, 18, 16), releases=(320, 300, 280, 250, 220),
+             band_gains=(0.1, 0.0, 0.0, 0.2, 0.0), coupling=0.28, ceiling=-1.2, release=145.0)),
+    "MGA | Clássicos e Flashback": (
+        "Preserva a dinâmica e o timbre de gravações antigas, suaviza variações entre faixas e evita excesso de agudos.",
+        dict(enabled=True, agc_target=-20.5, agc_ratio=1.55, agc_max=7.0, agc_min=-6.0,
+             agc_attack=430.0, agc_release=2400.0, gate=-60.0, hpf=28.0,
+             thresholds=(-24.0, -25.0, -25.0, -26.0, -27.0), ratios=(1.5, 1.45, 1.4, 1.35, 1.25),
+             max_reduction=3.5, attacks=(48, 44, 40, 36, 32), releases=(540, 500, 460, 420, 380),
+             band_gains=(0.0, 0.0, 0.0, 0.0, -0.2), coupling=0.40, ceiling=-1.5, release=210.0)),
+    "MGA | Festival e Alta Energia": (
+        "Perfil enérgico para blocos musicais intensos; maior densidade com recuperação controlada e redução máxima limitada.",
+        dict(enabled=True, agc_target=-18.0, agc_ratio=2.15, agc_max=10.0, agc_min=-8.0,
+             agc_attack=190.0, agc_release=1450.0, gate=-56.0, hpf=30.0,
+             thresholds=(-26.5, -25.5, -24.5, -24.0, -24.5), ratios=(2.1, 2.0, 1.9, 1.8, 1.6),
+             max_reduction=6.0, attacks=(22, 21, 19, 17, 15), releases=(300, 280, 260, 235, 210),
+             band_gains=(0.1, 0.0, 0.0, 0.25, 0.0), coupling=0.32, ceiling=-1.2, release=140.0)),
+    "MGA | Fala e Podcast Suave": (
+        "Para podcasts e conversas longas: nivelamento suave, gate baixo e recuperação lenta para preservar naturalidade.",
+        dict(enabled=True, agc_target=-20.5, agc_ratio=1.55, agc_max=7.0, agc_min=-7.0,
+             agc_attack=320.0, agc_release=2200.0, gate=-64.0, hpf=58.0,
+             thresholds=(-29.0, -28.0, -27.0, -27.0, -29.0), ratios=(1.55, 1.5, 1.45, 1.4, 1.3),
+             max_reduction=3.5, attacks=(34, 32, 30, 27, 24), releases=(500, 470, 430, 390, 350),
+             band_gains=(0.0, -0.1, 0.0, 0.15, -0.1), coupling=0.24,
+             deesser=True, deess_threshold=-31.0, deess_ratio=2.2, ceiling=-1.5, release=190.0)),
+
 }
 
 _CROSSOVERS = (120.0, 500.0, 2200.0, 6500.0)

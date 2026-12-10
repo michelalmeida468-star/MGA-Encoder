@@ -87,21 +87,7 @@ class DestDialog(QDialog):
         self._original_gain = float(cfg.get("output_gain_db", 0.0) or 0.0)
         self._gain_changed = False
         self._loading = True
-        self.setStyleSheet("""
-            QTabWidget::pane { border: 1px solid palette(mid); border-radius: 8px; top: -1px; }
-            QTabBar::tab { background: palette(alternate-base); color: palette(text); padding: 7px 8px;
-                           margin-right: 2px; font-size:10px; border: 1px solid palette(mid); border-bottom: 0;
-                           border-top-left-radius: 7px; border-top-right-radius: 7px; }
-            QTabBar::tab:selected { background: #245da8; color: white; border-color: #4388d8;
-                                    font-weight: 700; padding-top: 12px; }
-            QTabBar::tab:hover:!selected { background: palette(button); border-color: #4388d8; }
-            QLineEdit:focus, QComboBox:focus, QSpinBox:focus, QDoubleSpinBox:focus {
-                border: 2px solid #4388d8; border-radius: 5px; }
-            QComboBox QAbstractItemView::item:selected { background: #245da8; color: white; }
-            QPushButton:hover { border: 1px solid #4388d8; background: rgba(67,136,216,0.10); }
-            QComboBox:hover, QSpinBox:hover, QDoubleSpinBox:hover, QLineEdit:hover { border: 1px solid #4388d8; }
-            QCheckBox::indicator:checked { background: #245da8; border: 1px solid #4388d8; }
-        """)
+        # A aparência vem da paleta global ativa; o diálogo não fixa cores próprias.
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 12)
         lay.setSpacing(10)
@@ -897,7 +883,7 @@ class MainWindow(QMainWindow):
         app_header = QHBoxLayout()
         app_header.setContentsMargins(10, 2, 10, 8)
         brand = QLabel("MGA Encoder 4.0")
-        brand.setStyleSheet("font-size:25px;font-weight:650;letter-spacing:0.2px;color:#f1f3f4;padding:6px 0;")
+        brand.setObjectName("appBrand")
         app_header.addWidget(brand)
         app_header.addStretch(1)
         self.nav_themes = QPushButton("◐  Temas")
@@ -907,7 +893,7 @@ class MainWindow(QMainWindow):
             nav.setMinimumHeight(44)
             nav.setMinimumWidth(132)
             nav.setCursor(Qt.PointingHandCursor)
-            nav.setStyleSheet("QPushButton{background:#3a3b40;color:#f1f3f4;border:1px solid #45464b;border-radius:9px;padding:6px 13px;font-size:12px;font-weight:650;} QPushButton:hover{background:#484a50;border-color:#62656c;} QPushButton:pressed{background:#303136;}")
+            nav.setObjectName("mainNavButton")
             app_header.addWidget(nav)
         v.addLayout(app_header)
 
@@ -929,7 +915,7 @@ class MainWindow(QMainWindow):
         add_station_btn.setMinimumHeight(48)
         add_station_btn.setMinimumWidth(205)
         add_station_btn.setCursor(Qt.PointingHandCursor)
-        add_station_btn.setStyleSheet("QPushButton{background:#3a3b40;color:#f1f3f4;border:1px solid #45464b;border-radius:9px;padding:7px 16px;font-size:13px;font-weight:650;} QPushButton:hover{background:#484a50;border-color:#62656c;} QPushButton:pressed{background:#303136;}")
+        add_station_btn.setObjectName("addStationButton")
         add_station_btn.clicked.connect(self._add_dest)
         stations_header.addWidget(add_station_btn)
         stations_layout.addLayout(stations_header)
@@ -1045,7 +1031,7 @@ class MainWindow(QMainWindow):
 
         v.addWidget(self.main_tabs, 1)
         self.main_tabs.setCurrentIndex(0)
-        self.setStyleSheet(self.styleSheet() + "\nQMainWindow{background:#202124;} QWidget#stationCardsHost{background:transparent;} QLabel{selection-background-color:#3b78c8;} QPushButton{font-size:11px;} QTabBar::tab:selected{background:#245da8;color:white;border:1px solid #4388d8;} ")
+        self.setObjectName("mgaMainWindow")
 
         self._build_pages()
 
@@ -2164,25 +2150,23 @@ class MainWindow(QMainWindow):
             if not station_color.isValid():
                 station_color = QColor("#4388d8")
             accent = station_color.name()
-            card.setStyleSheet("""
-                QFrame#stationCard { background:#292a2e; border:1px solid #3b3c40; border-left:5px solid @ACCENT@; border-radius:12px; }
-                QFrame#stationCard:hover { border:1px solid #55575d; border-left:5px solid @ACCENT@; }
-                QLabel#stationName { color:#f1f3f4; font-size:18px; font-weight:700; border:0; }
-                QLabel#stationMeta { color:#aeb0b5; font-size:11px; border:0; }
-                QLabel#stationTech { color:#d2d4d8; font-size:11px; font-weight:650; border:0; }
-                QLabel#stationState { font-size:11px; font-weight:800; padding:5px 8px; border-radius:7px; background:#34363a; border:0; }
-                QLabel#stationProcessing { color:#aeb0b5; font-size:10px; font-weight:700; border:0; }
-                QLabel#stationMetric { color:#b8bbc1; font-size:11px; border:0; }
-                QLabel#stationDb { color:#e4e6e9; font-size:11px; font-weight:650; border:0; min-width:48px; }
-                QProgressBar#stationVu { background:#17181a; border:0; border-radius:3px; height:13px; text-align:center; }
-                QProgressBar#stationVu::chunk { background:#20cf55; border-radius:3px; }
-                QPushButton#stationAction { background:#3a3b40; color:#e7e8ea; border:1px solid #414348; border-radius:7px; padding:5px 13px; min-height:31px; font-size:11px; }
-                QPushButton#stationAction:hover { background:#484a50; border-color:#686b72; }
-                QPushButton#stationStart { background:#27bd5b; color:white; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }
-                QPushButton#stationStart:hover { background:#35d36b; }
-                QPushButton#stationStop { background:#c94742; color:white; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }
-                QPushButton#stationStart:disabled, QPushButton#stationStop:disabled { background:#55575c; color:#aeb0b5; }
-            """.replace("@ACCENT@", accent))
+            t = self.theme
+            card.setStyleSheet(f"""
+                QFrame#stationCard {{ background:{t['card']}; border:1px solid {t['border']}; border-left:5px solid {accent}; border-radius:12px; }}
+                QFrame#stationCard:hover {{ border:1px solid {t['highlight']}; border-left:5px solid {accent}; }}
+                QLabel#stationName {{ color:{t['big']}; font-size:18px; font-weight:700; border:0; }}
+                QLabel#stationMeta {{ color:{t['hint']}; font-size:11px; border:0; }}
+                QLabel#stationTech {{ color:{t['text']}; font-size:11px; font-weight:650; border:0; }}
+                QLabel#stationState {{ color:{t['text']}; font-size:11px; font-weight:800; padding:5px 8px; border-radius:7px; background:{t['button']}; border:0; }}
+                QLabel#stationProcessing {{ color:{t['hint']}; font-size:10px; font-weight:700; border:0; }}
+                QLabel#stationMetric {{ color:{t['text']}; border:0; font-size:11px; }}
+                QLabel#stationDb {{ color:{t['big']}; font-size:11px; font-weight:650; border:0; min-width:48px; }}
+                QPushButton#stationAction {{ background:{t['button']}; color:{t['text']}; border:1px solid {t['border']}; border-radius:7px; padding:5px 13px; min-height:31px; font-size:11px; }}
+                QPushButton#stationAction:hover {{ background:{t['highlight']}; color:{t['hl_text']}; }}
+                QPushButton#stationStart {{ background:{t['good']}; color:#ffffff; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }}
+                QPushButton#stationStop {{ background:{t['bad']}; color:#ffffff; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }}
+                QPushButton#stationStart:disabled, QPushButton#stationStop:disabled {{ background:{t['muted']}; color:{t['window']}; }}
+            """)
             outer = QVBoxLayout(card)
             outer.setContentsMargins(10, 8, 10, 8)
             outer.setSpacing(6)
@@ -2231,8 +2215,6 @@ class MainWindow(QMainWindow):
             source_row = QHBoxLayout()
             source = QLabel(self._station_source_text(cfg)); source.setObjectName("stationMeta")
             source.setMinimumWidth(0); source.setWordWrap(True); source_row.addWidget(source, 1)
-            fmt = QLabel("PICO / RMS · dBFS"); fmt.setObjectName("stationMeta"); fmt.setAlignment(Qt.AlignRight)
-            source_row.addWidget(fmt)
             detail_layout.addLayout(source_row)
 
             station_vu = StationLedMeter()
@@ -2266,7 +2248,7 @@ class MainWindow(QMainWindow):
             station_fader.setSingleStep(1); station_fader.setPageStep(10)
             station_fader.setTickPosition(QSlider.TicksBelow); station_fader.setTickInterval(60)
             station_fader.setToolTip("Nível de saída exclusivo desta estação: −24 a +12 dB. Duplo clique não altera; use o controle para ajustar.")
-            station_fader.setStyleSheet("QSlider::groove:horizontal{height:6px;background:#17181a;border-radius:3px;} QSlider::sub-page:horizontal{background:#4388d8;border-radius:3px;} QSlider::add-page:horizontal{background:#45474c;border-radius:3px;} QSlider::handle:horizontal{background:qlineargradient(x1:0,y1:0,x2:0,y2:1,stop:0 #ffffff,stop:.45 #c8ccd4,stop:1 #777e8c);border:2px solid #4388d8;width:18px;margin:-8px 0;border-radius:4px;}")
+            station_fader.setStyleSheet(f"QSlider::groove:horizontal{{height:7px;background:{t['meter_bg']};border:1px solid {t['border']};border-radius:3px;}} QSlider::sub-page:horizontal{{background:{t['highlight']};border-radius:3px;}} QSlider::add-page:horizontal{{background:{t['button']};border-radius:3px;}} QSlider::handle:horizontal{{background:{t['big']};border:2px solid {t['highlight']};width:18px;margin:-8px 0;border-radius:4px;}}")
             station_fader.valueChanged.connect(lambda value, sid=station_id, label=fader_value: self._card_gain_changed(sid, value, label, False))
             station_fader.sliderReleased.connect(lambda sid=station_id, slider=station_fader: self._station_gain_changed(sid, slider.value() / 10.0, True))
             fader_layout.addWidget(station_fader)
@@ -2279,7 +2261,7 @@ class MainWindow(QMainWindow):
                 tick_label = QLabel(mark)
                 tick_label.setObjectName("stationMeta")
                 tick_label.setAlignment(Qt.AlignHCenter)
-                tick_label.setStyleSheet("font-size:8px;color:#858991;")
+                tick_label.setStyleSheet(f"font-size:8px;color:{t['hint']};")
                 fader_scale_layout.addWidget(tick_label, 1)
             fader_layout.addWidget(fader_scale)
             bottom.addWidget(fader_box, 0, Qt.AlignRight | Qt.AlignVCenter)
