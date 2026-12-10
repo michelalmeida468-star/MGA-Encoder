@@ -27,7 +27,7 @@ except Exception:
 
 import rds
 from dsp import Processor, PRESETS as DSP_PRESETS, NEUTRO as DSP_NEUTRO
-from servers import ConnectError, connect_source, fetch_stats, update_metadata
+from servers import ConnectError, InternalStreamServer, connect_source, fetch_stats, update_metadata
 from vstchain import VstChain
 from winamp_dsp import WinampChain
 from settings import data_dir
@@ -338,7 +338,7 @@ class FFmpegProc:
 
 class Destination:
     """Uma transmissão: seu próprio encoder (FFmpeg), conexão com o servidor, estatísticas e reconexão."""
-    CONN_KEYS = ("server_type", "host", "port", "username", "password", "mount", "sid")
+    CONN_KEYS = ("server_type", "host", "port", "username", "password", "mount", "sid", "bind_host", "max_listeners", "auto_reconnect", "reconnect_interval")
     ENC_KEYS = ("format", "bitrate", "samplerate", "channels")
 
     def __init__(self, engine, cfg):
@@ -361,6 +361,7 @@ class Destination:
         self.recording_error = None
         self._out_q = None
         self._sock = None
+        self._local_server = None
         self._stop = threading.Event()
         self._reconnect = threading.Event()
         self._respawn_ev = threading.Event()
@@ -716,6 +717,32 @@ class Destination:
                 s.close()
             except Exception:
                 pass
+        local_server, self._local_server = self._local_server, None
+        if local_server is not None:
+            try:
+                local_server.close()
+            except Exception as exc:
+                self.log(f"Aviso ao encerrar o servidor interno: {exc}")
+
+    def _connect_destination(self):
+        if self.cfg.get("server_type") == "internal":
+            server = InternalStreamServer(
+                self.cfg.get("bind_host", "0.0.0.0"),
+                int(self.cfg["port"]),
+                self.cfg.get("mount", "/stream"),
+                int(self.cfg.get("max_listeners", 100)),
+                self.cfg.get("format", "mp3"),
+                self.cfg.get("station_name", "Rádio MGA"),
+                int(self.cfg.get("bitrate", 128)),
+            )
+            try:
+                server.start()
+            except OSError as exc:
+                raise ConnectError(f"não foi possível iniciar o servidor interno na porta {self.cfg['port']}: {exc}") from exc
+            self._local_server = server
+            self.log(f"Servidor interno iniciado: http://{self.cfg.get('host') or 'localhost'}:{server.port}{server.mount}")
+            return server.publisher
+        return connect_source(self.cfg)
 
     # ---------------------------------------------------------------- áudio
     def start_recording(self, path: str):
@@ -907,7 +934,7 @@ class Destination:
                 try:
                     self.status = "Conectando ao servidor..."
                     self.attempts += 1
-                    sock = connect_source(self.cfg)
+                    sock = self._connect_destination()
                 except ConnectError as e:
                     self.connected = False
                     self.status = f"Sem conexão: {e}. Tentando de novo…"
@@ -916,7 +943,9 @@ class Destination:
                     if str(e) != last_msg or time.time() - last_t > 120:
                         self.event("erro", f"Falha ao conectar: {e}")
                         self._last_conn_err = (str(e), time.time())
-                    next_try, need_restart = time.time() + 5, ogg
+                    retry_seconds = max(1, min(120, int(self.cfg.get("reconnect_interval", 5) or 5)))
+                    next_try = (time.time() + retry_seconds if self.cfg.get("auto_reconnect", True) else float("inf"))
+                    need_restart = ogg
                     continue
                 self._sock = sock
                 self.connected = True
@@ -943,7 +972,9 @@ class Destination:
                 self.disconnected_at = time.time()
                 self.listeners = None
                 self.status = "Conexão perdida. Reconectando…"
-                next_try, need_restart = time.time() + 2, ogg
+                retry_seconds = max(1, min(120, int(self.cfg.get("reconnect_interval", 5) or 5)))
+                next_try = (time.time() + retry_seconds if self.cfg.get("auto_reconnect", True) else float("inf"))
+                need_restart = ogg
         self._close_sock()
 
     def _stats_loop(self, stop):
@@ -952,6 +983,12 @@ class Destination:
         while not stop.is_set():
             if self.connected:
                 try:
+                    if self.cfg.get("server_type") == "internal":
+                        listeners = self._local_server.listener_count if self._local_server else 0
+                        self.listeners = listeners
+                        self.server_peak = max(int(self.server_peak or 0), listeners)
+                        stop.wait(1)
+                        continue
                     s = fetch_stats(self.cfg)
                     if s:
                         self.listeners = s["listeners"]
@@ -966,6 +1003,8 @@ class Destination:
     def push_meta(self, delay=0.0):
         if delay:
             time.sleep(delay)
+        if self.cfg.get("server_type") == "internal":
+            return  # O servidor interno ainda não publica metadados ICY dinâmicos.
         text = (self.cfg.get("station_meta_text") or self.eng.station_now_playing.get(self.id) or self.eng.now_playing or "").strip()
         if text and self.connected and text != self._last_sent:
             ok, msg = update_metadata(self.cfg, text)
