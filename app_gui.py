@@ -15,7 +15,7 @@ from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QGu
                            QPainter, QPixmap)
 from PySide6.QtWidgets import (
     QAbstractItemView, QApplication, QCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-    QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+    QFileDialog, QColorDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
     QRadioButton, QScrollArea, QSlider, QSplitter, QSpinBox, QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
@@ -729,13 +729,7 @@ class MainWindow(QMainWindow):
         pr.addWidget(b1)
         pr.addWidget(b2)
         pr.addStretch()
-        pr.addWidget(QLabel("Tema:"))
-        self.cb_theme = QComboBox()
-        for name in themes.THEMES:
-            self.cb_theme.addItem(name)
-        self.cb_theme.activated.connect(lambda _: self._theme_chosen())
-        pr.addWidget(self.cb_theme)
-        # A barra de perfil/tema será exibida na área Configurações.
+        # Temas possuem uma página própria na navegação principal.
 
         # botões que abrem as janelas de configuração
         sr = QHBoxLayout()
@@ -906,13 +900,14 @@ class MainWindow(QMainWindow):
         brand.setStyleSheet("font-size:25px;font-weight:650;letter-spacing:0.2px;color:#f1f3f4;padding:6px 0;")
         app_header.addWidget(brand)
         app_header.addStretch(1)
+        self.nav_themes = QPushButton("◐  Temas")
         self.nav_stations = QPushButton("▦  Estações")
         self.nav_settings = QPushButton("⚙  Configurações")
-        for nav in (self.nav_stations, self.nav_settings):
-            nav.setMinimumHeight(48)
-            nav.setMinimumWidth(155)
+        for nav in (self.nav_themes, self.nav_stations, self.nav_settings):
+            nav.setMinimumHeight(44)
+            nav.setMinimumWidth(132)
             nav.setCursor(Qt.PointingHandCursor)
-            nav.setStyleSheet("QPushButton{background:#3a3b40;color:#f1f3f4;border:1px solid #45464b;border-radius:9px;padding:7px 16px;font-size:12px;font-weight:650;} QPushButton:hover{background:#484a50;border-color:#62656c;} QPushButton:pressed{background:#303136;}")
+            nav.setStyleSheet("QPushButton{background:#3a3b40;color:#f1f3f4;border:1px solid #45464b;border-radius:9px;padding:6px 13px;font-size:12px;font-weight:650;} QPushButton:hover{background:#484a50;border-color:#62656c;} QPushButton:pressed{background:#303136;}")
             app_header.addWidget(nav)
         v.addLayout(app_header)
 
@@ -920,6 +915,7 @@ class MainWindow(QMainWindow):
         self.main_tabs.setObjectName("mainNavigation")
         self.main_tabs.setDocumentMode(True)
         self.main_tabs.tabBar().hide()
+        self.nav_themes.clicked.connect(lambda: self.main_tabs.setCurrentIndex(2))
         self.nav_stations.clicked.connect(lambda: self.main_tabs.setCurrentIndex(0))
         self.nav_settings.clicked.connect(lambda: self.main_tabs.setCurrentIndex(1))
 
@@ -1003,7 +999,7 @@ class MainWindow(QMainWindow):
         settings_heading = QLabel("Configurações do MGA Encoder")
         settings_heading.setStyleSheet("font-size:20px;font-weight:700;")
         settings_layout_page.addWidget(settings_heading)
-        profile_group = QGroupBox("Perfis e aparência")
+        profile_group = QGroupBox("Perfis de configuração")
         profile_layout = QVBoxLayout(profile_group)
         profile_layout.addLayout(pr)
         settings_layout_page.addWidget(profile_group)
@@ -1022,6 +1018,30 @@ class MainWindow(QMainWindow):
         about_button.clicked.connect(lambda: self.open_page("about"))
         settings_layout_page.addWidget(about_button)
         self.main_tabs.addTab(settings_page, "Configurações")
+
+        themes_page = QWidget()
+        themes_layout = QVBoxLayout(themes_page)
+        themes_layout.setContentsMargins(18, 18, 18, 18)
+        themes_layout.setSpacing(12)
+        themes_heading = QLabel("Temas e aparência")
+        themes_heading.setStyleSheet("font-size:20px;font-weight:700;")
+        themes_layout.addWidget(themes_heading)
+        theme_group = QGroupBox("Escolha a aparência do MGA Encoder")
+        theme_group_layout = QVBoxLayout(theme_group)
+        self.cb_theme = QComboBox()
+        self.cb_theme.setMinimumHeight(38)
+        self.cb_theme.setMinimumWidth(260)
+        for theme_name in themes.THEMES:
+            self.cb_theme.addItem(theme_name)
+        self.cb_theme.activated.connect(lambda _: self._theme_chosen())
+        theme_group_layout.addWidget(self.cb_theme)
+        theme_note = QLabel("O tema escolhido é aplicado a toda a interface. As cores personalizadas das estações continuam independentes do tema geral.")
+        theme_note.setWordWrap(True)
+        theme_note.setObjectName("hint")
+        theme_group_layout.addWidget(theme_note)
+        themes_layout.addWidget(theme_group)
+        themes_layout.addStretch(1)
+        self.main_tabs.addTab(themes_page, "Temas")
 
         v.addWidget(self.main_tabs, 1)
         self.main_tabs.setCurrentIndex(0)
@@ -1974,6 +1994,8 @@ class MainWindow(QMainWindow):
             m.bg = QColor(self.theme["meter_bg"])
             m.update()
         self._update_table_cells()
+        self._rebuild_station_cards()
+        self._update_table_cells()
         self._update_status(force=True)
         self.save()
 
@@ -2138,9 +2160,13 @@ class MainWindow(QMainWindow):
             station_id = cfg["id"]
             card = QFrame()
             card.setObjectName("stationCard")
+            station_color = QColor(cfg.get("ui_color") or "#4388d8")
+            if not station_color.isValid():
+                station_color = QColor("#4388d8")
+            accent = station_color.name()
             card.setStyleSheet("""
-                QFrame#stationCard { background:#292a2e; border:1px solid #3b3c40; border-radius:15px; }
-                QFrame#stationCard:hover { border:1px solid #55575d; }
+                QFrame#stationCard { background:#292a2e; border:1px solid #3b3c40; border-left:5px solid @ACCENT@; border-radius:12px; }
+                QFrame#stationCard:hover { border:1px solid #55575d; border-left:5px solid @ACCENT@; }
                 QLabel#stationName { color:#f1f3f4; font-size:18px; font-weight:700; border:0; }
                 QLabel#stationMeta { color:#aeb0b5; font-size:11px; border:0; }
                 QLabel#stationTech { color:#d2d4d8; font-size:11px; font-weight:650; border:0; }
@@ -2156,41 +2182,46 @@ class MainWindow(QMainWindow):
                 QPushButton#stationStart:hover { background:#35d36b; }
                 QPushButton#stationStop { background:#c94742; color:white; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }
                 QPushButton#stationStart:disabled, QPushButton#stationStop:disabled { background:#55575c; color:#aeb0b5; }
-            """)
+            """.replace("@ACCENT@", accent))
             outer = QVBoxLayout(card)
-            outer.setContentsMargins(16, 12, 16, 12)
-            outer.setSpacing(9)
+            outer.setContentsMargins(10, 8, 10, 8)
+            outer.setSpacing(6)
 
-            # Linha principal: estado, nome, parâmetros, processamento e comandos.
-            head = QHBoxLayout(); head.setSpacing(6)
+            # Linha principal compacta: estado, nome, formato, iniciar/parar,
+            # VU miniatura (visível apenas recolhido) e estado do processamento.
+            head = QHBoxLayout(); head.setSpacing(5)
             state = QLabel("● PARADA"); state.setObjectName("stationState")
-            state.setMinimumWidth(70); state.setAlignment(Qt.AlignCenter)
+            state.setMinimumWidth(58); state.setAlignment(Qt.AlignCenter)
             head.addWidget(state)
             name = QLabel(cfg.get("name", "Estação")); name.setObjectName("stationName")
-            name.setMinimumWidth(60); name.setMaximumWidth(190); name.setWordWrap(True); name.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            name.setMinimumWidth(42); name.setMaximumWidth(150); name.setWordWrap(True); name.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             head.addWidget(name)
             summary = QLabel(self._fmt_text(cfg)); summary.setObjectName("stationTech")
-            summary.setMinimumWidth(62); summary.setMaximumWidth(170); summary.setWordWrap(True); summary.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); summary.setToolTip("Formato, bitrate, canais e frequência")
+            summary.setMinimumWidth(48); summary.setMaximumWidth(145); summary.setWordWrap(True); summary.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred); summary.setToolTip("Formato, bitrate, canais e frequência")
             head.addWidget(summary)
             processing = QLabel("PROCESSAMENTO INATIVO"); processing.setObjectName("stationProcessing")
-            processing.setMinimumWidth(68); processing.setMaximumWidth(145); processing.setWordWrap(True); processing.setAlignment(Qt.AlignCenter); processing.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
-            head.addWidget(processing)
-
-            # Indicador resumido de nível no próprio cartão (pico do canal mais alto).
-            vu_hint = QLabel("VU ESTÉREO")
-            vu_hint.setObjectName("stationMeta")
-            vu_hint.setAlignment(Qt.AlignCenter)
-            vu_hint.setMinimumWidth(58)
-            head.addWidget(vu_hint)
+            processing.setMinimumWidth(54); processing.setMaximumWidth(118); processing.setWordWrap(True); processing.setAlignment(Qt.AlignCenter); processing.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
             toggle = QPushButton("▶ Iniciar"); toggle.setObjectName("stationStart")
-            toggle.setMinimumWidth(84)
+            toggle.setMinimumWidth(70)
             head.addWidget(toggle)
-            metadata = QPushButton("Configurações"); metadata.setObjectName("stationAction")
+            mini_vu = StationLedMeter(compact=True)
+            mini_vu.setObjectName("stationMiniVu")
+            mini_vu.setMinimumWidth(96)
+            mini_vu.setMaximumWidth(150)
+            mini_vu.setFixedHeight(39)
+            mini_vu.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+            head.addWidget(mini_vu, 1)
+            head.addWidget(processing)
+            metadata = QPushButton("Config."); metadata.setObjectName("stationAction"); metadata.setToolTip("Abrir configurações técnicas desta estação")
+            color_btn = QPushButton("●"); color_btn.setObjectName("stationAction")
+            color_btn.setFixedWidth(32); color_btn.setToolTip("Escolher cor de identificação desta estação")
+            color_btn.setStyleSheet(f"color:{accent};font-size:17px;font-weight:900;padding:2px;")
             remove = QPushButton("Remover"); remove.setObjectName("stationAction")
+            remove.setMinimumWidth(58)
             expand = QPushButton("⌄"); expand.setObjectName("stationAction")
-            expand.setFixedWidth(42); expand.setToolTip("Expandir/recolher detalhes da estação")
-            for button in (metadata, remove, expand): head.addWidget(button)
+            expand.setFixedWidth(32); expand.setToolTip("Expandir/recolher detalhes da estação")
+            for button in (metadata, color_btn, remove, expand): head.addWidget(button)
             outer.addLayout(head)
 
             # Área expandida com VU estéreo e telemetria exclusivos da estação.
@@ -2206,6 +2237,7 @@ class MainWindow(QMainWindow):
 
             station_vu = StationLedMeter()
             station_vu.setMinimumWidth(0)
+            station_vu.setFixedHeight(60)
             station_vu.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             detail_layout.addWidget(station_vu)
             # Linha inferior: telemetria à esquerda e fader de saída à direita.
@@ -2253,17 +2285,19 @@ class MainWindow(QMainWindow):
             bottom.addWidget(fader_box, 0, Qt.AlignRight | Qt.AlignVCenter)
             detail_layout.addLayout(bottom)
             details.setVisible(True)
+            mini_vu.setVisible(False)
             outer.addWidget(details)
 
             toggle.clicked.connect(lambda checked=False, sid=station_id: self._card_toggle_by_id(sid))
             metadata.clicked.connect(lambda checked=False, sid=station_id: self._card_metadata_by_id(sid))
+            color_btn.clicked.connect(lambda checked=False, sid=station_id: self._card_color_by_id(sid))
             remove.clicked.connect(lambda checked=False, sid=station_id: self._card_remove_by_id(sid))
             expand.clicked.connect(lambda checked=False, sid=station_id: self._toggle_station_details(sid))
 
             self.station_cards_layout.addWidget(card)
             self._station_card_refs[station_id] = (state, toggle, source, processing, summary)
             self._station_expand_refs[station_id] = (details, expand)
-            self._station_visual_refs[station_id] = {"vu_meter":station_vu,"metrics":metrics,"program":program,"processing":processing_detail,"fader":station_fader,"fader_value":fader_value}
+            self._station_visual_refs[station_id] = {"vu_meter":station_vu,"mini_vu":mini_vu,"metrics":metrics,"program":program,"processing":processing_detail,"fader":station_fader,"fader_value":fader_value}
         self.station_cards_layout.addStretch(1)
 
     def _toggle_station_details(self, station_id):
@@ -2274,6 +2308,10 @@ class MainWindow(QMainWindow):
         visible = not details.isVisible()
         details.setVisible(visible)
         button.setText("⌃" if visible else "⌄")
+        visual = getattr(self, "_station_visual_refs", {}).get(station_id, {})
+        mini = visual.get("mini_vu")
+        if mini is not None:
+            mini.setVisible(not visible)
 
     @staticmethod
     def _station_source_text(cfg):
@@ -2288,6 +2326,20 @@ class MainWindow(QMainWindow):
             value = cfg.get("audio_input_device") or "Entrada não selecionada"
             prefix = "Entrada"
         return f"{prefix}: {value}"
+
+    def _card_color_by_id(self, station_id):
+        cfg = next((item for item in self._dests() if item.get("id") == station_id), None)
+        if cfg is None:
+            return
+        initial = QColor(cfg.get("ui_color") or "#4388d8")
+        color = QColorDialog.getColor(initial if initial.isValid() else QColor("#4388d8"), self,
+                                      f"Cor da estação — {cfg.get('name', 'Estação')}")
+        if not color.isValid():
+            return
+        cfg["ui_color"] = color.name()
+        self.save()
+        self._rebuild_station_cards()
+        self._update_table_cells()
 
     def _card_gain_changed(self, station_id, value, label, persist=False):
         gain_db = float(value) / 10.0
@@ -2555,6 +2607,9 @@ class MainWindow(QMainWindow):
                     meter_widget = visual.get("vu_meter")
                     if meter_widget is not None:
                         meter_widget.set_levels(levels[0] if levels else -90.0, levels[1] if len(levels) > 1 else -90.0)
+                    mini_widget = visual.get("mini_vu")
+                    if mini_widget is not None:
+                        mini_widget.set_levels(levels[0] if levels else -90.0, levels[1] if len(levels) > 1 else -90.0)
                     elapsed = int(d.connected_seconds()) if d else 0
                     listeners = d.listeners if d and d.running and d.listeners is not None else "—"
                     peak_listeners = max(int(c.get("peak",0) or 0), int(d.server_peak or 0) if d else 0)

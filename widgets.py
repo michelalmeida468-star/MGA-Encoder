@@ -486,13 +486,14 @@ class StationLedMeter(QWidget):
     MARKS = (-60, -40, -30, -20, -12, -6, 0)
     SEGMENTS = 48
 
-    def __init__(self, parent=None):
+    def __init__(self, parent=None, compact=False):
         super().__init__(parent)
+        self.compact = bool(compact)
         self.left = self.right = -90.0
         self.clip_left = self.clip_right = False
-        self.setMinimumSize(300, 66)
+        self.setMinimumSize(128 if self.compact else 300, 38 if self.compact else 66)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setToolTip("Medidor de pico digital estéreo horizontal · escala dBFS · verde: normal; amarelo: elevado; vermelho: próximo do clipping.")
+        self.setToolTip("VU estéreo horizontal compacto · escala dBFS · verde: normal; amarelo: elevado; vermelho: próximo do clipping.")
 
     def set_levels(self, left, right):
         left, right = float(left), float(right)
@@ -518,41 +519,46 @@ class StationLedMeter(QWidget):
         palette = self.palette()
         fg = palette.windowText().color()
         dim = QColor(fg); dim.setAlpha(175)
-        left_pad, right_pad = 24.0, 48.0
-        x0, x1 = left_pad, max(left_pad + 100.0, w - right_pad)
-        ruler_y, row1_y, row2_y = 3.0, 27.0, 47.0
-        row_h = 11.0
+        if self.compact:
+            left_pad, right_pad = 13.0, 5.0
+            x0, x1 = left_pad, max(left_pad + 60.0, w - right_pad)
+            ruler_y, row1_y, row2_y, row_h = 0.0, 15.0, 26.0, 6.0
+        else:
+            left_pad, right_pad = 24.0, 48.0
+            x0, x1 = left_pad, max(left_pad + 100.0, w - right_pad)
+            ruler_y, row1_y, row2_y, row_h = 3.0, 27.0, 47.0, 11.0
 
         def xpos(db):
             db = max(-60.0, min(0.0, float(db)))
             return x0 + ((db + 60.0) / 60.0) * (x1 - x0)
 
         font = QFont(self.font())
-        font.setPointSizeF(max(7.0, font.pointSizeF() - 1.0))
+        font.setPointSizeF(max(6.0 if self.compact else 7.0, font.pointSizeF() - (2.0 if self.compact else 1.0)))
         font.setBold(True)
         p.setFont(font)
         p.setPen(dim)
         for mark in self.MARKS:
             x = xpos(mark)
             label = "0" if mark == 0 else str(mark).replace("-", "−")
-            p.drawText(QRectF(x - 13.0, ruler_y, 26.0, 12.0), Qt.AlignCenter, label)
-            p.drawLine(QPointF(x, 16.0), QPointF(x, 20.0))
+            if not self.compact or mark in (-60, -30, 0):
+                p.drawText(QRectF(x - 13.0, ruler_y, 26.0, 12.0), Qt.AlignCenter, label)
+            p.drawLine(QPointF(x, 12.0 if self.compact else 16.0), QPointF(x, 14.0 if self.compact else 20.0))
 
         if self.clip_left or self.clip_right:
             p.setPen(QColor("#ff3038"))
-            p.drawText(QRectF(w - 43.0, 0.0, 41.0, 13.0), Qt.AlignRight | Qt.AlignVCenter, "CLIP")
+            p.drawText(QRectF(w - 39.0, 0.0, 38.0, 12.0), Qt.AlignRight | Qt.AlignVCenter, "CLIP")
 
         for channel, value, y, clipped in (("L", self.left, row1_y, self.clip_left),
                                             ("R", self.right, row2_y, self.clip_right)):
             p.setPen(dim)
-            p.drawText(QRectF(0.0, y - 1.0, 18.0, row_h + 2.0), Qt.AlignCenter, channel)
+            p.drawText(QRectF(0.0, y - 1.0, 11.0 if self.compact else 18.0, row_h + 2.0), Qt.AlignCenter, channel)
             p.setPen(Qt.NoPen)
             p.setBrush(QColor(95, 100, 110, 55))
             p.drawRoundedRect(QRectF(x0, y, x1 - x0, row_h), 3.0, 3.0)
 
             level = max(-60.0, min(0.0, float(value)))
             lit_count = int(round(((level + 60.0) / 60.0) * self.SEGMENTS)) if value > -60.0 else 0
-            gap = 2.0
+            gap = 1.0 if self.compact else 2.0
             seg_w = max(1.0, ((x1 - x0) - (self.SEGMENTS - 1) * gap) / self.SEGMENTS)
             for i in range(self.SEGMENTS):
                 sx = x0 + i * (seg_w + gap)
