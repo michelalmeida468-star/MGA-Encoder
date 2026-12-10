@@ -24,7 +24,7 @@ import dsp
 import rds
 import themes
 from version import AUTHOR, __version__
-from widgets import Fader, LevelMeter, VerticalLevelMeter, WheelGuard
+from widgets import Fader, LevelMeter, WheelGuard
 import vstchain
 from engine import list_input_devices, list_output_devices, loopback_available, recover_interrupted_recordings, diagnose_recording_history
 from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
@@ -74,8 +74,8 @@ class DestDialog(QDialog):
     def __init__(self, cfg, running=False, parent=None, engine=None, on_gain_changed=None, on_source_preview=None):
         super().__init__(parent)
         self.setWindowTitle(f"Estação — {cfg.get('name', 'MGA Encoder 4.0')}")
-        self.resize(820, 700)
-        self.setMinimumSize(700, 580)
+        self.resize(760, 620)
+        self.setMinimumSize(640, 500)
         self.cfg = dict(cfg)
         self._initial_cfg = copy.deepcopy(cfg)
         self.engine = engine
@@ -88,8 +88,8 @@ class DestDialog(QDialog):
         self._loading = True
         self.setStyleSheet("""
             QTabWidget::pane { border: 1px solid palette(mid); border-radius: 8px; top: -1px; }
-            QTabBar::tab { background: palette(alternate-base); color: palette(text); padding: 10px 15px;
-                           margin-right: 4px; border: 1px solid palette(mid); border-bottom: 0;
+            QTabBar::tab { background: palette(alternate-base); color: palette(text); padding: 7px 8px;
+                           margin-right: 2px; font-size:10px; border: 1px solid palette(mid); border-bottom: 0;
                            border-top-left-radius: 7px; border-top-right-radius: 7px; }
             QTabBar::tab:selected { background: #245da8; color: white; border-color: #4388d8;
                                     font-weight: 700; padding-top: 12px; }
@@ -115,6 +115,8 @@ class DestDialog(QDialog):
         tabs = QTabWidget()
         tabs.setDocumentMode(True)
         tabs.setMovable(False)
+        tabs.setUsesScrollButtons(False)
+        tabs.tabBar().setExpanding(True)
 
         def add_scroll_tab(widget, title):
             scroll = QScrollArea()
@@ -129,16 +131,10 @@ class DestDialog(QDialog):
         add_scroll_tab(self._quality_tab(), "Qualidade")
         add_scroll_tab(self._station_processing_tab(), "Processamento")
         add_scroll_tab(self._station_source_tab(), "Fonte de áudio")
-        add_scroll_tab(self._station_meta_alert_tab(), "Metadados e alertas")
+        add_scroll_tab(self._station_meta_alert_tab(), "Configurações")
         self.tabs = tabs
         tabs.currentChanged.connect(self._tab_selection_effect)
-        # VU e fader ficam fora das abas: permanecem visíveis enquanto o usuário
-        # navega por qualquer configuração desta estação.
-        content_row = QHBoxLayout()
-        content_row.setSpacing(10)
-        content_row.addWidget(tabs, 1)
-        content_row.addWidget(self._station_controls_panel(), 0)
-        lay.addLayout(content_row, 1)
+        lay.addWidget(tabs, 1)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self._cancel)
@@ -192,58 +188,6 @@ class DestDialog(QDialog):
         root.addStretch(1)
         return w
 
-    def _station_controls_panel(self):
-        panel = QWidget()
-        panel.setMinimumWidth(104)
-        panel.setMaximumWidth(116)
-        row = QHBoxLayout(panel)
-        row.setContentsMargins(5, 8, 5, 8)
-        row.setSpacing(6)
-        fader_col = QVBoxLayout()
-        fader_col.setSpacing(5)
-        fader_title = QLabel("SAÍDA")
-        fader_title.setAlignment(Qt.AlignCenter)
-        fader_title.setStyleSheet("font-weight:800;font-size:10px;letter-spacing:0.3px;")
-        fader_col.addWidget(fader_title)
-        self.station_gain_value = QLabel(f"{self._original_gain:+.1f} dB")
-        self.station_gain_value.setAlignment(Qt.AlignCenter)
-        self.station_gain_value.setStyleSheet("font-size:12px;font-weight:800;color:#4388d8;")
-        fader_col.addWidget(self.station_gain_value)
-        self.station_gain_slider = QSlider(Qt.Vertical)
-        self.station_gain_slider.setRange(-240, 120)
-        self.station_gain_slider.setValue(int(self._original_gain * 10))
-        self.station_gain_slider.setMinimumHeight(150)
-        self.station_gain_slider.setFixedWidth(24)
-        self.station_gain_slider.setTickPosition(QSlider.TicksBothSides)
-        self.station_gain_slider.setTickInterval(60)
-        self.station_gain_slider.setToolTip("Ajusta somente o nível enviado por esta estação. Faixa: -24 a +12 dB.")
-        self.station_gain_slider.valueChanged.connect(self._gain_slider_changed)
-        self.station_gain_slider.sliderReleased.connect(self._gain_slider_released)
-        fader_col.addWidget(self.station_gain_slider, 1, Qt.AlignHCenter)
-        self.station_gain_zero = QPushButton("0 dB")
-        self.station_gain_zero.setFixedHeight(24)
-        self.station_gain_zero.clicked.connect(lambda: self.station_gain_slider.setValue(0))
-        fader_col.addWidget(self.station_gain_zero)
-        row.addLayout(fader_col, 1)
-        self.monitor_meter = VerticalLevelMeter()
-        self.monitor_meter.setFixedWidth(46)
-        row.addWidget(self.monitor_meter, 0, Qt.AlignRight | Qt.AlignVCenter)
-        return panel
-
-    def _gain_slider_changed(self, value):
-        if self._loading:
-            return
-        db = float(value) / 10.0
-        self.cfg["output_gain_db"] = db
-        self._gain_changed = abs(db - self._original_gain) > 0.001
-        self.station_gain_value.setText(f"{db:+.1f} dB")
-        if self.on_gain_changed:
-            self.on_gain_changed(self.cfg.get("id"), db, False)
-
-    def _gain_slider_released(self):
-        if self.on_gain_changed:
-            self.on_gain_changed(self.cfg.get("id"), self.station_gain_slider.value() / 10.0, True)
-
     def _cancel(self):
         self.reject()
 
@@ -276,7 +220,6 @@ class DestDialog(QDialog):
             self.monitor_uptime.setText("Tempo conectado: —")
             self.monitor_sent.setText("Dados enviados: —")
             self.monitor_health.setText("Saúde do áudio: aguardando seleção da fonte")
-            self.monitor_meter.set_levels(-90, -90)
             active = False
         else:
             live = bool(d.connected)
@@ -299,7 +242,6 @@ class DestDialog(QDialog):
             in_left, in_right = d.input_level_dbfs
             self.monitor_peak.setText(f"Pico de saída: L {left:.1f} dBFS · R {right:.1f} dBFS")
             self.monitor_input_peak.setText(f"Pico de entrada: L {in_left:.1f} dBFS · R {in_right:.1f} dBFS")
-            self.monitor_meter.set_levels(left, right)
             elapsed = int(d.connected_seconds())
             self.monitor_uptime.setText(f"Tempo conectado: {elapsed//3600:02d}:{elapsed%3600//60:02d}:{elapsed%60:02d}" if d.running else "Tempo conectado: —")
             self.monitor_sent.setText(f"Dados enviados: {d.bytes_sent / 1048576:.2f} MB" if d.running else "Dados enviados: —")
@@ -596,8 +538,6 @@ class DestDialog(QDialog):
         self.e_station_mail_from.setText(c.get("station_mail_from", "")); self.e_station_mail_to.setText(c.get("station_mail_to", ""))
         self.chk_station_tg.setChecked(bool(c.get("station_alert_tg", False)))
         self.e_station_tg_token.setText(c.get("station_tg_token", "")); self.e_station_tg_chat.setText(c.get("station_tg_chat", ""))
-        self.station_gain_slider.setValue(int(float(c.get("output_gain_db", 0.0) or 0.0) * 10))
-        self.station_gain_value.setText(f"{self.station_gain_slider.value() / 10.0:+.1f} dB")
         self.chk_station_dsp.setChecked(bool(c.get("station_dsp_enabled", True)))
         dsp_index = self.cb_station_dsp_preset.findData(c.get("station_dsp_preset", "MGA | Equilíbrio"))
         self.cb_station_dsp_preset.setCurrentIndex(max(0, dsp_index))
@@ -616,7 +556,7 @@ class DestDialog(QDialog):
                  preset=self.cb_preset.currentText(), format=self.cb_format.currentData(),
                  bitrate=self.cb_bitrate.currentData(), samplerate=self.cb_sr.currentData(),
                  channels=self.cb_ch.currentData(),
-                 output_gain_db=self.station_gain_slider.value() / 10.0,
+                 output_gain_db=float(self.cfg.get("output_gain_db", 0.0) or 0.0),
                  station_dsp_enabled=self.chk_station_dsp.isChecked(),
                  station_dsp_preset=self.cb_station_dsp_preset.currentData(),
                  audio_source_mode=self.cb_audio_source.currentData(),
@@ -684,7 +624,7 @@ class MainWindow(QMainWindow):
         self.setWindowTitle(f"MGA Encoder {__version__}")
         # Permite redimensionar a janela também na vertical; os painéis internos
         # têm limites próprios para evitar que os controles sejam esmagados.
-        self.setMinimumSize(1000, 700)
+        self.setMinimumSize(820, 560)
         self._build_ui()
         self._build_tray()
         self.write_ui()
@@ -1415,11 +1355,6 @@ class MainWindow(QMainWindow):
     def _build_proc_tab(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        gm = QGroupBox("Medidores (os mesmos da tela principal — veja o efeito enquanto ajusta)")
-        lm = QVBoxLayout(gm)
-        self.meter2 = LevelMeter()
-        lm.addWidget(self.meter2)
-        v.addWidget(gm)
         g1 = QGroupBox("Predefinições de áudio (processamento interno)")
         l1 = QVBoxLayout(g1)
         self.cb_dsp = QComboBox()
@@ -1427,9 +1362,6 @@ class MainWindow(QMainWindow):
             self.cb_dsp.addItem(name)
         self.cb_dsp.activated.connect(lambda _: self._apply_dsp(user=True))
         l1.addWidget(self.cb_dsp)
-        self.btn_eq = QPushButton("Equalização paramétrica e de-esser…")
-        self.btn_eq.clicked.connect(self._open_eq_dialog)
-        l1.addWidget(self.btn_eq)
         self.lb_dsp = QLabel("")
         self.lb_dsp.setWordWrap(True)
         self.lb_dsp.setObjectName("hint")
@@ -2006,7 +1938,7 @@ class MainWindow(QMainWindow):
         name = self.cb_theme.currentText()
         self.cfg["theme"] = name
         self.theme = themes.apply_theme(QApplication.instance(), name)
-        for m in (self.meter, self.meter2):
+        for m in (self.meter,):
             m.bg = QColor(self.theme["meter_bg"])
             m.update()
         self._update_table_cells()
@@ -2015,8 +1947,8 @@ class MainWindow(QMainWindow):
 
     def _default_rect(self):
         a = QGuiApplication.primaryScreen().availableGeometry()
-        w = min(960, int(a.width() * 0.9))
-        h = min(800, int(a.height() * 0.9))
+        w = min(900, int(a.width() * 0.82))
+        h = min(650, int(a.height() * 0.82))
         return QRect(a.x() + (a.width() - w) // 2, a.y() + (a.height() - h) // 2, w, h)
 
     def _reset_window(self):
@@ -2026,7 +1958,11 @@ class MainWindow(QMainWindow):
 
 
     def _restore_geometry(self):
-        """Janela já abre num tamanho que cabe na tela, com todo o conteúdo acessível (há rolagem se precisar)."""
+        """Migra uma única vez para a janela inicial compacta; depois respeita o redimensionamento salvo."""
+        if not self.cfg.get("compact_window_migrated", False):
+            self.setGeometry(self._default_rect())
+            self.cfg["compact_window_migrated"] = True
+            return
         saved = self.cfg.get("window_geometry", "")
         ok = False
         if saved:
@@ -2089,8 +2025,10 @@ class MainWindow(QMainWindow):
 
     def _apply_dsp(self, user=False):
         name = self.cb_dsp.currentText()
+        # Limpa overrides paramétricos legados: os perfis internos passam a controlar o timbre.
+        self.engine.proc._eq_override = None
+        self.engine.proc._deesser_override = None
         self.engine.proc.set_preset(name)
-        self.engine.proc.set_controls(eq=self.cfg.get("dsp_eq"), deesser=self.cfg.get("dsp_deesser"))
         self.engine.proc.set_gain_db(self.sp_gain.value())
         self.engine.proc.set_output_gain_db(self.sp_output_gain.value())
         for destination in list(self.engine.dests.values()):
@@ -2101,46 +2039,6 @@ class MainWindow(QMainWindow):
         self.lb_dsp.setText(dsp.PRESETS.get(name, ("", []))[0])
         if user:
             self.log.appendPlainText(f"Predefinição de áudio: {name}")
-
-    def _open_eq_dialog(self):
-        dlg = QDialog(self)
-        dlg.setWindowTitle("Equalização paramétrica MGA")
-        dlg.resize(420, 300)
-        form = QFormLayout(dlg)
-        current = self.cfg.get("dsp_eq", [[100.0, 0.0, 0.8], [1000.0, 0.0, 0.9], [4500.0, 0.0, 0.8]])
-        controls = []
-        for i, band in enumerate(current[:3]):
-            row = QWidget(dlg)
-            lay = QHBoxLayout(row)
-            lay.setContentsMargins(0, 0, 0, 0)
-            freq, gain, q = QDoubleSpinBox(), QDoubleSpinBox(), QDoubleSpinBox()
-            freq.setRange(40, 16000); freq.setDecimals(0); freq.setSuffix(" Hz")
-            gain.setRange(-9, 9); gain.setDecimals(1); gain.setSuffix(" dB")
-            q.setRange(0.3, 4.0); q.setDecimals(2)
-            freq.setValue(float(band[0])); gain.setValue(float(band[1])); q.setValue(float(band[2]))
-            for widget in (freq, gain, q):
-                widget.setMaximumWidth(110); lay.addWidget(widget)
-            form.addRow(("Graves", "Médios", "Presença/agudos")[i], row)
-            controls.append((freq, gain, q))
-        deess = QCheckBox("Ativar de-esser dedicado (controle dinâmico de sibilância)")
-        deess.setChecked(bool(self.cfg.get("dsp_deesser") if self.cfg.get("dsp_deesser") is not None else dsp.PRESETS.get(self.cb_dsp.currentText(), ("", {}))[1].get("deesser", False)))
-        form.addRow(deess)
-        note = QLabel("A equalização é aplicada antes da dinâmica. O de-esser atua de forma dinâmica na faixa de sibilância. Ajustes extremos podem alterar o timbre; comece com movimentos pequenos.")
-        note.setWordWrap(True); note.setObjectName("hint"); form.addRow(note)
-        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
-        buttons.accepted.connect(dlg.accept); buttons.rejected.connect(dlg.reject)
-        form.addRow(buttons)
-        if dlg.exec() == QDialog.Accepted:
-            self.cfg["dsp_eq"] = [[f.value(), g.value(), q.value()] for f, g, q in controls]
-            self.cfg["dsp_deesser"] = deess.isChecked()
-            self.engine.proc.set_controls(eq=self.cfg["dsp_eq"], deesser=self.cfg["dsp_deesser"])
-            for destination in list(self.engine.dests.values()):
-                try:
-                    destination._configure_station_dsp(destination.cfg)
-                except Exception:
-                    pass
-            self.save()
-            self.log.appendPlainText("Equalização paramétrica/de-esser atualizados.")
 
     def _apply_auto(self, *_):
         enabled = self.chk_auto.isChecked()
@@ -2197,7 +2095,7 @@ class MainWindow(QMainWindow):
                 widget.deleteLater()
         self._station_card_refs = {}
         self._station_expand_refs = {}
-        self._station_record_buttons = {}
+        self._station_record_buttons = {}  # gravação interna preservada; sem comandos visíveis no cartão
         self._station_record_info = {}
         self._station_record_detail = {}
         self._station_record_open = {}
@@ -2232,36 +2130,35 @@ class MainWindow(QMainWindow):
             outer.setSpacing(9)
 
             # Linha principal: estado, nome, parâmetros, processamento e comandos.
-            head = QHBoxLayout(); head.setSpacing(11)
+            head = QHBoxLayout(); head.setSpacing(6)
             state = QLabel("● PARADA"); state.setObjectName("stationState")
-            state.setMinimumWidth(88); state.setAlignment(Qt.AlignCenter)
+            state.setMinimumWidth(70); state.setAlignment(Qt.AlignCenter)
             head.addWidget(state)
             name = QLabel(cfg.get("name", "Estação")); name.setObjectName("stationName")
-            name.setMinimumWidth(95); name.setMaximumWidth(175)
+            name.setMinimumWidth(72); name.setMaximumWidth(140)
             head.addWidget(name)
             summary = QLabel(self._fmt_text(cfg)); summary.setObjectName("stationTech")
-            summary.setMinimumWidth(125); summary.setToolTip("Formato, bitrate, canais e frequência")
+            summary.setMinimumWidth(82); summary.setMaximumWidth(145); summary.setToolTip("Formato, bitrate, canais e frequência")
             head.addWidget(summary)
             processing = QLabel("PROCESSAMENTO INATIVO"); processing.setObjectName("stationProcessing")
-            processing.setMinimumWidth(120); processing.setAlignment(Qt.AlignCenter)
+            processing.setMinimumWidth(88); processing.setMaximumWidth(135); processing.setAlignment(Qt.AlignCenter)
             head.addWidget(processing)
 
             # Indicador resumido de nível no próprio cartão (pico do canal mais alto).
             mini_vu = QProgressBar(); mini_vu.setObjectName("stationVu")
             mini_vu.setRange(0, 600); mini_vu.setValue(0); mini_vu.setTextVisible(False)
-            mini_vu.setFixedWidth(145); mini_vu.setFixedHeight(12)
+            mini_vu.setMinimumWidth(55); mini_vu.setMaximumWidth(125); mini_vu.setFixedHeight(12); mini_vu.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             mini_vu.setToolTip("Pico de saída desta estação, escala de -60 a 0 dBFS")
             head.addWidget(mini_vu)
 
             toggle = QPushButton("▶ Iniciar"); toggle.setObjectName("stationStart")
-            toggle.setMinimumWidth(112)
+            toggle.setMinimumWidth(84)
             head.addWidget(toggle)
-            metadata = QPushButton("Metadados"); metadata.setObjectName("stationAction")
-            record = QPushButton("● Gravar"); record.setObjectName("stationAction")
+            metadata = QPushButton("Configurações"); metadata.setObjectName("stationAction")
             remove = QPushButton("Remover"); remove.setObjectName("stationAction")
             expand = QPushButton("⌄"); expand.setObjectName("stationAction")
             expand.setFixedWidth(42); expand.setToolTip("Expandir/recolher detalhes da estação")
-            for button in (metadata, record, remove, expand): head.addWidget(button)
+            for button in (metadata, remove, expand): head.addWidget(button)
             outer.addLayout(head)
 
             # Área expandida com VU estéreo e telemetria exclusivos da estação.
@@ -2285,45 +2182,56 @@ class MainWindow(QMainWindow):
                 rms.setStyleSheet("color:#9da1a8;font-size:10px;min-width:48px;")
                 vu_row.addWidget(ch); vu_row.addWidget(bar,1); vu_row.addWidget(db); vu_row.addWidget(rms)
                 detail_layout.addLayout(vu_row); vu_refs.append((bar,db,rms))
-            scale = QLabel("−60                                      −40                 −30                −20                −12          −6       −3       0")
+            scale = QLabel("−60             −40             −30             −20          −12       −6      −3     0 dBFS")
             scale.setObjectName("stationMeta"); scale.setStyleSheet("color:#8d9096;font-size:10px;")
             detail_layout.addWidget(scale)
+            # Linha inferior: telemetria à esquerda e fader de saída à direita.
+            bottom = QHBoxLayout(); bottom.setSpacing(14)
+            telemetry = QWidget(); telemetry_layout = QVBoxLayout(telemetry)
+            telemetry_layout.setContentsMargins(0, 0, 0, 0); telemetry_layout.setSpacing(5)
             metrics = QLabel("00h 00m 00s  ·  Enviados: 0.00 MB  ·  Latência: —  ·  Erros: 0  ·  Reconexões: 0  ·  Ouvintes: — (0 pico)")
-            metrics.setObjectName("stationMetric"); detail_layout.addWidget(metrics)
+            metrics.setObjectName("stationMetric"); metrics.setWordWrap(True); telemetry_layout.addWidget(metrics)
             program = QLabel("Programa  ·  Sem metadados  ·  Captura: —")
-            program.setObjectName("stationMetric"); detail_layout.addWidget(program)
+            program.setObjectName("stationMetric"); program.setWordWrap(True); telemetry_layout.addWidget(program)
             processing_detail = QLabel("Processamento: inativo")
-            processing_detail.setObjectName("stationMeta"); detail_layout.addWidget(processing_detail)
+            processing_detail.setObjectName("stationMeta"); telemetry_layout.addWidget(processing_detail)
+            bottom.addWidget(telemetry, 1)
+
+            fader_box = QWidget(); fader_box.setMinimumWidth(190); fader_box.setMaximumWidth(280)
+            fader_layout = QVBoxLayout(fader_box); fader_layout.setContentsMargins(4, 0, 2, 0); fader_layout.setSpacing(2)
+            fader_header = QHBoxLayout()
+            fader_title = QLabel("NÍVEL DE SAÍDA"); fader_title.setObjectName("stationMeta")
+            fader_title.setStyleSheet("font-size:9px;font-weight:800;letter-spacing:.5px;")
+            fader_value = QLabel(f"{float(cfg.get('output_gain_db', 0.0) or 0.0):+.1f} dB")
+            fader_value.setObjectName("stationDb"); fader_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
+            fader_header.addWidget(fader_title); fader_header.addStretch(1); fader_header.addWidget(fader_value)
+            fader_layout.addLayout(fader_header)
+            station_fader = QSlider(Qt.Horizontal); station_fader.setRange(-240, 120)
+            station_fader.setValue(int(float(cfg.get("output_gain_db", 0.0) or 0.0) * 10))
+            station_fader.setSingleStep(1); station_fader.setPageStep(10)
+            station_fader.setTickPosition(QSlider.TicksBelow); station_fader.setTickInterval(60)
+            station_fader.setToolTip("Nível de saída exclusivo desta estação: −24 a +12 dB. Duplo clique não altera; use o controle para ajustar.")
+            station_fader.setStyleSheet("QSlider::groove:horizontal{height:6px;background:#17181a;border-radius:3px;} QSlider::sub-page:horizontal{background:#4388d8;border-radius:3px;} QSlider::add-page:horizontal{background:#45474c;border-radius:3px;} QSlider::handle:horizontal{background:#e8edf5;border:2px solid #4388d8;width:13px;margin:-5px 0;border-radius:7px;}")
+            station_fader.valueChanged.connect(lambda value, sid=station_id, label=fader_value: self._card_gain_changed(sid, value, label, False))
+            station_fader.sliderReleased.connect(lambda sid=station_id, slider=station_fader: self._station_gain_changed(sid, slider.value() / 10.0, True))
+            fader_layout.addWidget(station_fader)
+            fader_scale = QLabel("−24 dB                                      0 dB             +12 dB")
+            fader_scale.setObjectName("stationMeta"); fader_scale.setStyleSheet("font-size:9px;color:#858991;")
+            fader_layout.addWidget(fader_scale)
+            bottom.addWidget(fader_box, 0, Qt.AlignRight | Qt.AlignVCenter)
+            detail_layout.addLayout(bottom)
             details.setVisible(True)
             outer.addWidget(details)
 
-            record_info = QLabel(""); record_info.setObjectName("stationRecordInfo")
-            record_info.setStyleSheet("QLabel#stationRecordInfo{color:#ef6464;font-size:11px;font-weight:600;border:0;padding:2px 4px;}")
-            record_info.setWordWrap(True); record_info.setVisible(False); outer.addWidget(record_info)
-            record_detail_row = QWidget(); record_detail_layout = QHBoxLayout(record_detail_row)
-            record_detail_layout.setContentsMargins(4,0,4,2); record_detail_layout.setSpacing(8)
-            record_detail = QLabel(""); record_detail.setObjectName("stationMeta"); record_detail.setWordWrap(True)
-            record_detail_layout.addWidget(record_detail,1)
-            open_record_folder = QPushButton("Abrir pasta"); open_record_folder.setObjectName("stationAction")
-            open_record_folder.setFixedHeight(25); open_record_folder.setEnabled(False)
-            record_detail_layout.addWidget(open_record_folder); record_detail_row.setVisible(False)
-            outer.addWidget(record_detail_row)
-
             toggle.clicked.connect(lambda checked=False, sid=station_id: self._card_toggle_by_id(sid))
             metadata.clicked.connect(lambda checked=False, sid=station_id: self._card_metadata_by_id(sid))
-            record.clicked.connect(lambda checked=False, sid=station_id: self._card_record_by_id(sid))
-            open_record_folder.clicked.connect(lambda checked=False, sid=station_id: self._open_recording_folder(sid))
             remove.clicked.connect(lambda checked=False, sid=station_id: self._card_remove_by_id(sid))
             expand.clicked.connect(lambda checked=False, sid=station_id: self._toggle_station_details(sid))
 
             self.station_cards_layout.addWidget(card)
             self._station_card_refs[station_id] = (state, toggle, source, processing, summary)
             self._station_expand_refs[station_id] = (details, expand)
-            self._station_visual_refs[station_id] = {"mini":mini_vu,"vu":vu_refs,"metrics":metrics,"program":program,"processing":processing_detail}
-            self._station_record_buttons[station_id] = record
-            self._station_record_info[station_id] = record_info
-            self._station_record_detail[station_id] = (record_detail_row, record_detail)
-            self._station_record_open[station_id] = open_record_folder
+            self._station_visual_refs[station_id] = {"mini":mini_vu,"vu":vu_refs,"metrics":metrics,"program":program,"processing":processing_detail,"fader":station_fader,"fader_value":fader_value}
         self.station_cards_layout.addStretch(1)
 
     def _toggle_station_details(self, station_id):
@@ -2348,6 +2256,11 @@ class MainWindow(QMainWindow):
             value = cfg.get("audio_input_device") or "Entrada não selecionada"
             prefix = "Entrada"
         return f"{prefix}: {value}"
+
+    def _card_gain_changed(self, station_id, value, label, persist=False):
+        gain_db = float(value) / 10.0
+        label.setText(f"{gain_db:+.1f} dB")
+        self._station_gain_changed(station_id, gain_db, persist)
 
     def _card_toggle_by_id(self, station_id):
         cfg = next((item for item in self._dests() if item.get("id") == station_id), None)
@@ -2599,17 +2512,24 @@ class MainWindow(QMainWindow):
                 toggle.style().unpolish(toggle); toggle.style().polish(toggle)
                 visual = getattr(self, "_station_visual_refs", {}).get(c["id"])
                 if visual:
+                    fader = visual.get("fader")
+                    if fader is not None and not fader.isSliderDown():
+                        desired = int(float(c.get("output_gain_db", 0.0) or 0.0) * 10)
+                        if fader.value() != desired:
+                            fader.blockSignals(True); fader.setValue(desired); fader.blockSignals(False)
+                            visual["fader_value"].setText(f"{desired / 10.0:+.1f} dB")
                     levels = list(getattr(d, "level_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
                     rms_levels = list(getattr(d, "level_rms_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
                     for value, rms_value, (bar, db_label, rms_label) in zip(levels[:2], rms_levels[:2], visual["vu"]):
                         db = max(-60.0, min(0.0, float(value)))
                         bar.setValue(int((db + 60.0) * 10))
-                        db_label.setText(f"{float(value):.1f}")
+                        db_label.setText("CLIP" if float(value) >= 0.0 else f"{float(value):.1f}")
+                        db_label.setStyleSheet("color:#ff5b57;font-weight:900;" if float(value) >= 0.0 else "")
                         rms_label.setText(f"{float(rms_value):.1f}")
-                        if db >= -6:
-                            bar.setStyleSheet("QProgressBar#stationVu::chunk{background:#e9b323;border-radius:3px;}")
-                        elif db >= -1:
+                        if db >= -3.0:
                             bar.setStyleSheet("QProgressBar#stationVu::chunk{background:#e34b43;border-radius:3px;}")
+                        elif db >= -12.0:
+                            bar.setStyleSheet("QProgressBar#stationVu::chunk{background:#e9b323;border-radius:3px;}")
                         else:
                             bar.setStyleSheet("QProgressBar#stationVu::chunk{background:#20cf55;border-radius:3px;}")
                     peak = max(levels) if levels else -90.0
@@ -2937,8 +2857,6 @@ class MainWindow(QMainWindow):
                 break
         self._update_table_cells()
         self.meter.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
-        if self._pages["proc"].isVisible():
-            self.meter2.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
         self.sp_gain.set_level(max(e.in_level))
         self.sp_output_gain.set_level(max(e.level))
         if self.cb_rds.currentData() != "manual" and self.e_now.text() != e.now_playing:
@@ -3198,7 +3116,7 @@ class MainWindow(QMainWindow):
         self.write_ui()
         # O tema também pertence ao perfil: aplica-o imediatamente ao trocar de perfil.
         self.theme = themes.apply_theme(QApplication.instance(), self.cb_theme.currentText())
-        for meter in (self.meter, self.meter2):
+        for meter in (self.meter,):
             meter.bg = QColor(self.theme["meter_bg"])
             meter.update()
         self._load_plugins()
