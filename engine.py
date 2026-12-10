@@ -1449,63 +1449,45 @@ class Engine:
         self._meta_wake.set()
 
     def _meta_loop(self):
-        last_poll, last_err = 0.0, None
+        """Lê metadados isoladamente por estação e só envia quando o título muda."""
         while not self._meta_quit:
             woke = self._meta_wake.wait(0.5)
             self._meta_wake.clear()
-            c = dict(self.meta_cfg)
-            try:
-                if c["mode"] == "manual":
-                    text = rds.clean_text(c["manual"])
-                else:
-                    if not woke and time.time() - last_poll < max(2, int(c["interval"])):
-                        continue
-                    last_poll = time.time()
-                    text = rds.fetch(c)
-                if last_err:
-                    self._log("RDS: leitura da fonte normalizada.")
-                    last_err = None
-            except Exception as ex:
-                msg = f"RDS: falha ao ler a fonte ({ex})"
-                if msg != last_err:
-                    self._log(msg)
-                    last_err = msg
-                continue
-            text = text or rds.clean_text(c["fallback"])
-            if text and text != self.now_playing:
-                self.now_playing = text
-                self._log(f"RDS geral: {text}")
-            # Cada destino pode herdar o RDS geral ou consultar sua própria fonte.
+            now = time.time()
             for d in list(self.dests.values()):
                 dc = d.cfg
-                mode = dc.get("station_meta_mode", "inherit")
-                station_text = (dc.get("station_meta_text") or "").strip()
-                if mode not in (None, "inherit") and not station_text:
-                    interval = max(2, int(dc.get("station_meta_interval", 5) or 5))
-                    if woke or time.time() - self._station_meta_poll.get(d.id, 0) >= interval:
-                        self._station_meta_poll[d.id] = time.time()
-                        try:
-                            sc = {"mode": ("file" if mode == "xml_file" else mode), "file": dc.get("station_meta_file", ""),
-                                  "url": dc.get("station_meta_url", ""),
-                                  "format": ("xml" if mode == "xml_file" else dc.get("station_meta_format", "auto")),
-                                  "template": dc.get("station_meta_template", ""),
-                                  "separator": dc.get("station_meta_separator", "~"),
-                                  "fallback": dc.get("station_meta_fallback", "")}
-                            station_text = rds.fetch(sc) if mode != "manual" else dc.get("station_meta_manual", "")
-                            station_text = rds.clean_text(station_text or sc["fallback"])
-                            self._station_meta_errors.pop(d.id, None)
-                        except Exception as ex:
-                            msg = f"RDS da estação {dc.get('name', d.id)}: {ex}"
-                            if self._station_meta_errors.get(d.id) != msg:
-                                self._log(msg)
-                                self._station_meta_errors[d.id] = msg
+                mode = dc.get("station_meta_mode", "manual") or "manual"
+                if mode == "inherit":  # compatibilidade com configurações antigas sem fonte própria
+                    mode = "manual"
+                if mode == "xml_file":
+                    mode = "file"
+                station_text = ""
+                try:
+                    if mode == "manual":
+                        station_text = rds.clean_text(dc.get("station_meta_manual", dc.get("station_meta_text", "")))
+                    elif mode in ("file", "url"):
+                        interval = max(2, int(dc.get("station_meta_interval", 5) or 5))
+                        if woke or now - self._station_meta_poll.get(d.id, 0) >= interval:
+                            self._station_meta_poll[d.id] = now
+                            source = {"mode": mode, "file": dc.get("station_meta_file", ""),
+                                      "url": dc.get("station_meta_url", ""),
+                                      "format": dc.get("station_meta_format", "auto"),
+                                      "template": dc.get("station_meta_template", ""),
+                                      "separator": dc.get("station_meta_separator", "~"),
+                                      "fallback": dc.get("station_meta_fallback", "")}
+                            station_text = rds.clean_text(rds.fetch(source) or source["fallback"])
+                        else:
                             station_text = self.station_now_playing.get(d.id, "")
                     else:
-                        station_text = self.station_now_playing.get(d.id, "")
+                        station_text = ""
                     if station_text:
-                        self.station_now_playing[d.id] = station_text
-                elif mode in (None, "inherit"):
-                    station_text = station_text or self.now_playing
+                        self._station_meta_errors.pop(d.id, None)
+                except Exception as ex:
+                    msg = f"Metadados da estação {dc.get('name', d.id)}: {ex}"
+                    if self._station_meta_errors.get(d.id) != msg:
+                        self._log(msg)
+                        self._station_meta_errors[d.id] = msg
+                    station_text = self.station_now_playing.get(d.id, "")
                 if station_text and station_text != self.station_now_playing.get(d.id):
                     self.station_now_playing[d.id] = station_text
                 if d.running and d.connected and station_text and station_text != d._last_sent:

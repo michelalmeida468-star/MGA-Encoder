@@ -58,7 +58,7 @@ DEST_DEFAULTS = {
     "output_gain_db": 0.0,          # fader exclusivo desta transmissão, depois do processamento
     "station_dsp_enabled": True,
     "station_dsp_preset": "MGA | Equilíbrio",
-    "station_meta_mode": "inherit",
+    "station_meta_mode": "manual",
     "station_meta_manual": "",
     "station_meta_file": "",
     "station_meta_url": "",
@@ -201,7 +201,12 @@ class Settings:
             self.active_profile = active if isinstance(active, str) and active in self.profiles else None
             for k in SECRET_KEYS:
                 self.data[k] = secure.unprotect(self.data.get(k, ""))
-            self.data["destinations"] = [self._complete(d) for d in self.data.get("destinations", [])]
+            legacy_title = str(self.data.get("now_playing", "") or "").strip()
+            raw_destinations = self.data.get("destinations", [])
+            for raw_dest in raw_destinations:
+                if raw_dest.get("station_meta_mode") == "inherit" and not raw_dest.get("station_meta_manual"):
+                    raw_dest["station_meta_manual"] = legacy_title
+            self.data["destinations"] = [self._complete(d) for d in raw_destinations]
             for d in self.data["destinations"]:
                 for key in ("station_smtp_pass", "station_tg_token"):
                     d[key] = secure.unprotect(d.get(key, ""))
@@ -218,6 +223,14 @@ class Settings:
     def _complete(d):
         out = copy.deepcopy(DEST_DEFAULTS)
         out.update(d)
+        # Metadados agora são independentes por estação; o modo herdado legado vira manual.
+        if out.get("station_meta_mode") == "inherit":
+            out["station_meta_mode"] = "manual"
+            if not out.get("station_meta_manual"):
+                out["station_meta_manual"] = out.get("station_meta_text", "")
+        if out.get("station_meta_mode") == "xml_file":
+            out["station_meta_mode"] = "file"
+            out["station_meta_format"] = "auto"
         # Migra o identificador AAC+ legado para HE-AAC v1.
         if out.get("format") == "aacplus":
             out["format"] = "aac_he"

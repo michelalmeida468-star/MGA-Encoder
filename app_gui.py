@@ -32,28 +32,21 @@ from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup
                       set_windows_startup)
 
 class QCheckBox(_QtCheckBox):
-    """Checkbox com marca de seleção desenhada explicitamente em todos os temas."""
+    """Checkbox nativo com marca de seleção explícita, sem redesenhar o texto."""
     def paintEvent(self, event):
+        super().paintEvent(event)
+        if not self.isChecked():
+            return
         option = QStyleOptionButton()
         self.initStyleOption(option)
-        painter = QPainter(self)
         indicator = self.style().subElementRect(QStyle.SE_CheckBoxIndicator, option, self)
-        palette = self.palette()
-        enabled = self.isEnabled()
-        accent = palette.color(palette.Highlight) if enabled else palette.color(palette.Mid)
-        border = palette.color(palette.Mid)
+        painter = QPainter(self)
         painter.setRenderHint(QPainter.Antialiasing, True)
-        painter.setPen(QPen(accent if self.isChecked() else border, 1.3))
-        painter.setBrush(accent if self.isChecked() else palette.color(palette.Base))
-        painter.drawRoundedRect(indicator.adjusted(1, 1, -1, -1), 3, 3)
-        if self.isChecked():
-            painter.setPen(QPen(palette.color(palette.HighlightedText), 2.0, Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
-            x, y, w, h = indicator.x(), indicator.y(), indicator.width(), indicator.height()
-            painter.drawLine(x + int(w*.22), y + int(h*.53), x + int(w*.43), y + int(h*.72))
-            painter.drawLine(x + int(w*.43), y + int(h*.72), x + int(w*.80), y + int(h*.29))
-        label_rect = self.style().subElementRect(QStyle.SE_CheckBoxContents, option, self)
-        painter.setPen(palette.color(QPalette.Text) if enabled else palette.color(QPalette.Disabled, QPalette.Text))
-        painter.drawText(label_rect, Qt.AlignVCenter | Qt.TextShowMnemonic, self.text())
+        painter.setPen(QPen(self.palette().color(QPalette.HighlightedText), 2.0,
+                            Qt.SolidLine, Qt.RoundCap, Qt.RoundJoin))
+        x, y, w, h = indicator.x(), indicator.y(), indicator.width(), indicator.height()
+        painter.drawLine(x + int(w*.22), y + int(h*.53), x + int(w*.43), y + int(h*.72))
+        painter.drawLine(x + int(w*.43), y + int(h*.72), x + int(w*.80), y + int(h*.29))
         painter.end()
 
 
@@ -456,15 +449,13 @@ class DestDialog(QDialog):
         w = QWidget()
         f = QFormLayout(w)
         self.cb_station_meta_mode = QComboBox()
-        self.cb_station_meta_mode.addItem("Herdar metadados gerais", "inherit")
-        self.cb_station_meta_mode.addItem("Texto manual", "manual")
-        self.cb_station_meta_mode.addItem("Arquivo TXT", "file")
-        self.cb_station_meta_mode.addItem("Arquivo XML (Excel)", "xml_file")
-        self.cb_station_meta_mode.addItem("URL", "url")
+        self.cb_station_meta_mode.addItem("Texto digitado manualmente", "manual")
+        self.cb_station_meta_mode.addItem("Arquivo TXT / XML / JSON (detecção automática)", "file")
+        self.cb_station_meta_mode.addItem("Endereço URL (TXT / XML / JSON)", "url")
         self.e_station_title = QLineEdit()
-        self.e_station_title.setPlaceholderText("Título manual exclusivo (ou vazio)")
+        self.e_station_title.setPlaceholderText("Artista - Música ou texto que será enviado para esta estação")
         self.e_station_meta_source = QLineEdit()
-        self.e_station_meta_source.setPlaceholderText("Caminho do arquivo ou endereço URL")
+        self.e_station_meta_source.setPlaceholderText("Caminho do arquivo .txt, .xml, .json ou endereço URL")
         self.btn_station_meta_browse = QPushButton("Procurar…")
         self.btn_station_meta_browse.clicked.connect(self._browse_station_metadata)
         meta_source_row = QWidget()
@@ -496,7 +487,7 @@ class DestDialog(QDialog):
         self.e_station_tg_chat = QLineEdit()
         f.addRow("Fonte de metadados:", self.cb_station_meta_mode)
         f.addRow("Texto manual:", self.e_station_title)
-        f.addRow("Arquivo TXT / XML ou URL:", self._meta_source_row)
+        f.addRow("Arquivo TXT / XML / JSON ou URL:", self._meta_source_row)
         f.addRow("Intervalo de leitura:", self.sp_station_meta_interval)
         f.addRow("Alertas:", self.chk_station_alerts)
         f.addRow("Aguardar queda:", self.sp_station_alert_grace)
@@ -520,7 +511,7 @@ class DestDialog(QDialog):
 
     def _browse_station_metadata(self):
         path, _ = QFileDialog.getOpenFileName(self, "Selecionar fonte de metadados", "",
-                                               "Fontes de metadados (*.txt *.xml *.json);;Todos os arquivos (*.*)")
+                                               "Metadados (*.txt *.xml *.json *.csv *.log);;Todos os arquivos (*.*)")
         if path:
             self.e_station_meta_source.setText(path)
 
@@ -531,7 +522,7 @@ class DestDialog(QDialog):
         self._meta_form.setRowVisible(self.e_station_title, manual)
         self._meta_form.setRowVisible(self._meta_source_row, source)
         self._meta_form.setRowVisible(self.sp_station_meta_interval, source)
-        self.btn_station_meta_browse.setVisible(mode in ("file", "xml_file"))
+        self.btn_station_meta_browse.setVisible(mode == "file")
         self.sp_station_meta_interval.setEnabled(source)
 
     def _start_aac_encoder_probe(self, ffmpeg_path):
@@ -730,8 +721,8 @@ class DestDialog(QDialog):
                  station_meta_text=(self.e_station_title.text().strip() if self.cb_station_meta_mode.currentData() == "manual" else ""),
                  station_meta_mode=self.cb_station_meta_mode.currentData(),
                  station_meta_manual=self.e_station_title.text().strip(),
-                 station_meta_file=(self.e_station_meta_source.text().strip() if self.cb_station_meta_mode.currentData() in ("file", "xml_file") else ""),
-                 station_meta_format=("xml" if self.cb_station_meta_mode.currentData() == "xml_file" else "auto"),
+                 station_meta_file=(self.e_station_meta_source.text().strip() if self.cb_station_meta_mode.currentData() == "file" else ""),
+                 station_meta_format="auto",
                  station_meta_url=(self.e_station_meta_source.text().strip() if self.cb_station_meta_mode.currentData() == "url" else ""),
                  station_meta_interval=self.sp_station_meta_interval.value(),
                  station_alert_grace_s=self.sp_station_alert_grace.value(),
@@ -1145,18 +1136,6 @@ class MainWindow(QMainWindow):
         section_rule.setFixedHeight(1)
         stations_layout.addWidget(section_rule)
         stations_layout.addWidget(self.station_scroll, 1)
-        np_panel = QWidget()
-        np_row = QHBoxLayout(np_panel)
-        np_row.addWidget(QLabel("Título geral:"))
-        self.e_now = QLineEdit()
-        self.e_now.setPlaceholderText("Artista – Título (utilizado pelas estações configuradas para herdar)")
-        self.e_now.returnPressed.connect(self._send_title)
-        self.btn_title = QPushButton("Atualizar título")
-        self.btn_title.clicked.connect(self._send_title)
-        np_row.addWidget(self.e_now, 1)
-        np_row.addWidget(self.btn_title)
-        np_panel.setVisible(False)  # metadados gerais permanecem disponíveis nas configurações, fora do console principal
-        stations_layout.addWidget(np_panel)
         self.main_tabs.addTab(stations_page, "Estações")
 
         # Página legada mantida oculta; a navegação não oferece mais o painel geral.
@@ -1270,10 +1249,9 @@ class MainWindow(QMainWindow):
         self._pages = {}
         specs = (("source", "Fonte de áudio", self._build_source_tab(), (660, 440)),
                  ("proc", "Processamento — predefinições e plugins", self._build_proc_tab(), (800, 760)),
-                 ("rds", "RDS / Título da música", self._build_rds_tab(), (800, 600)),
                  ("alerts", "Alertas — avisar quando a transmissão cair", self._build_alerts_tab(), (780, 800)),
                  ("about", "Sobre o MGA Encoder", self._build_about_tab(), (680, 520)),
-                 ("opts", "Opções", self._build_options_tab(), (700, 580)),
+                 ("opts", "Opções", self._build_options_tab(), (760, 700)),
                  ("status", "Status das transmissões", self._build_status_tab(), (780, 680)),
                  ("log", "Log", self.log, (800, 500)))
         for key, title, page, size in specs:
@@ -1285,7 +1263,7 @@ class MainWindow(QMainWindow):
             lay.setContentsMargins(0, 0, 0, 0)
             lay.addWidget(page if key == "log" else self._scrolled(page))
             dlg.setAttribute(Qt.WA_DeleteOnClose, False)
-            dlg.setMinimumSize(560, 420)
+            dlg.setMinimumSize((680, 620) if key == "opts" else (560, 420))
             dlg.resize(*size)
             self._pages[key] = dlg
             # Keep the modeless options windows alive when the user resizes them.
@@ -1801,12 +1779,10 @@ class MainWindow(QMainWindow):
             self.e_rds_tpl.setText(tpl)
         self.lb_prog_hint.setText(hint + ("  (menus podem variar conforme a versão)"
                                           if idx not in (0, len(rds.PROGRAMS) - 1) else ""))
-        self._rds_mode_changed()
 
     def _rds_format_edited(self, *_):
         self.cb_prog.setCurrentIndex(len(rds.PROGRAMS) - 1)
         self.lb_prog_hint.setText(rds.PROGRAMS[-1][3])
-        self._rds_mode_changed()
 
     def _rds_pick_file(self):
         p, _ = QFileDialog.getOpenFileName(self, "Escolher arquivo", "",
@@ -2025,52 +2001,61 @@ class MainWindow(QMainWindow):
     def _build_options_tab(self):
         w = QWidget()
         root = QVBoxLayout(w)
-        root.setContentsMargins(18, 16, 18, 16)
-        root.setSpacing(14)
+        root.setContentsMargins(18, 14, 18, 14)
+        root.setSpacing(10)
 
         automatic = QGroupBox("Inicialização automática")
-        auto_layout = QFormLayout(automatic)
+        auto_layout = QVBoxLayout(automatic)
+        auto_layout.setContentsMargins(14, 18, 14, 12)
+        auto_layout.setSpacing(8)
         self.chk_win = QCheckBox("Iniciar o MGA Encoder junto com o Windows")
-        self.chk_min = QCheckBox("Iniciar minimizado na bandeja do sistema")
-        self.chk_tray = QCheckBox("Ao minimizar, enviar para a bandeja do sistema")
+        self.chk_min = QCheckBox("Ao iniciar com o Windows, abrir minimizado na bandeja")
+        self.chk_tray = QCheckBox("Ao minimizar, enviar o programa para a bandeja do sistema")
         self.chk_win.toggled.connect(self._apply_startup)
         self.chk_min.toggled.connect(self._apply_startup)
         self.chk_tray.toggled.connect(self._apply_tray_option)
-        auto_layout.addRow(self.chk_win)
-        auto_layout.addRow(self.chk_min)
-        auto_layout.addRow(self.chk_tray)
-        auto_note = QLabel("A inicialização com o Windows é configurada para o usuário atual. O modo minimizado evita abrir a janela na área de trabalho.")
+        for cb in (self.chk_win, self.chk_min, self.chk_tray):
+            cb.setMinimumHeight(27)
+            cb.setCursor(Qt.PointingHandCursor)
+            auto_layout.addWidget(cb)
+        auto_note = QLabel("A inicialização é configurada somente para a conta atual do Windows.")
         auto_note.setObjectName("hint")
         auto_note.setWordWrap(True)
-        auto_layout.addRow(auto_note)
+        auto_layout.addWidget(auto_note)
         root.addWidget(automatic)
 
         connection = QGroupBox("Comportamento das transmissões")
-        conn_layout = QFormLayout(connection)
-        self.chk_open = QCheckBox("Iniciar as transmissões ao abrir o programa")
-        self.chk_open.toggled.connect(self._apply_connect_on_open)
-        self.chk_auto = QCheckBox("Iniciar as transmissões automaticamente ao detectar sinal de áudio")
-        self.chk_auto.toggled.connect(self._apply_auto)
+        conn_layout = QVBoxLayout(connection)
+        conn_layout.setContentsMargins(14, 18, 14, 12)
+        conn_layout.setSpacing(7)
+        self.chk_open = QCheckBox("Iniciar automaticamente as estações habilitadas ao abrir o MGA Encoder")
+        self.chk_auto = QCheckBox("Iniciar estações automaticamente ao detectar sinal de áudio")
+        self.chk_light = QCheckBox("Modo leve: atualizar a interface com menor frequência")
+        for cb in (self.chk_open, self.chk_auto, self.chk_light):
+            cb.setMinimumHeight(26)
+            cb.setCursor(Qt.PointingHandCursor)
+            conn_layout.addWidget(cb)
+        signal_box = QGroupBox("Ajustes da detecção de sinal")
+        signal_form = QFormLayout(signal_box)
         self.sp_thr = QSpinBox()
         self.sp_thr.setRange(-80, -10)
         self.sp_thr.setSuffix(" dB")
-        self.sp_thr.valueChanged.connect(self._apply_auto)
         self.sp_hold = QSpinBox()
         self.sp_hold.setRange(100, 10000)
         self.sp_hold.setSingleStep(100)
         self.sp_hold.setSuffix(" ms")
-        self.sp_hold.valueChanged.connect(self._apply_auto)
-        self.chk_light = QCheckBox("Modo leve: atualizar a interface com menor frequência")
-        self.chk_light.toggled.connect(self._light_toggled)
-        conn_layout.addRow(self.chk_open)
-        conn_layout.addRow(self.chk_auto)
-        conn_layout.addRow("Sensibilidade do sinal", self.sp_thr)
-        conn_layout.addRow("Tempo mínimo de sinal contínuo", self.sp_hold)
-        conn_layout.addRow(self.chk_light)
-        auto_hint = QLabel("O início por detecção de sinal aguarda o nível configurado pelo tempo mínimo. Depois de uma parada manual, exige silêncio antes de permitir novo disparo. Só são iniciadas estações habilitadas para início automático.")
+        signal_form.addRow("Sensibilidade:", self.sp_thr)
+        signal_form.addRow("Tempo mínimo contínuo:", self.sp_hold)
+        conn_layout.addWidget(signal_box)
+        auto_hint = QLabel("A detecção aguarda o nível configurado pelo tempo mínimo. Após uma parada manual, exige silêncio antes de permitir novo disparo. Cada estação precisa estar habilitada para início automático.")
         auto_hint.setObjectName("hint")
         auto_hint.setWordWrap(True)
-        conn_layout.addRow(auto_hint)
+        conn_layout.addWidget(auto_hint)
+        self.chk_open.toggled.connect(self._apply_connect_on_open)
+        self.chk_auto.toggled.connect(self._apply_auto)
+        self.sp_thr.valueChanged.connect(self._apply_auto)
+        self.sp_hold.valueChanged.connect(self._apply_auto)
+        self.chk_light.toggled.connect(self._light_toggled)
         root.addWidget(connection)
 
         backup = QGroupBox("Manutenção e preferências")
@@ -2181,21 +2166,9 @@ class MainWindow(QMainWindow):
         self.chk_light.setChecked(bool(c["light_mode"]))
         self.chk_open.setChecked(bool(c["connect_on_open"]))
         self.chk_vst.setChecked(bool(c["vst_enabled"]))
-        self.e_now.setText(c["now_playing"])
-        self.cb_rds.setCurrentIndex(max(0, self.cb_rds.findData(c["rds_mode"])))
-        self.e_rds_file.setText(c["rds_file"])
-        self.e_rds_url.setText(c["rds_url"])
-        self.cb_prog.setCurrentIndex(max(0, self.cb_prog.findText(c["rds_program"])))
         self.cb_rfmt.setCurrentIndex(max(0, self.cb_rfmt.findData(c["rds_format"])))
-        self.e_rds_tpl.setText(c["rds_template"])
-        self.e_rds_sep.setText(c["rds_separator"])
-        self.sp_rds_int.setValue(int(c["rds_interval"]))
-        self.e_rds_fb.setText(c["rds_fallback"])
-        self.lb_prog_hint.setText(rds.PROGRAMS[self.cb_prog.currentIndex()][3])
         self._write_alerts()
         self._loading = False
-        self.engine.meta_cfg["manual"] = c["now_playing"]
-        self._rds_mode_changed()
         self._apply_auto()
 
     def read_ui(self):
@@ -2210,12 +2183,6 @@ class MainWindow(QMainWindow):
             signal_hold_ms=self.sp_hold.value(), start_with_windows=self.chk_win.isChecked(),
             start_minimized=self.chk_min.isChecked(), minimize_to_tray=self.chk_tray.isChecked(),
             connect_on_open=self.chk_open.isChecked(), light_mode=self.chk_light.isChecked(), vst_enabled=self.chk_vst.isChecked(),
-            now_playing=self.engine.meta_cfg.get("manual", ""),
-            rds_mode=self.cb_rds.currentData(), rds_file=self.e_rds_file.text().strip(),
-            rds_url=self.e_rds_url.text().strip(), rds_program=self.cb_prog.currentText(),
-            rds_format=self.cb_rfmt.currentData(), rds_template=self.e_rds_tpl.text().strip(),
-            rds_separator=self.e_rds_sep.text() or "~", rds_interval=self.sp_rds_int.value(),
-            rds_fallback=self.e_rds_fb.text(),
         )
 
     def _splitter_moved(self, *_):
@@ -2444,21 +2411,21 @@ class MainWindow(QMainWindow):
             empty = QFrame()
             empty.setObjectName("emptyState")
             empty_layout = QVBoxLayout(empty)
-            empty_layout.setContentsMargins(24, 22, 24, 22)
+            empty_layout.setContentsMargins(24, 20, 24, 20)
             empty_layout.setSpacing(9)
-            empty.setMinimumHeight(142)
+            empty.setMinimumHeight(188)
             empty.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
             empty_title = QLabel("Sua central está pronta para transmitir")
             empty_title.setObjectName("emptyStateTitle")
             empty_title.setAlignment(Qt.AlignCenter)
             empty_title.setWordWrap(True)
-            empty_title.setMinimumHeight(28)
+            empty_title.setMinimumHeight(46)
             empty_note = QLabel("Adicione uma estação para configurar a fonte de áudio, o processamento e o servidor de streaming.")
             empty_note.setObjectName("emptyStateNote")
             empty_note.setAlignment(Qt.AlignCenter)
             empty_note.setWordWrap(True)
-            empty_note.setMinimumHeight(44)
-            empty_note.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
+            empty_note.setMinimumHeight(68)
+            empty_note.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
             empty_layout.addWidget(empty_title)
             empty_layout.addWidget(empty_note)
             self.station_cards_layout.addWidget(empty, 0, Qt.AlignHCenter | Qt.AlignTop)
@@ -3225,13 +3192,8 @@ class MainWindow(QMainWindow):
         self._update_table_cells()
 
     def _send_title(self):
-        if self.cb_rds.currentData() != "manual":
-            return
-        self.engine.meta_cfg["manual"] = self.e_now.text().strip()
-        self.cfg["now_playing"] = self.engine.meta_cfg["manual"]
-        self.engine.refresh_meta()
-        if not self.engine.streaming:
-            self.log.appendPlainText("Título guardado — será enviado quando as transmissões estiverem no ar.")
+        """Metadados são gerenciados individualmente na janela de cada estação."""
+        return
 
     def _auto_fail(self, msg):
         self.log.appendPlainText("Início automático não realizado: " + msg)
@@ -3330,8 +3292,6 @@ class MainWindow(QMainWindow):
         self.meter.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
         self.sp_gain.set_level(max(e.in_level))
         self.sp_output_gain.set_level(max(e.level))
-        if self.cb_rds.currentData() != "manual" and self.e_now.text() != e.now_playing:
-            self.e_now.setText(e.now_playing)
         if run:
             self.lb_state.setText("● AO VIVO" if live else "● CONECTANDO")
             self.lb_state.setStyleSheet(f"color:{self.theme['bad'] if live else self.theme['warn']}")

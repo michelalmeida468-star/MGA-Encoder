@@ -1,6 +1,6 @@
 """Leitura do título da música (RDS/metadados do stream) a partir de arquivo, URL ou texto.
 
-Formatos: texto simples, texto com colunas (~ | ; tab), XML e JSON — com detecção
+Formatos: TXT, CSV, texto com colunas (~ | ; tab), XML e JSON — com detecção
 automática ou modelo personalizado. Entende UTF-8 (com/sem BOM), UTF-16 e ANSI (Windows-1252).
 """
 import codecs
