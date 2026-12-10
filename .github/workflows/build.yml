@@ -156,6 +156,11 @@ jobs:
         continue-on-error: true
         run: pip install PyAudioWPatch
 
+      - name: Validar inicialização da interface (headless)
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/smoke_startup.py
+
       - name: Gerar o programa (pasta)
         shell: pwsh
         run: |

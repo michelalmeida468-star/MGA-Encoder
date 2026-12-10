@@ -1263,7 +1263,8 @@ class MainWindow(QMainWindow):
             lay.setContentsMargins(0, 0, 0, 0)
             lay.addWidget(page if key == "log" else self._scrolled(page))
             dlg.setAttribute(Qt.WA_DeleteOnClose, False)
-            dlg.setMinimumSize((680, 620) if key == "opts" else (560, 420))
+            min_width, min_height = (680, 620) if key == "opts" else (560, 420)
+            dlg.setMinimumSize(min_width, min_height)
             dlg.resize(*size)
             self._pages[key] = dlg
             # Keep the modeless options windows alive when the user resizes them.
