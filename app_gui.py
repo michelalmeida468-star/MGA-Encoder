@@ -1259,6 +1259,8 @@ class MainWindow(QMainWindow):
         self.setObjectName("mgaMainWindow")
 
         self._build_pages()
+        for control in self.findChildren(QPushButton):
+            control.setCursor(Qt.PointingHandCursor)
 
     def _build_pages(self):
         """Cada configuração vive na sua própria janela (abre pelos botões do alto da tela principal)."""
@@ -1282,8 +1284,12 @@ class MainWindow(QMainWindow):
             lay = QVBoxLayout(dlg)
             lay.setContentsMargins(0, 0, 0, 0)
             lay.addWidget(page if key == "log" else self._scrolled(page))
+            dlg.setAttribute(Qt.WA_DeleteOnClose, False)
+            dlg.setMinimumSize(560, 420)
             dlg.resize(*size)
             self._pages[key] = dlg
+            # Keep the modeless options windows alive when the user resizes them.
+            dlg.installEventFilter(self)
 
     def open_page(self, key):
         dlg = self._pages[key]
@@ -1291,9 +1297,17 @@ class MainWindow(QMainWindow):
             saved = self.cfg.get("page_geoms", {}).get(key)
             if saved:
                 try:
-                    dlg.restoreGeometry(QByteArray.fromBase64(saved.encode()))
+                    restored = dlg.restoreGeometry(QByteArray.fromBase64(saved.encode()))
+                    frame = dlg.frameGeometry()
+                    screens = [screen.availableGeometry() for screen in QGuiApplication.screens()]
+                    visible = any(area.intersects(frame) for area in screens)
+                    if (not restored or not visible or frame.width() < 560 or frame.height() < 420):
+                        dlg.resize(700 if key == "opts" else dlg.width(), 580 if key == "opts" else dlg.height())
+                        area = QGuiApplication.primaryScreen().availableGeometry()
+                        dlg.move(max(area.left(), min(dlg.x(), area.right()-dlg.width()+1)),
+                                 max(area.top(), min(dlg.y(), area.bottom()-dlg.height()+1)))
                 except Exception:
-                    pass
+                    dlg.resize(700 if key == "opts" else dlg.width(), 580 if key == "opts" else dlg.height())
             else:                                           # primeira vez: ao lado da principal se couber (não cobre o VU)
                 a = QGuiApplication.primaryScreen().availableGeometry()
                 fg = self.frameGeometry()
@@ -2010,7 +2024,31 @@ class MainWindow(QMainWindow):
     # ---------------------------------------------------------------- opções
     def _build_options_tab(self):
         w = QWidget()
-        f = QFormLayout(w)
+        root = QVBoxLayout(w)
+        root.setContentsMargins(18, 16, 18, 16)
+        root.setSpacing(14)
+
+        automatic = QGroupBox("Inicialização automática")
+        auto_layout = QFormLayout(automatic)
+        self.chk_win = QCheckBox("Iniciar o MGA Encoder junto com o Windows")
+        self.chk_min = QCheckBox("Iniciar minimizado na bandeja do sistema")
+        self.chk_tray = QCheckBox("Ao minimizar, enviar para a bandeja do sistema")
+        self.chk_win.toggled.connect(self._apply_startup)
+        self.chk_min.toggled.connect(self._apply_startup)
+        self.chk_tray.toggled.connect(self._apply_tray_option)
+        auto_layout.addRow(self.chk_win)
+        auto_layout.addRow(self.chk_min)
+        auto_layout.addRow(self.chk_tray)
+        auto_note = QLabel("A inicialização com o Windows é configurada para o usuário atual. O modo minimizado evita abrir a janela na área de trabalho.")
+        auto_note.setObjectName("hint")
+        auto_note.setWordWrap(True)
+        auto_layout.addRow(auto_note)
+        root.addWidget(automatic)
+
+        connection = QGroupBox("Comportamento das transmissões")
+        conn_layout = QFormLayout(connection)
+        self.chk_open = QCheckBox("Iniciar as transmissões ao abrir o programa")
+        self.chk_open.toggled.connect(self._apply_connect_on_open)
         self.chk_auto = QCheckBox("Iniciar as transmissões automaticamente ao detectar sinal de áudio")
         self.chk_auto.toggled.connect(self._apply_auto)
         self.sp_thr = QSpinBox()
@@ -2022,41 +2060,49 @@ class MainWindow(QMainWindow):
         self.sp_hold.setSingleStep(100)
         self.sp_hold.setSuffix(" ms")
         self.sp_hold.valueChanged.connect(self._apply_auto)
-        f.addRow(self.chk_auto)
-        f.addRow("Sensibilidade (limite do sinal)", self.sp_thr)
-        f.addRow("Sinal contínuo por pelo menos", self.sp_hold)
-        h = QLabel("A linha branca no medidor mostra o limite. Depois de parar manualmente, o app só dispara de novo "
-                   "após ~1 s de silêncio. Só entram as transmissões marcadas com “Incluir em Iniciar todas”.")
-        h.setObjectName("hint")
-        h.setWordWrap(True)
-        f.addRow(h)
-        self.chk_open = QCheckBox("Iniciar as transmissões ao abrir o programa")
-        self.chk_light = QCheckBox("Modo leve (para computadores mais fracos): atualiza a tela com menos frequência")
+        self.chk_light = QCheckBox("Modo leve: atualizar a interface com menor frequência")
         self.chk_light.toggled.connect(self._light_toggled)
-        self.chk_win = QCheckBox("Iniciar o programa junto com o Windows")
-        self.chk_min = QCheckBox("Iniciar minimizado na bandeja do sistema")
-        self.chk_tray = QCheckBox("Ao minimizar, enviar para a bandeja (ícones ocultos perto do relógio)")
-        self.chk_win.toggled.connect(self._apply_startup)
-        self.chk_min.toggled.connect(self._apply_startup)
-        for c in (self.chk_light, self.chk_open, self.chk_win, self.chk_min, self.chk_tray):
-            f.addRow(c)
-        backup_row = QWidget()
-        backup_layout = QHBoxLayout(backup_row)
-        backup_layout.setContentsMargins(0, 0, 0, 0)
+        conn_layout.addRow(self.chk_open)
+        conn_layout.addRow(self.chk_auto)
+        conn_layout.addRow("Sensibilidade do sinal", self.sp_thr)
+        conn_layout.addRow("Tempo mínimo de sinal contínuo", self.sp_hold)
+        conn_layout.addRow(self.chk_light)
+        auto_hint = QLabel("O início por detecção de sinal aguarda o nível configurado pelo tempo mínimo. Depois de uma parada manual, exige silêncio antes de permitir novo disparo. Só são iniciadas estações habilitadas para início automático.")
+        auto_hint.setObjectName("hint")
+        auto_hint.setWordWrap(True)
+        conn_layout.addRow(auto_hint)
+        root.addWidget(connection)
+
+        backup = QGroupBox("Manutenção e preferências")
+        backup_layout = QVBoxLayout(backup)
+        buttons = QHBoxLayout()
         b_backup, b_restore = QPushButton("Fazer backup das configurações"), QPushButton("Restaurar backup")
         b_backup.clicked.connect(self._backup_settings)
         b_restore.clicked.connect(self._restore_settings)
-        backup_layout.addWidget(b_backup); backup_layout.addWidget(b_restore)
-        f.addRow("Configurações:", backup_row)
+        for button in (b_backup, b_restore):
+            button.setCursor(Qt.PointingHandCursor)
+        buttons.addWidget(b_backup)
+        buttons.addWidget(b_restore)
+        backup_layout.addLayout(buttons)
         bt = QPushButton("Restaurar o tamanho padrão da janela")
+        bt.setCursor(Qt.PointingHandCursor)
         bt.clicked.connect(self._reset_window)
-        f.addRow(bt)
-        t = QLabel("O Windows decide se o ícone fica visível ou nos ícones ocultos (seta ^ ao lado do relógio). "
-                   "Para deixá-lo sempre visível, arraste-o para a barra.")
-        t.setObjectName("hint")
-        t.setWordWrap(True)
-        f.addRow(t)
+        backup_layout.addWidget(bt)
+        root.addWidget(backup)
+        root.addStretch(1)
         return w
+
+    def _apply_connect_on_open(self, enabled):
+        if self._loading:
+            return
+        self.cfg["connect_on_open"] = bool(enabled)
+        self.save()
+
+    def _apply_tray_option(self, enabled):
+        if self._loading:
+            return
+        self.cfg["minimize_to_tray"] = bool(enabled)
+        self.save()
 
     def _backup_settings(self):
         self.save()
@@ -2185,7 +2231,14 @@ class MainWindow(QMainWindow):
         if not self._plugins_loading:
             self.cfg["vst_plugins"] = self.chain.to_config()
         try:
-            self.cfg["page_geoms"] = {k: bytes(d.saveGeometry().toBase64()).decode() for k, d in self._pages.items()}
+            page_geometries = dict(self.cfg.get("page_geoms", {}))
+            for key, dialog in self._pages.items():
+                try:
+                    if dialog.isVisible() and dialog.width() >= 560 and dialog.height() >= 420:
+                        page_geometries[key] = bytes(dialog.saveGeometry().toBase64()).decode()
+                except (RuntimeError, AttributeError):
+                    continue
+            self.cfg["page_geoms"] = page_geometries
             self.cfg["window_geometry"] = bytes(self.saveGeometry().toBase64()).decode()
             if hasattr(self, "splitter"):
                 self.cfg["splitter_sizes_columns"] = [int(x) for x in self.splitter.sizes()]
@@ -2391,15 +2444,21 @@ class MainWindow(QMainWindow):
             empty = QFrame()
             empty.setObjectName("emptyState")
             empty_layout = QVBoxLayout(empty)
-            empty_layout.setContentsMargins(22, 24, 22, 24)
-            empty_layout.setSpacing(7)
+            empty_layout.setContentsMargins(24, 22, 24, 22)
+            empty_layout.setSpacing(9)
+            empty.setMinimumHeight(142)
+            empty.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
             empty_title = QLabel("Sua central está pronta para transmitir")
             empty_title.setObjectName("emptyStateTitle")
             empty_title.setAlignment(Qt.AlignCenter)
+            empty_title.setWordWrap(True)
+            empty_title.setMinimumHeight(28)
             empty_note = QLabel("Adicione uma estação para configurar a fonte de áudio, o processamento e o servidor de streaming.")
             empty_note.setObjectName("emptyStateNote")
             empty_note.setAlignment(Qt.AlignCenter)
             empty_note.setWordWrap(True)
+            empty_note.setMinimumHeight(44)
+            empty_note.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Minimum)
             empty_layout.addWidget(empty_title)
             empty_layout.addWidget(empty_note)
             self.station_cards_layout.addWidget(empty, 0, Qt.AlignHCenter | Qt.AlignTop)
@@ -2426,9 +2485,14 @@ class MainWindow(QMainWindow):
                 QLabel#stationMetric {{ color:{t['text']}; border:0; font-size:11px; }}
                 QLabel#stationDb {{ color:{t['big']}; font-size:11px; font-weight:650; border:0; min-width:48px; }}
                 QPushButton#stationAction {{ background:{t['button']}; color:{t['text']}; border:1px solid {t['border']}; border-radius:7px; padding:5px 13px; min-height:31px; font-size:11px; }}
-                QPushButton#stationAction:hover {{ background:{t['highlight']}; color:{t['hl_text']}; }}
-                QPushButton#stationStart {{ background:{t['good']}; color:#ffffff; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }}
-                QPushButton#stationStop {{ background:{t['bad']}; color:#ffffff; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }}
+                QPushButton#stationAction:hover {{ background:{t['highlight']}; color:{t['hl_text']}; border:1px solid {t['big']}; }}
+                QPushButton#stationAction:pressed {{ background:{t['big']}; color:{t['window']}; padding-top:7px; padding-bottom:3px; }}
+                QPushButton#stationStart {{ background:{t['good']}; color:#ffffff; border:1px solid {t['good']}; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }}
+                QPushButton#stationStart:hover {{ background:#35edb6; border:2px solid #baffeb; }}
+                QPushButton#stationStart:pressed {{ background:#0b9e72; border:2px solid #d8fff2; padding-top:7px; padding-bottom:3px; }}
+                QPushButton#stationStop {{ background:{t['bad']}; color:#ffffff; border:1px solid {t['bad']}; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }}
+                QPushButton#stationStop:hover {{ background:#ff647f; border:2px solid #ffd4dc; }}
+                QPushButton#stationStop:pressed {{ background:#c92d4a; border:2px solid #ffe6eb; padding-top:7px; padding-bottom:3px; }}
                 QPushButton#stationStart:disabled, QPushButton#stationStop:disabled {{ background:{t['muted']}; color:{t['window']}; }}
             """)
             outer = QVBoxLayout(card)
@@ -2451,6 +2515,8 @@ class MainWindow(QMainWindow):
             processing.setMinimumWidth(54); processing.setMaximumWidth(118); processing.setWordWrap(True); processing.setAlignment(Qt.AlignCenter); processing.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
 
             toggle = QPushButton("▶ Iniciar"); toggle.setObjectName("stationStart")
+            toggle.setCursor(Qt.PointingHandCursor)
+            toggle.setMinimumHeight(36)
             toggle.setMinimumWidth(70)
             head.addWidget(toggle)
             mini_vu = StationLedMeter(compact=True)
@@ -2507,7 +2573,8 @@ class MainWindow(QMainWindow):
             fader_value.setObjectName("stationDb"); fader_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             fader_header.addWidget(fader_title); fader_header.addStretch(1); fader_header.addWidget(fader_value)
             fader_layout.addLayout(fader_header)
-            station_fader = QSlider(Qt.Horizontal); station_fader.setRange(-240, 120)
+            station_fader = QSlider(Qt.Horizontal)
+            station_fader.setCursor(Qt.PointingHandCursor); station_fader.setRange(-240, 120)
             station_fader.setValue(int(float(cfg.get("output_gain_db", 0.0) or 0.0) * 10))
             station_fader.setSingleStep(1); station_fader.setPageStep(10)
             station_fader.setTickPosition(QSlider.TicksBelow); station_fader.setTickInterval(60)
@@ -2605,9 +2672,14 @@ class MainWindow(QMainWindow):
                 f"QLabel#stationMetric {{ color:{t['text']}; border:0; font-size:11px; }}"
                 f"QLabel#stationDb {{ color:{t['big']}; font-size:11px; font-weight:650; border:0; min-width:48px; }}"
                 f"QPushButton#stationAction {{ background:{t['button']}; color:{t['text']}; border:1px solid {t['border']}; border-radius:7px; padding:5px 13px; min-height:31px; font-size:11px; }}"
-                f"QPushButton#stationAction:hover {{ background:{t['highlight']}; color:{t['hl_text']}; }}"
-                f"QPushButton#stationStart {{ background:{t['good']}; color:#FFFFFF; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }}"
-                f"QPushButton#stationStop {{ background:{t['bad']}; color:#FFFFFF; border:0; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }}"
+                f"QPushButton#stationAction:hover {{ background:{t['highlight']}; color:{t['hl_text']}; border:1px solid {t['big']}; }}"
+                f"QPushButton#stationAction:pressed {{ background:{t['big']}; color:{t['window']}; padding-top:7px; padding-bottom:3px; }}"
+                f"QPushButton#stationStart {{ background:{t['good']}; color:#FFFFFF; border:1px solid {t['good']}; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }}"
+                f"QPushButton#stationStart:hover {{ background:#35edb6; border:2px solid #baffeb; }}"
+                f"QPushButton#stationStart:pressed {{ background:#0b9e72; border:2px solid #d8fff2; padding-top:7px; padding-bottom:3px; }}"
+                f"QPushButton#stationStop {{ background:{t['bad']}; color:#FFFFFF; border:1px solid {t['bad']}; border-radius:7px; padding:5px 16px; min-height:34px; font-size:12px; font-weight:700; }}"
+                f"QPushButton#stationStop:hover {{ background:#ff647f; border:2px solid #ffd4dc; }}"
+                f"QPushButton#stationStop:pressed {{ background:#c92d4a; border:2px solid #ffe6eb; padding-top:7px; padding-bottom:3px; }}"
             )
         color_button = refs.get("color_button")
         if color_button is not None:
