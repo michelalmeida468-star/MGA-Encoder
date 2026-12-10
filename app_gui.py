@@ -370,18 +370,28 @@ class DestDialog(QDialog):
         self.cb_station_dsp_preset = QComboBox()
         for name in dsp.PRESETS:
             self.cb_station_dsp_preset.addItem(name, name)
+        self.chk_station_dsp_follow_global = QCheckBox("Seguir a predefinição geral")
+        self.chk_station_dsp_follow_global.setChecked(True)
         self.lb_station_dsp_description = QLabel("")
         self.lb_station_dsp_description.setWordWrap(True)
         self.lb_station_dsp_description.setObjectName("hint")
-        self.chk_station_dsp.toggled.connect(self.cb_station_dsp_preset.setEnabled)
+        self.chk_station_dsp.toggled.connect(self._update_station_processing_controls)
+        self.chk_station_dsp_follow_global.toggled.connect(self._update_station_processing_controls)
         self.cb_station_dsp_preset.currentIndexChanged.connect(self._station_dsp_preset_changed)
         f.addRow(self.chk_station_dsp)
-        f.addRow("Perfil de processamento:", self.cb_station_dsp_preset)
+        f.addRow(self.chk_station_dsp_follow_global)
+        f.addRow("Perfil próprio da estação:", self.cb_station_dsp_preset)
         f.addRow(self.lb_station_dsp_description)
         note = QLabel("Cada estação processa somente o áudio de sua própria fonte, com estado de dinâmica, preset e limitador independentes. Alterar o perfil de uma estação não modifica as demais.")
         note.setWordWrap(True); note.setObjectName("hint")
         f.addRow(note)
         return w
+
+    def _update_station_processing_controls(self, *_):
+        enabled = self.chk_station_dsp.isChecked()
+        follow_global = self.chk_station_dsp_follow_global.isChecked()
+        self.chk_station_dsp_follow_global.setEnabled(enabled)
+        self.cb_station_dsp_preset.setEnabled(enabled and not follow_global)
 
     def _station_dsp_preset_changed(self, *_):
         if not hasattr(self, "cb_station_dsp_preset"):
@@ -600,7 +610,7 @@ class DestDialog(QDialog):
         if aacplus_available is None:
             f.addRow(self._aac_probe_note)
         elif not aacplus_available:
-            aac_note = QLabel("AAC-LC funciona com o codificador incluído. HE-AAC e HE-AAC v2 exigem um FFmpeg 64-bit separado com libfdk_aac, fornecido pelo usuário como ffmpeg-aacplus.exe ao lado do MGA Encoder. Essa compilação não é distribuída junto com o programa por restrições de licença do FFmpeg.")
+            aac_note = QLabel("HE-AAC e HE-AAC v2 ficam disponíveis ao instalar uma compilação 64-bit do FFmpeg com libfdk_aac, como ffmpeg-aacplus.exe ao lado do programa. AAC-LC usa o FFmpeg padrão.")
             aac_note.setObjectName("hint")
             aac_note.setWordWrap(True)
             f.addRow(aac_note)
@@ -724,9 +734,10 @@ class DestDialog(QDialog):
         self.chk_station_tg.setChecked(bool(c.get("station_alert_tg", False)))
         self.e_station_tg_token.setText(c.get("station_tg_token", "")); self.e_station_tg_chat.setText(c.get("station_tg_chat", ""))
         self.chk_station_dsp.setChecked(bool(c.get("station_dsp_enabled", True)))
+        self.chk_station_dsp_follow_global.setChecked(bool(c.get("station_dsp_follow_global", True)))
         dsp_index = self.cb_station_dsp_preset.findData(c.get("station_dsp_preset", "MGA | Equilíbrio"))
         self.cb_station_dsp_preset.setCurrentIndex(max(0, dsp_index))
-        self.cb_station_dsp_preset.setEnabled(self.chk_station_dsp.isChecked())
+        self._update_station_processing_controls()
         self._station_dsp_preset_changed()
         self._format_compat()
 
@@ -745,6 +756,7 @@ class DestDialog(QDialog):
                  channels=self.cb_ch.currentData(),
                  output_gain_db=float(self.cfg.get("output_gain_db", 0.0) or 0.0),
                  station_dsp_enabled=self.chk_station_dsp.isChecked(),
+                 station_dsp_follow_global=self.chk_station_dsp_follow_global.isChecked(),
                  station_dsp_preset=self.cb_station_dsp_preset.currentData(),
                  audio_source_mode=self.cb_audio_source.currentData(),
                  audio_input_device=self.cb_audio_input.currentData() or "",
@@ -1649,6 +1661,12 @@ class MainWindow(QMainWindow):
             self.cb_dsp.addItem(name)
         self.cb_dsp.activated.connect(lambda _: self._apply_dsp(user=True))
         l1.addWidget(self.cb_dsp)
+        self.chk_dsp_bypass = QCheckBox("Desviar processamento (bypass)")
+        self.chk_dsp_bypass.toggled.connect(self._apply_dsp_bypass)
+        l1.addWidget(self.chk_dsp_bypass)
+        self.lb_dsp_activity = QLabel("Redução de ganho: 0,0 dB")
+        self.lb_dsp_activity.setObjectName("hint")
+        l1.addWidget(self.lb_dsp_activity)
         self.lb_dsp = QLabel("")
         self.lb_dsp.setWordWrap(True)
         self.lb_dsp.setObjectName("hint")
@@ -2187,6 +2205,7 @@ class MainWindow(QMainWindow):
         self.sp_output_gain.setValue(float(c.get("output_gain_db", 0)))
         i = self.cb_dsp.findText(c["dsp_preset"])
         self.cb_dsp.setCurrentIndex(max(0, i))
+        self.chk_dsp_bypass.setChecked(bool(c.get("dsp_bypass", False)))
         self.chk_auto.setChecked(bool(c["auto_start_on_signal"]))
         self.sp_thr.setValue(int(c["signal_threshold_db"]))
         self.sp_hold.setValue(int(c["signal_hold_ms"]))
@@ -2210,6 +2229,7 @@ class MainWindow(QMainWindow):
             input_source="output" if self.rb_out.isChecked() else "input",
             input_device=self.cb_device.currentText(), output_device=self.cb_outdev.currentText(),
             input_gain_db=self.sp_gain.value(), output_gain_db=self.sp_output_gain.value(), dsp_preset=self.cb_dsp.currentText(),
+            dsp_bypass=self.chk_dsp_bypass.isChecked(),
             auto_start_on_signal=self.chk_auto.isChecked(), signal_threshold_db=self.sp_thr.value(),
             signal_hold_ms=self.sp_hold.value(), start_with_windows=self.chk_win.isChecked(),
             start_minimized=self.chk_min.isChecked(), minimize_to_tray=self.chk_tray.isChecked(),
@@ -2358,16 +2378,32 @@ class MainWindow(QMainWindow):
         self.engine.proc._eq_override = None
         self.engine.proc._deesser_override = None
         self.engine.proc.set_preset(name)
-        self.engine.proc.set_gain_db(self.sp_gain.value())
-        self.engine.proc.set_output_gain_db(self.sp_output_gain.value())
         for destination in list(self.engine.dests.values()):
             try:
+                if destination.cfg.get("station_dsp_follow_global", True):
+                    destination.cfg["station_dsp_preset"] = name
                 destination._configure_station_dsp(destination.cfg)
-            except Exception:
-                pass
+            except Exception as exc:
+                self._log_line(f"Não foi possível atualizar o processamento da estação: {exc}")
+        self.engine.proc.set_gain_db(self.sp_gain.value())
+        self.engine.proc.set_output_gain_db(self.sp_output_gain.value())
+        self._apply_dsp_bypass()
         self.lb_dsp.setText(dsp.PRESETS.get(name, ("", []))[0])
         if user:
             self.log.appendPlainText(f"Predefinição de áudio: {name}")
+
+    def _apply_dsp_bypass(self, enabled=None):
+        if getattr(self, "_loading", False) or not hasattr(self, "engine"):
+            return
+        bypass = self.chk_dsp_bypass.isChecked() if enabled is None else bool(enabled)
+        self.engine.proc.set_bypass(bypass)
+        for destination in list(self.engine.dests.values()):
+            try:
+                destination.station_processor.set_bypass(bypass)
+            except Exception:
+                pass
+        if hasattr(self, "lb_dsp_activity"):
+            self.lb_dsp_activity.setText("Processamento desviado — limitador de segurança mantido" if bypass else "Processamento ligado · redução de ganho: 0,0 dB")
 
     def _apply_auto(self, *_):
         enabled = self.chk_auto.isChecked()
@@ -2998,6 +3034,12 @@ class MainWindow(QMainWindow):
                     now_title = self.engine.station_now_playing.get(c["id"]) or self.engine.now_playing or c.get("station_title") or "Sem metadados"
                     visual["program"].setText(f"Programa  ·  {now_title}  ·  Fonte: {self._station_source_text(c)}")
                     visual["processing"].setText("● Processamento ativo" if active_processing else "○ Processamento inativo")
+        if hasattr(self, "lb_dsp_activity"):
+            if self.chk_dsp_bypass.isChecked():
+                self.lb_dsp_activity.setText("Processamento desviado — limitador de segurança mantido")
+            else:
+                gr = float(getattr(self.engine.proc, "last_gain_reduction_db", 0.0) or 0.0)
+                self.lb_dsp_activity.setText(f"Processamento ligado · redução de ganho: {gr:.1f} dB")
         self._tbl_loading = False
 
     def _start_station_previews(self):

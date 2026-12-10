@@ -397,12 +397,14 @@ class Destination:
         self._station_thread = None
         self._station_stop = None
         self._station_last_audio = None
+        self.last_gain_reduction_db = 0.0
         self._configure_station_dsp(self.cfg)
 
     def _configure_station_dsp(self, cfg):
         """Configura exclusivamente o DSP desta estação, sem herdar o processador global."""
         enabled = bool(cfg.get("station_dsp_enabled", True))
-        preset = cfg.get("station_dsp_preset", "MGA | Equilíbrio") if enabled else DSP_NEUTRO
+        follow_global = bool(cfg.get("station_dsp_follow_global", True))
+        preset = (self.eng.proc.preset if follow_global else cfg.get("station_dsp_preset", "MGA | Equilíbrio")) if enabled else DSP_NEUTRO
         if preset not in DSP_PRESETS:
             preset = DSP_NEUTRO
         try:
@@ -411,6 +413,7 @@ class Destination:
             # Falha de backend DSP não deve impedir a estação de abrir; usa bypass seguro.
             self.station_processor.set_preset(DSP_NEUTRO)
             self.log(f"Processamento individual indisponível; bypass seguro ativado: {exc}")
+        self.station_processor.set_bypass(bool(self.eng.proc.bypass))
         self.station_processor.set_output_gain_db(float(cfg.get("output_gain_db", 0.0) or 0.0))
 
     def process_station_audio(self, block, already_processed=False):
@@ -437,6 +440,7 @@ class Destination:
         # Nenhum bloco pré-processado globalmente é reutilizado na transmissão.
         source = np.asarray(block, dtype=np.float32)
         processed = self.station_processor.process(source, INT_SR)
+        self.last_gain_reduction_db = float(self.station_processor.last_gain_reduction_db)
         pre_limiter = self.station_processor.apply_output_gain(processed)
         if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
             self.output_clip_samples += int(np.count_nonzero(np.abs(pre_limiter) > 1.0))
