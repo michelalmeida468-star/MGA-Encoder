@@ -459,7 +459,10 @@ class Destination:
         self.processing_bypass = bool(enabled)
 
     def processing_active(self):
-        """Consulta rápida para a interface; nunca espera o lock do bloco de áudio."""
+        """Consulta rápida para a interface; nunca espera o lock do bloco de áudio.
+
+        O indicador usa o último estado confirmado se o motor estiver ocupado.
+        """
         if getattr(self, "processing_bypass", False):
             self._last_processing_active = False
             return False
