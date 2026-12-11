@@ -109,8 +109,11 @@ class DestDialog(QDialog):
         self._original_gain = float(cfg.get("output_gain_db", 0.0) or 0.0)
         self._gain_changed = False
         self._loading = True
-        self.station_vst_chain = vstchain.VstChain()
-        self.station_vst_chain.log = lambda msg: None
+        live_destination = self.engine.dests.get(self.cfg.get("id")) if self.engine else None
+        self._station_vst_chain_shared = bool(live_destination and live_destination.station_vst is not None)
+        self._station_vst_original_config = copy.deepcopy(self.cfg.get("station_vst_plugins", []) or [])
+        self.station_vst_chain = (live_destination.station_vst if self._station_vst_chain_shared else vstchain.VstChain())
+        self.station_vst_chain.log = live_destination.log if self._station_vst_chain_shared else (lambda msg: None)
         # A aparência vem da paleta global ativa; o diálogo não fixa cores próprias.
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 12)
@@ -205,6 +208,7 @@ class DestDialog(QDialog):
 
     def reject(self):
         self._dialog_closing = True
+        self._restore_station_vst_chain()
         self._close_station_vst_editor_chain()
         # Ao cancelar, restaura a fonte anterior ou encerra a pré-escuta da estação ainda não salva.
         if getattr(self, "_previewed_source", False) and self.on_source_preview:
@@ -259,7 +263,7 @@ class DestDialog(QDialog):
             self.monitor_uptime.setText(f"Tempo conectado: {elapsed//3600:02d}:{elapsed%3600//60:02d}:{elapsed%60:02d}" if d.running else "Tempo conectado: —")
             self.monitor_sent.setText(f"Dados enviados: {d.bytes_sent / 1048576:.2f} MB" if d.running else "Dados enviados: —")
             self.monitor_health.setText(f"Saúde do áudio: {getattr(d, 'last_audio_health', 'Sem medição')} · Reconexões: {d.reconnects}")
-            active = bool(getattr(d, "station_processor", None) and d.station_processor.active())
+            active = bool(d.processing_active())
         self.monitor_processing.setText("● Processamento ativo" if active else "○ Processamento inativo")
         self.monitor_processing.setStyleSheet(
             "font-weight:700;padding:7px 9px;border-radius:6px;"
@@ -437,10 +441,22 @@ class DestDialog(QDialog):
             QMessageBox.warning(self, "Configurar plugin", str(exc))
 
     def _close_station_vst_editor_chain(self):
+        if self._station_vst_chain_shared:
+            return
         try:
             self.station_vst_chain.close()
         except Exception:
             pass
+
+    def _restore_station_vst_chain(self):
+        if not self._station_vst_chain_shared or not self.engine:
+            return
+        destination = self.engine.dests.get(self.cfg.get("id"))
+        if destination is None:
+            return
+        restore_cfg = dict(destination.cfg)
+        restore_cfg["station_vst_plugins"] = copy.deepcopy(self._station_vst_original_config)
+        destination._configure_station_vst(restore_cfg)
 
     def _update_station_processing_controls(self, *_):
         enabled = self.chk_station_dsp.isChecked()
@@ -735,11 +751,12 @@ class DestDialog(QDialog):
         self.cb_station_dsp_preset.setCurrentIndex(max(0, dsp_index))
         self._update_station_processing_controls()
         self._station_dsp_preset_changed()
-        for entry in c.get("station_vst_plugins", []) or []:
-            try:
-                self.station_vst_chain.add(entry["path"], bool(entry.get("enabled", True)), entry.get("state"))
-            except Exception as exc:
-                self.station_vst_chain.add_failed(entry, str(exc))
+        if not self._station_vst_chain_shared:
+            for entry in c.get("station_vst_plugins", []) or []:
+                try:
+                    self.station_vst_chain.add(entry["path"], bool(entry.get("enabled", True)), entry.get("state"))
+                except Exception as exc:
+                    self.station_vst_chain.add_failed(entry, str(exc))
         self._station_vst_refresh()
         self._format_compat()
 
@@ -759,7 +776,7 @@ class DestDialog(QDialog):
                  output_gain_db=float(self.cfg.get("output_gain_db", 0.0) or 0.0),
                  station_dsp_enabled=self.chk_station_dsp.isChecked(),
                  station_dsp_preset=self.cb_station_dsp_preset.currentData(),
-                 station_vst_plugins=self.station_vst_chain.to_config(),
+                 station_vst_plugins=self.station_vst_chain.to_config(refresh=False),
                  audio_source_mode=self.cb_audio_source.currentData(),
                  audio_input_device=self.cb_audio_input.currentData() or "",
                  audio_output_device=self.cb_audio_output.currentData() or "",
