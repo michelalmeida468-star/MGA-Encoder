@@ -111,6 +111,9 @@ DEFAULTS = {
     "minimize_to_tray": True,
     "light_mode": None,            # None = automático (liga em computadores com 2 núcleos ou menos)
     "connect_on_open": False,
+    # Retoma somente as estações que estavam transmitindo antes de uma queda inesperada.
+    "resume_on_launch": False,
+    "resume_destination_ids": [],
     "now_playing": "",
     "theme": "MGA Studio",
     "window_geometry": "",
