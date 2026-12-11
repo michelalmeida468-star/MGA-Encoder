@@ -125,6 +125,7 @@ class DestDialog(QDialog):
         self._dialog_closing = False
         self._station_vst_cancel_event = threading.Event()
         self._station_vst_cleanup_pending = False
+        self._station_vst_cleanup_started = False
         self._station_vst_ok_button = None
         self._original_gain = float(cfg.get("output_gain_db", 0.0) or 0.0)
         self._gain_changed = False
@@ -469,6 +470,7 @@ class DestDialog(QDialog):
         # Não tocar em widgets de uma janela que já está sendo destruída.
         self._station_vst_busy = False
         if self._dialog_closing:
+            self._station_vst_cleanup_pending = False
             self._queue_station_vst_cleanup()
             return
         if self._station_vst_ok_button is not None:
@@ -561,12 +563,13 @@ class DestDialog(QDialog):
             return
         self._run_station_vst_job(lambda: self.station_vst_chain.show_editor(row), "abrindo a janela do plugin")
     def _queue_station_vst_cleanup(self):
-        if getattr(self, "_station_vst_cleanup_pending", False):
+        if getattr(self, "_station_vst_cleanup_started", False):
             return
         if getattr(self, "_station_vst_busy", False):
             self._station_vst_cleanup_pending = True
             return
-        self._station_vst_cleanup_pending = True
+        self._station_vst_cleanup_pending = False
+        self._station_vst_cleanup_started = True
         shared = self._station_vst_chain_shared
         chain = self.station_vst_chain
         engine = self.engine
