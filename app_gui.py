@@ -365,6 +365,9 @@ class DestDialog(QDialog):
         self.btn_station_vst_editor.clicked.connect(self._station_vst_editor)
         f.addRow("Plugins desta estação:", self.station_vst_list)
         f.addRow(vst_buttons)
+        self.lb_station_vst_status = QLabel("")
+        self.lb_station_vst_status.setObjectName("hint")
+        f.addRow(self.lb_station_vst_status)
         vst_note = QLabel("Plugins VST2/VST3 exclusivos desta transmissão. Marque para ativar; escolhas e ajustes são salvos separadamente em cada estação.")
         vst_note.setWordWrap(True); vst_note.setObjectName("hint")
         f.addRow(vst_note)
@@ -388,18 +391,43 @@ class DestDialog(QDialog):
             self.station_vst_list.setCurrentRow(select)
         self.station_vst_list.blockSignals(False)
 
-    def _station_vst_add_paths(self, paths):
-        errors = []
-        for path in paths:
-            if any(x.get("path", "").lower() == path.lower() for x in self.station_vst_chain.items):
-                continue
-            try:
-                self.station_vst_chain.add(path)
-            except Exception as exc:
-                errors.append("{}\\n{}".format(path, exc))
+    def _run_station_vst_job(self, operation, description):
+        if getattr(self, "_station_vst_busy", False):
+            return
+        self._station_vst_busy = True
+        self.lb_station_vst_status.setText("Aguarde: " + description)
+        buttons = (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor)
+        for button in buttons:
+            button.setEnabled(False)
+        job = _PluginJob(operation)
+        job.signals.finished.connect(self._station_vst_job_finished)
+        self._station_vst_job = job
+        QThreadPool.globalInstance().start(job)
+
+    def _station_vst_job_finished(self, result, error):
+        self._station_vst_busy = False
+        for button in (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor):
+            button.setEnabled(True)
+        self.lb_station_vst_status.setText("")
         self._station_vst_refresh()
-        if errors:
-            QMessageBox.warning(self, "Plugins da estação", "Não foi possível carregar:\\n\\n" + "\\n\\n".join(errors))
+        if error is not None:
+            QMessageBox.warning(self, "Plugins da estação", str(error))
+        elif isinstance(result, list) and result:
+            QMessageBox.warning(self, "Plugins da estação", "Alguns plugins não puderam ser carregados: " + " | ".join(result))
+
+    def _station_vst_add_paths(self, paths):
+        paths = list(paths)
+        def load_all():
+            errors = []
+            for path in paths:
+                if any(x.get("path", "").lower() == path.lower() for x in self.station_vst_chain.items):
+                    continue
+                try:
+                    self.station_vst_chain.add(path)
+                except Exception as exc:
+                    errors.append("{}: {}".format(path, exc))
+            return errors
+        self._run_station_vst_job(load_all, "carregando plugins")
 
     def _station_vst_add_dll(self):
         paths, _ = QFileDialog.getOpenFileNames(self, "Selecionar plugins VST2", "", "Plugins VST2 (*.dll)")
@@ -452,11 +480,7 @@ class DestDialog(QDialog):
         if row < 0:
             QMessageBox.information(self, "Configurar plugin", "Selecione um plugin da lista.")
             return
-        try:
-            self.station_vst_chain.show_editor(row)
-        except Exception as exc:
-            QMessageBox.warning(self, "Configurar plugin", str(exc))
-
+        self._run_station_vst_job(lambda: self.station_vst_chain.show_editor(row), "abrindo a janela do plugin")
     def _close_station_vst_editor_chain(self):
         if self._station_vst_chain_shared:
             return
