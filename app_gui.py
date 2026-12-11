@@ -109,6 +109,14 @@ def validate_dest(c):
     return None
 
 
+def _station_vst_configs_equal(left, right):
+    """Compara somente o estado persistido da cadeia, sem consultar o host VST."""
+    def signature(entries):
+        return [(entry.get("path"), bool(entry.get("enabled", True)), entry.get("state"))
+                for entry in (entries or [])]
+    return signature(left) == signature(right)
+
+
 # =============================================================================== diálogo de transmissão
 class DestDialog(QDialog):
     def __init__(self, cfg, running=False, parent=None, engine=None, on_gain_changed=None, on_source_preview=None):
@@ -116,6 +124,8 @@ class DestDialog(QDialog):
         self.setWindowTitle(f"Estação — {cfg.get('name', 'MGA Encoder 4.0')}")
         self.resize(760, 620)
         self.setMinimumSize(640, 500)
+        self._ui_build_started = time.perf_counter()
+        self._ui_build_timings = []
         self.cfg = dict(cfg)
         self._initial_cfg = copy.deepcopy(cfg)
         self.engine = engine
@@ -157,20 +167,23 @@ class DestDialog(QDialog):
         tabs.tabBar().setExpanding(True)
         tabs.tabBar().setStyleSheet("QTabBar::tab{padding:6px 5px;font-size:9px;min-width:0;} QTabBar::tab:selected{padding-top:9px;}")
 
-        def add_scroll_tab(widget, title):
+        def add_scroll_tab(factory, title):
+            started = time.perf_counter()
+            widget = factory()
             scroll = QScrollArea()
             scroll.setWidgetResizable(True)
             scroll.setFrameShape(QFrame.NoFrame)
             widget.setContentsMargins(12, 12, 12, 12)
             scroll.setWidget(widget)
             tabs.addTab(scroll, title)
+            self._ui_build_timings.append((title, time.perf_counter() - started))
 
-        add_scroll_tab(self._monitor_tab(), "Monitoramento")
-        add_scroll_tab(self._server_tab(), "Servidor")
-        add_scroll_tab(self._quality_tab(), "Qualidade")
-        add_scroll_tab(self._station_processing_tab(), "Processamento")
-        add_scroll_tab(self._station_source_tab(), "Fonte de áudio")
-        add_scroll_tab(self._station_meta_alert_tab(), "Metadados")
+        add_scroll_tab(self._monitor_tab, "Monitoramento")
+        add_scroll_tab(self._server_tab, "Servidor")
+        add_scroll_tab(self._quality_tab, "Qualidade")
+        add_scroll_tab(self._station_processing_tab, "Processamento")
+        add_scroll_tab(self._station_source_tab, "Fonte de áudio")
+        add_scroll_tab(self._station_meta_alert_tab, "Metadados")
         self.tabs = tabs
         tabs.currentChanged.connect(self._tab_selection_effect)
         lay.addWidget(tabs, 1)
@@ -179,7 +192,9 @@ class DestDialog(QDialog):
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self._cancel)
         lay.addWidget(bb)
+        fill_started = time.perf_counter()
         self._fill()
+        self._ui_build_timings.append(("Preenchimento", time.perf_counter() - fill_started))
         self._loading = False
         self._update_rows()
         self.monitor_timer = QTimer(self)
@@ -188,6 +203,11 @@ class DestDialog(QDialog):
         # Primeiro deixa o Qt pintar a janela. A leitura do estado da estação
         # ocorre depois, sem bloquear a exibição inicial do diálogo.
         QTimer.singleShot(30, self._update_monitor)
+        total = time.perf_counter() - self._ui_build_started
+        if total >= 0.5 and parent is not None and hasattr(parent, "_log_line"):
+            detail = ", ".join("{} {:.0f} ms".format(name, elapsed * 1000)
+                               for name, elapsed in self._ui_build_timings)
+            parent._log_line("[Interface] Janela da estação montada em {:.2f} s ({})".format(total, detail))
 
     def _tab_selection_effect(self, index):
         # O realce da aba selecionada acompanha imediatamente a configuração ativa.
@@ -367,24 +387,23 @@ class DestDialog(QDialog):
         self.btn_station_vst3 = QPushButton("Adicionar pasta")
         self.btn_station_vst_scan = QPushButton("Buscar instalados")
         self.btn_station_vst_remove = QPushButton("Remover")
-        self.btn_station_vst_editor = QPushButton("Configurar plugin")
         self.btn_station_vst_bypass = QPushButton("Ativar bypass")
         self.btn_station_vst_bypass.setToolTip("Desvia o áudio do plugin selecionado sem removê-lo nem perder seus ajustes.")
-        for button in (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor, self.btn_station_vst_bypass):
+        for button in (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_bypass):
             vst_buttons.addWidget(button)
         self.btn_station_vst2.clicked.connect(self._station_vst_add_dll)
         self.btn_station_vst3.clicked.connect(self._station_vst_add_vst3)
         self.btn_station_vst_scan.clicked.connect(self._station_vst_scan_installed)
         self.btn_station_vst_remove.clicked.connect(self._station_vst_remove)
-        self.btn_station_vst_editor.clicked.connect(self._station_vst_editor)
         self.btn_station_vst_bypass.clicked.connect(self._station_vst_bypass)
+        self.station_vst_list.itemDoubleClicked.connect(self._station_vst_item_double_clicked)
         self.station_vst_list.currentRowChanged.connect(self._station_vst_update_bypass_button)
         f.addRow("Plugins desta estação:", self.station_vst_list)
         f.addRow(vst_buttons)
         self.lb_station_vst_status = QLabel("")
         self.lb_station_vst_status.setObjectName("hint")
         f.addRow(self.lb_station_vst_status)
-        vst_note = QLabel("Plugins VST2/VST3 exclusivos desta transmissão. Use o botão de bypass para desviar o áudio do plugin selecionado sem removê-lo; os ajustes são preservados. As caixas de seleção também permitem ativar ou desativar cada plugin.")
+        vst_note = QLabel("Dê duplo clique em um plugin para abrir sua janela de configuração. Ela permanece aberta mesmo quando você fecha as configurações da estação; feche-a pela própria janela do plugin. Use o bypass para desviar o áudio sem remover o plugin.")
         vst_note.setWordWrap(True); vst_note.setObjectName("hint")
         f.addRow(vst_note)
         note = QLabel("Cada estação processa somente o áudio de sua própria fonte, com estado de dinâmica, preset e limitador independentes. Alterar o perfil de uma estação não modifica as demais.")
@@ -433,7 +452,7 @@ class DestDialog(QDialog):
             return
         self._station_vst_busy = True
         self.lb_station_vst_status.setText("Aguarde: " + description)
-        buttons = (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor, self.btn_station_vst_bypass)
+        buttons = (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_bypass)
         for button in buttons:
             button.setEnabled(False)
         if self._station_vst_ok_button is not None:
@@ -477,7 +496,7 @@ class DestDialog(QDialog):
             return
         if self._station_vst_ok_button is not None:
             self._station_vst_ok_button.setEnabled(True)
-        for button in (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor):
+        for button in (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove):
             button.setEnabled(True)
         self._station_vst_update_bypass_button()
         self.lb_station_vst_status.setText("")
@@ -563,10 +582,18 @@ class DestDialog(QDialog):
             lambda: self.station_vst_chain.remove(row),
             "removendo plugin")
 
+    def _station_vst_item_double_clicked(self, *_):
+        self._station_vst_editor()
+
     def _station_vst_editor(self):
         row = self.station_vst_list.currentRow()
         if row < 0:
-            QMessageBox.information(self, "Configurar plugin", "Selecione um plugin da lista.")
+            return
+        if row >= len(self.station_vst_chain.items):
+            return
+        entry = self.station_vst_chain.items[row]
+        if not entry.get("has_editor", False):
+            QMessageBox.information(self, "Plugin", "Este plugin não disponibiliza uma janela de configuração.")
             return
         self._run_station_vst_job(lambda: self.station_vst_chain.show_editor(row), "abrindo a janela do plugin")
     def _queue_station_vst_cleanup(self):
@@ -579,6 +606,14 @@ class DestDialog(QDialog):
         self._station_vst_cleanup_started = True
         shared = self._station_vst_chain_shared
         chain = self.station_vst_chain
+        if shared and chain is not None:
+            current = chain.to_config(refresh=False)
+            if _station_vst_configs_equal(current, self._station_vst_original_config):
+                # Não recria a cadeia se o usuário apenas abriu/fechou a tela
+                # de configurações. O host e a janela VST pertencem à estação,
+                # não ao diálogo temporário.
+                self._station_vst_cleanup_started = True
+                return
         engine = self.engine
         station_id = self.cfg.get("id")
         original = copy.deepcopy(self._station_vst_original_config)
@@ -3380,7 +3415,8 @@ class MainWindow(QMainWindow):
                 tabs.setCurrentIndex(tab_index)
         if dlg.exec():
             new = dlg.result_cfg()
-            dlg._close_station_vst_editor_chain()
+            # A cadeia VST já pertence à estação ativa. Não a encerre ao fechar
+            # este diálogo: as janelas dos plugins são independentes da tela.
             new["id"] = target_id  # a edição nunca cria uma identidade nova
             new["peak"] = original.get("peak", 0)
             current_row = next((i for i, item in enumerate(self._dests()) if item.get("id") == target_id), -1)
