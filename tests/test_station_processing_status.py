@@ -97,6 +97,27 @@ class StationProcessingStatusTests(unittest.TestCase):
         self.assertEqual(destination.station_processor.presets, ["MGA | Presença"])
         self.assertEqual(destination.station_processor.bypass_values, [False])
 
+    def test_processing_status_never_waits_for_audio_lock(self):
+        class BusyLock:
+            def acquire(self, blocking=True):
+                self.blocking = blocking
+                return False
+            def release(self):
+                raise AssertionError("lock não deveria ser adquirido")
+
+        destination = self._destination(processor_active=True, vst=_chain("VST3"))
+        destination._last_processing_active = True
+        destination._station_vst_lock = BusyLock()
+        self.assertTrue(destination.processing_active())
+        self.assertFalse(destination._station_vst_lock.blocking)
+
+    def test_processing_status_cache_respects_station_bypass(self):
+        destination = self._destination(processor_active=True, vst=_chain("VST2"))
+        destination.processing_bypass = True
+        destination._last_processing_active = True
+        self.assertFalse(destination.processing_active())
+        self.assertFalse(destination._last_processing_active)
+
     def test_internal_dsp_and_vst_are_combined(self):
         self.assertTrue(self._destination(processor_active=True).processing_active())
         self.assertTrue(self._destination(processor_active=True, vst=_chain("VST3")).processing_active())
