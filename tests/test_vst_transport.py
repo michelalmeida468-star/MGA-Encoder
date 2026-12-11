@@ -50,5 +50,32 @@ class VstTransportTests(unittest.TestCase):
         self.assertEqual(chain.process_timeouts, 1)
 
 
+    def test_remove_keeps_item_when_host_does_not_confirm(self):
+        chain = vstchain.VstChain()
+        chain._alive = True
+        chain.items = [dict(path="plugin.vst3", hid=7, editor_open=False)]
+        chain._request = lambda *_args, **_kwargs: {"ok": False, "error": "host ocupado"}
+        with self.assertRaisesRegex(RuntimeError, "host ocupado"):
+            chain.remove(0)
+        self.assertEqual(len(chain.items), 1)
+        self.assertEqual(chain.items[0]["hid"], 7)
+
+    def test_remove_deletes_item_only_after_host_acknowledges(self):
+        chain = vstchain.VstChain()
+        chain._alive = True
+        chain.items = [dict(path="plugin.vst3", hid=7, editor_open=False)]
+        chain._request = lambda *_args, **_kwargs: {"ok": True}
+        chain._stop_host = lambda: None
+        self.assertTrue(chain.remove(0))
+        self.assertEqual(chain.items, [])
+
+    def test_remove_refuses_plugin_with_open_editor(self):
+        chain = vstchain.VstChain()
+        chain._alive = True
+        chain.items = [dict(path="plugin.vst3", hid=7, editor_open=True)]
+        with self.assertRaisesRegex(RuntimeError, "Feche a janela"):
+            chain.remove(0)
+        self.assertEqual(len(chain.items), 1)
+
 if __name__ == "__main__":
     unittest.main()
