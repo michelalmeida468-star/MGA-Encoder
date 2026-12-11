@@ -335,7 +335,7 @@ class DestDialog(QDialog):
         self.station_vst_list.itemChanged.connect(self._station_vst_toggled)
         vst_buttons = QHBoxLayout()
         self.btn_station_vst2 = QPushButton("Adicionar DLL VST2")
-        self.btn_station_vst3 = QPushButton("Adicionar pasta VST3")
+        self.btn_station_vst3 = QPushButton("Adicionar pasta")
         self.btn_station_vst_scan = QPushButton("Buscar instalados")
         self.btn_station_vst_remove = QPushButton("Remover")
         self.btn_station_vst_editor = QPushButton("Configurar plugin")
@@ -396,10 +396,11 @@ class DestDialog(QDialog):
             self._station_vst_add_paths([folder])
             return
         found, info = vstchain.scan_folder(folder)
-        self._station_vst_choose_found(found, info, "Plugins VST3 encontrados", only_vst3=True)
+        self._station_vst_choose_found(found, info, "Plugins encontrados na pasta")
 
     def _station_vst_scan_installed(self):
-        found, info = vstchain.scan_installed()
+        extra = getattr(self.parent(), "cfg", {}).get("plugin_folders", []) if self.parent() else []
+        found, info = vstchain.scan_installed(extra)
         self._station_vst_choose_found(found, info, "Plugins instalados")
 
     def _station_vst_choose_found(self, found, info, title, only_vst3=False):
