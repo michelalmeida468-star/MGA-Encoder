@@ -1110,6 +1110,11 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(100)
+        # Checkpoint periódico: consulta estados VST fora da thread gráfica.
+        self._recovery_checkpoint_busy = False
+        self._recovery_checkpoint_timer = QTimer(self)
+        self._recovery_checkpoint_timer.timeout.connect(self._start_recovery_checkpoint)
+        self._recovery_checkpoint_timer.start(15000)
         self._wheel_guard = WheelGuard(self)                  # roda do mouse rola a página em vez de mexer em campos
         QApplication.instance().installEventFilter(self._wheel_guard)
         recovered, recovery_skipped = recover_interrupted_recordings()
@@ -1142,7 +1147,12 @@ class MainWindow(QMainWindow):
                     "\n\n".join(lines) + ("\n\nOutros arquivos também apresentam alertas." if len(wav_issues) > 8 else ""))
         except Exception as exc:
             self._log_line(f"Não foi possível executar o diagnóstico WAV: {exc}")
-        if self.cfg.get("connect_on_open"):
+        if self.s.load_error:
+            self._log_line("[Recuperação] " + self.s.load_error)
+            QMessageBox.warning(self, "Recuperação das configurações", self.s.load_error)
+        if self.cfg.get("resume_on_launch") and self.cfg.get("resume_destination_ids"):
+            QTimer.singleShot(1800, self._resume_interrupted_destinations)
+        elif self.cfg.get("connect_on_open"):
             QTimer.singleShot(1500, lambda: self.start_all(auto=True))
 
     # ================================================================ construção da UI
@@ -3476,7 +3486,72 @@ class MainWindow(QMainWindow):
                 self._update_table_cells()
         elif not want and running:
             self.engine.stop_dest(c["id"])
+            ids = set(self.cfg.get("resume_destination_ids", []) or [])
+            ids.discard(c.get("id"))
+            self.cfg["resume_destination_ids"] = sorted(ids)
+            self.cfg["resume_on_launch"] = bool(ids)
+            self.s.save()
         self._update_table_cells()
+
+    def _resume_interrupted_destinations(self):
+        """Retoma apenas as estações que estavam efetivamente no ar no checkpoint."""
+        wanted = set(self.cfg.get("resume_destination_ids", []) or [])
+        if not wanted:
+            return
+        restored = 0
+        for cfg in self._dests():
+            if cfg.get("id") not in wanted:
+                continue
+            current = self.engine.dests.get(cfg["id"])
+            if current and current.running:
+                restored += 1
+                continue
+            restored += bool(self._start_dest(cfg, auto=True))
+        self._log_line(f"[Recuperação] Retomada solicitada para {len(wanted)} estação(ões); {restored} iniciada(s) ou já ativas.")
+
+    def _start_recovery_checkpoint(self):
+        if self._recovery_checkpoint_busy or self._quitting:
+            return
+        self._recovery_checkpoint_busy = True
+
+        def collect():
+            global_plugins = self.chain.to_config(refresh=True)
+            stations = {}
+            for station_id, destination in list(self.engine.dests.items()):
+                chain = destination.station_vst
+                if chain is not None:
+                    stations[station_id] = chain.to_config(refresh=True)
+            return global_plugins, stations
+
+        job = _PluginJob(collect)
+        job.signals.finished.connect(self._recovery_checkpoint_finished)
+        QThreadPool.globalInstance().start(job)
+
+    def _recovery_checkpoint_finished(self, result, error):
+        self._recovery_checkpoint_busy = False
+        if error is not None:
+            self._log_line("[Checkpoint] Não foi possível consultar o estado dos plugins: " + str(error))
+            return
+        if self._quitting:
+            return
+        try:
+            global_plugins, station_plugins = result
+            self.read_ui()
+            self.cfg["vst_plugins"] = global_plugins
+            for cfg in self._dests():
+                station_id = cfg.get("id")
+                if station_id in station_plugins:
+                    cfg["station_vst_plugins"] = station_plugins[station_id]
+            active_ids = [station_id for station_id, destination in self.engine.dests.items()
+                          if destination.running]
+            self.cfg["resume_destination_ids"] = active_ids
+            self.cfg["resume_on_launch"] = bool(active_ids)
+            if self.s.active_profile and self.s.active_profile in self.s.profiles:
+                self.s.save_profile(self.s.active_profile)
+            if not self.s.save():
+                self._log_line("[Checkpoint] Falha ao gravar recuperação: " + self._settings_save_error())
+        except Exception as exc:
+            self._log_line("[Checkpoint] Erro ao preparar a recuperação: " + str(exc))
 
     def _start_dest(self, c, auto=False):
         warn = self._auto_fail if auto else self._warn
@@ -3499,6 +3574,12 @@ class MainWindow(QMainWindow):
         except Exception as e:
             warn(f"Não foi possível iniciar “{c['name']}”: {e}")
             return False
+        ids = set(self.cfg.get("resume_destination_ids", []) or [])
+        ids.add(c.get("id"))
+        self.cfg["resume_destination_ids"] = sorted(x for x in ids if x)
+        self.cfg["resume_on_launch"] = True
+        if not self.s.save():
+            self._log_line("[Recuperação] Não foi possível gravar o estado da estação: " + self._settings_save_error())
         return True
 
     def start_all(self, auto=False):
@@ -3515,6 +3596,9 @@ class MainWindow(QMainWindow):
 
     def stop_all(self):
         self.engine.stop_all(manual=True)
+        self.cfg["resume_destination_ids"] = []
+        self.cfg["resume_on_launch"] = False
+        self.s.save()
         self._update_table_cells()
 
     def _send_title(self):
@@ -3943,6 +4027,9 @@ class MainWindow(QMainWindow):
         QApplication.quit()
 
     def _cleanup(self):
+        # Encerramento solicitado é limpo: não retomar no próximo boot.
+        self.cfg["resume_destination_ids"] = []
+        self.cfg["resume_on_launch"] = False
         try:
             self.save()
         finally:
