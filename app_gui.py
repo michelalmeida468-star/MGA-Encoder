@@ -552,9 +552,13 @@ class DestDialog(QDialog):
 
     def _station_vst_remove(self):
         row = self.station_vst_list.currentRow()
-        if row >= 0:
-            self.station_vst_chain.remove(row)
-            self._station_vst_refresh()
+        if row < 0:
+            return
+        # A remoção pode depender de IPC com o processo do plugin. Executa fora
+        # da thread gráfica e só atualiza a lista após confirmação do host.
+        self._run_station_vst_job(
+            lambda: self.station_vst_chain.remove(row),
+            "removendo plugin")
 
     def _station_vst_editor(self):
         row = self.station_vst_list.currentRow()
