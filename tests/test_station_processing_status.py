@@ -50,6 +50,17 @@ class StationProcessingStatusTests(unittest.TestCase):
             with self.subTest(chain=chain.items[0]):
                 self.assertFalse(self._destination(vst=chain).processing_active())
 
+    def test_bypass_button_state_disables_plugin_processing_without_removing_plugin(self):
+        for kind in ("VST2", "VST3"):
+            with self.subTest(kind=kind):
+                chain = _chain(kind)
+                chain.set_enabled(0, False)
+                self.assertFalse(chain.active())
+                self.assertEqual(len(chain.items), 1)
+                self.assertEqual(chain.items[0]["kind"], kind)
+                chain.set_enabled(0, True)
+                self.assertTrue(chain.active())
+
     def test_internal_dsp_and_vst_are_combined(self):
         self.assertTrue(self._destination(processor_active=True).processing_active())
         self.assertTrue(self._destination(processor_active=True, vst=_chain("VST3")).processing_active())
