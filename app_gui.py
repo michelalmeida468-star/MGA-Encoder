@@ -123,6 +123,9 @@ class DestDialog(QDialog):
         self.on_source_preview = on_source_preview
         self._previewed_source = False
         self._dialog_closing = False
+        self._station_vst_cancel_event = threading.Event()
+        self._station_vst_cleanup_pending = False
+        self._station_vst_ok_button = None
         self._original_gain = float(cfg.get("output_gain_db", 0.0) or 0.0)
         self._gain_changed = False
         self._loading = True
@@ -171,6 +174,7 @@ class DestDialog(QDialog):
         tabs.currentChanged.connect(self._tab_selection_effect)
         lay.addWidget(tabs, 1)
         bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        self._station_vst_ok_button = bb.button(QDialogButtonBox.Ok)
         bb.accepted.connect(self._accept)
         bb.rejected.connect(self._cancel)
         lay.addWidget(bb)
@@ -227,9 +231,11 @@ class DestDialog(QDialog):
         self.reject()
 
     def reject(self):
+        if self._dialog_closing:
+            return
         self._dialog_closing = True
-        self._restore_station_vst_chain()
-        self._close_station_vst_editor_chain()
+        self._station_vst_cancel_event.set()
+        self._queue_station_vst_cleanup()
         # Ao cancelar, restaura a fonte anterior ou encerra a pré-escuta da estação ainda não salva.
         if getattr(self, "_previewed_source", False) and self.on_source_preview:
             try:
@@ -427,6 +433,9 @@ class DestDialog(QDialog):
         buttons = (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor, self.btn_station_vst_bypass)
         for button in buttons:
             button.setEnabled(False)
+        if self._station_vst_ok_button is not None:
+            self._station_vst_ok_button.setEnabled(False)
+        self._station_vst_cancel_event.clear()
         job = _PluginJob(operation)
         job.signals.finished.connect(self._station_vst_job_finished)
         self._station_vst_job = job
@@ -442,6 +451,8 @@ class DestDialog(QDialog):
         def load_all():
             errors = []
             for entry in entries:
+                if self._station_vst_cancel_event.is_set():
+                    break
                 path = entry.get("path", "")
                 if not path:
                     continue
@@ -456,9 +467,12 @@ class DestDialog(QDialog):
     def _station_vst_job_finished(self, result, error):
         # Um trabalho pode terminar depois que o usuário fechou o diálogo.
         # Não tocar em widgets de uma janela que já está sendo destruída.
-        if self._dialog_closing:
-            return
         self._station_vst_busy = False
+        if self._dialog_closing:
+            self._queue_station_vst_cleanup()
+            return
+        if self._station_vst_ok_button is not None:
+            self._station_vst_ok_button.setEnabled(True)
         for button in (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor):
             button.setEnabled(True)
         self._station_vst_update_bypass_button()
@@ -478,6 +492,8 @@ class DestDialog(QDialog):
         def load_all():
             errors = []
             for path in paths:
+                if self._station_vst_cancel_event.is_set():
+                    break
                 if any(x.get("path", "").lower() == path.lower() for x in self.station_vst_chain.items):
                     continue
                 try:
@@ -544,23 +560,43 @@ class DestDialog(QDialog):
             QMessageBox.information(self, "Configurar plugin", "Selecione um plugin da lista.")
             return
         self._run_station_vst_job(lambda: self.station_vst_chain.show_editor(row), "abrindo a janela do plugin")
-    def _close_station_vst_editor_chain(self):
-        if self._station_vst_chain_shared:
+    def _queue_station_vst_cleanup(self):
+        if getattr(self, "_station_vst_cleanup_pending", False):
             return
-        try:
-            self.station_vst_chain.close()
-        except Exception:
-            pass
+        if getattr(self, "_station_vst_busy", False):
+            self._station_vst_cleanup_pending = True
+            return
+        self._station_vst_cleanup_pending = True
+        shared = self._station_vst_chain_shared
+        chain = self.station_vst_chain
+        engine = self.engine
+        station_id = self.cfg.get("id")
+        original = copy.deepcopy(self._station_vst_original_config)
+
+        def cleanup():
+            try:
+                if shared and engine:
+                    destination = engine.dests.get(station_id)
+                    if destination is not None:
+                        restore_cfg = dict(destination.cfg)
+                        restore_cfg["station_vst_plugins"] = original
+                        destination._configure_station_vst(restore_cfg)
+                elif chain is not None:
+                    chain.close()
+            except Exception as exc:
+                if shared and engine:
+                    destination = engine.dests.get(station_id)
+                    if destination is not None:
+                        destination.log("Não foi possível restaurar a cadeia VST ao cancelar: {}".format(exc))
+
+        # Carregamento/restauração de plugins nunca ocorre na thread gráfica.
+        QThreadPool.globalInstance().start(_PluginJob(cleanup))
+
+    def _close_station_vst_editor_chain(self):
+        self._queue_station_vst_cleanup()
 
     def _restore_station_vst_chain(self):
-        if not self._station_vst_chain_shared or not self.engine:
-            return
-        destination = self.engine.dests.get(self.cfg.get("id"))
-        if destination is None:
-            return
-        restore_cfg = dict(destination.cfg)
-        restore_cfg["station_vst_plugins"] = copy.deepcopy(self._station_vst_original_config)
-        destination._configure_station_vst(restore_cfg)
+        self._queue_station_vst_cleanup()
 
     def _update_station_processing_controls(self, *_):
         enabled = self.chk_station_dsp.isChecked()
