@@ -155,13 +155,13 @@ jobs:
       - name: Validar codificação AAC-LC incluída
         shell: pwsh
         run: |
-          & ".\\ffmpeg.exe" -hide_banner -loglevel error -f lavfi -i "anullsrc=r=44100:cl=stereo" -t 1 -c:a aac -b:a 128k -f adts -y ".\\aac_lc_test.aac"
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path ".\\aac_lc_test.aac")) {
+          & ".\ffmpeg.exe" -hide_banner -loglevel error -f lavfi -i "anullsrc=r=44100:cl=stereo" -t 1 -c:a aac -b:a 128k -f adts -y ".\aac_lc_test.aac"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path ".\aac_lc_test.aac")) {
             throw "O FFmpeg incluído não conseguiu gerar AAC-LC."
           }
-          $size = (Get-Item ".\\aac_lc_test.aac").Length
+          $size = (Get-Item ".\aac_lc_test.aac").Length
           if ($size -lt 1000) { throw "O teste AAC-LC gerou um arquivo inválido." }
-          Remove-Item ".\\aac_lc_test.aac" -Force
+          Remove-Item ".\aac_lc_test.aac" -Force
           Write-Host "AAC-LC validado. HE-AAC depende de ffmpeg-aacplus.exe fornecido separadamente."
 
       - name: Instalar captura da saída (opcional)
