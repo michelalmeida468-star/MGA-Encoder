@@ -199,12 +199,20 @@ MGA ENCODER 4.0 — ORGANIZAÇÃO DA INTERFACE
 A interface principal foi reorganizada em três áreas: Estações, Painel geral e Configurações. A área Estações apresenta os cartões de transmissão existentes; Painel geral concentra os indicadores e controles globais; Configurações reúne perfis, aparência e as janelas especializadas. A execução visual deve ser validada em Windows com PySide6.
 
 AAC-LC / HE-AAC / HE-AAC v2:
-- AAC-LC usa o codificador AAC nativo do FFmpeg incluído no aplicativo.
-- HE-AAC e HE-AAC v2 requerem uma compilação Windows x64 do FFmpeg com libfdk_aac.
-- Para ativar esses perfis, coloque o executável compatível com o nome ffmpeg-aacplus.exe
-  ao lado do MGAEncoder.exe (ou na pasta interna de recursos da distribuição), ou defina
-  a variável de ambiente MGA_FFMPEG_AACPLUS com o caminho completo do executável.
-- O processo de build também inclui automaticamente ffmpeg-aacplus.exe se o mantenedor
-  o fornecer na raiz do repositório. O binário não é baixado automaticamente porque a
-  configuração nonfree do FFmpeg/FDK AAC tem restrições de redistribuição/licenciamento.
-- HE-AAC v2 requer estéreo e bitrates baixos compatíveis; a interface valida essas opções.
+- AAC-LC usa o codificador nativo do FFmpeg incluído no aplicativo.
+- HE-AAC e HE-AAC v2 usam libfdk_aac e exigem um codificador compatível em separado.
+- O programa reconhece ffmpeg-aacplus.exe ao lado do MGAEncoder.exe ou o caminho
+  definido em MGA_FFMPEG_AACPLUS. Antes de selecionar o perfil, a interface testa
+  a codificação real de áudio para cada perfil; não basta o nome do codificador aparecer
+  na lista do FFmpeg.
+- O instalador público atual NÃO inclui libfdk_aac. A compilação FFmpeg com FDK é
+  classificada como nonfree pelo próprio FFmpeg e não pode ser agregada à distribuição
+  GPL atual sem uma análise e solução de licenciamento apropriadas. Além disso, produtos
+  finais com codificação AAC podem exigir licença de patentes administrada pela Via
+  Licensing Alliance. Não distribuir um binário FDK sem autorização/licenças confirmadas.
+- A compilação executa testes reais de geração ADTS para AAC-LC. Os testes HE-AAC e
+  HE-AAC v2 só são executados quando um codificador FDK licenciado é disponibilizado
+  ao ambiente de testes; sem ele, esses dois perfis permanecem não validados.
+- A transmissão real para Icecast/Shoutcast ainda precisa ser validada com servidor,
+  mountpoint, porta e credenciais de teste.
+- HE-AAC v2 requer estéreo e bitrates compatíveis; a interface valida essas opções.

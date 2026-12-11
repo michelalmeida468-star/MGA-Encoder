@@ -164,6 +164,15 @@ jobs:
           Remove-Item ".\aac_lc_test.aac" -Force
           Write-Host "AAC-LC validado. HE-AAC depende de ffmpeg-aacplus.exe fornecido separadamente."
 
+
+      - name: Testar codificação AAC por perfil
+        shell: pwsh
+        env:
+          MGA_TEST_FFMPEG: .\ffmpeg.exe
+          MGA_TEST_FFMPEG_AACPLUS: ${{ vars.MGA_TEST_FFMPEG_AACPLUS }}
+        run: |
+          python -m unittest tests.test_aac_profiles -v
+
       - name: Instalar captura da saída (opcional)
         continue-on-error: true
         run: pip install PyAudioWPatch
