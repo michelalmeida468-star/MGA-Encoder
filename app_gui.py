@@ -6,6 +6,7 @@ import copy
 import csv
 import queue
 import subprocess
+import tempfile
 import sys
 import threading
 import time
@@ -75,30 +76,46 @@ def _ffmpeg_can_encode_aac_profile(ffmpeg, profile, bitrate, samplerate, channel
         return False
     if profile == "aac_he_v2" and int(channels) != 2:
         return False
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-           "-i", "anullsrc=r=48000:cl=stereo", "-t", "0.35", "-vn",
-           "-c:a", "libfdk_aac", "-profile:a", profile,
-           "-b:a", f"{int(bitrate)}k", "-ar", str(int(samplerate)),
-           "-ac", str(int(channels)), "-f", "adts", "-y", os.devnull]
+    # Usa áudio audível e arquivo temporário: encoder presente não significa que
+    # aquele perfil, bitrate e número de canais realmente consigam ser codificados.
+    output_path = None
     try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10,
+        with tempfile.NamedTemporaryFile(prefix="mga_aac_probe_", suffix=".aac", delete=False) as tmp:
+            output_path = tmp.name
+        cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
+               "-i", f"sine=frequency=997:sample_rate={int(samplerate)}", "-t", "1.5", "-vn",
+               "-c:a", "libfdk_aac", "-profile:a", profile,
+               "-b:a", f"{int(bitrate)}k", "-ar", str(int(samplerate)),
+               "-ac", str(int(channels)), "-f", "adts", "-y", output_path]
+        result = subprocess.run(cmd, capture_output=True, text=True, timeout=15,
                                 creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return result.returncode == 0
+        if result.returncode != 0 or not os.path.isfile(output_path):
+            return False
+        with open(output_path, "rb") as encoded:
+            data = encoded.read(4096)
+        return len(data) > 512 and data[0] == 0xFF and (data[1] & 0xF6) == 0xF0
     except Exception:
         return False
+    finally:
+        if output_path and os.path.exists(output_path):
+            try:
+                os.remove(output_path)
+            except OSError:
+                pass
 
 
 class EncoderProbeThread(QThread):
-    """Consulta suporte do FFmpeg fora da thread gráfica."""
-    result_ready = Signal(str, bool)
+    """Testa codificação real HE-AAC e HE-AAC v2 fora da thread gráfica."""
+    result_ready = Signal(str, bool, bool)
 
     def __init__(self, ffmpeg_path):
         super().__init__()
         self.ffmpeg_path = str(ffmpeg_path or "")
 
     def run(self):
-        available = _ffmpeg_has_encoder(self.ffmpeg_path, "libfdk_aac")
-        self.result_ready.emit(self.ffmpeg_path, bool(available))
+        he_aac = _ffmpeg_can_encode_aac_profile(self.ffmpeg_path, "aac_he", 64, 44100, 2)
+        he_aac_v2 = _ffmpeg_can_encode_aac_profile(self.ffmpeg_path, "aac_he_v2", 32, 44100, 2)
+        self.result_ready.emit(self.ffmpeg_path, bool(he_aac), bool(he_aac_v2))
 
 
 
@@ -561,15 +578,26 @@ class DestDialog(QDialog):
         worker.finished.connect(lambda w=worker: _ENCODER_PROBE_THREADS.remove(w) if w in _ENCODER_PROBE_THREADS else None)
         worker.start()
 
-    def _aac_encoder_probe_finished(self, ffmpeg_path, available):
-        _AAC_ENCODER_CACHE[ffmpeg_path] = bool(available)
+    def _aac_encoder_probe_finished(self, ffmpeg_path, he_aac, he_aac_v2):
+        _AAC_ENCODER_CACHE[ffmpeg_path] = {"aac_he": bool(he_aac), "aac_he_v2": bool(he_aac_v2)}
         note = getattr(self, "_aac_probe_note", None)
         if note is not None:
-            if available:
-                note.setText("✓ Encoder HE-AAC detectado. AAC-LC, HE-AAC e HE-AAC v2 podem ser selecionados conforme a compatibilidade do servidor.")
+            if he_aac or he_aac_v2:
+                available = []
+                if he_aac:
+                    available.append("HE-AAC")
+                if he_aac_v2:
+                    available.append("HE-AAC v2")
+                missing = []
+                if not he_aac:
+                    missing.append("HE-AAC")
+                if not he_aac_v2:
+                    missing.append("HE-AAC v2")
+                suffix = f" Não passou no teste: {', '.join(missing)}." if missing else ""
+                note.setText(f"✓ Codificação real testada: {', '.join(available)}.{suffix}")
                 note.setStyleSheet("color:#16a879;font-weight:700;")
             else:
-                note.setText("HE-AAC e HE-AAC v2 exigem FFmpeg 64-bit com libfdk_aac. AAC-LC usa o FFmpeg padrão.")
+                note.setText("Não foi possível codificar HE-AAC nem HE-AAC v2. AAC-LC continua disponível no FFmpeg padrão.")
                 note.setStyleSheet("")
 
     def _quality_tab(self):
@@ -609,8 +637,13 @@ class DestDialog(QDialog):
         f.addRow("Formato", self.cb_format)
         if aacplus_available is None:
             f.addRow(self._aac_probe_note)
-        elif not aacplus_available:
-            aac_note = QLabel("AAC-LC funciona com o codificador incluído. HE-AAC e HE-AAC v2 exigem um FFmpeg 64-bit separado com libfdk_aac, fornecido pelo usuário como ffmpeg-aacplus.exe ao lado do MGA Encoder. Essa compilação não é distribuída junto com o programa por restrições de licença.")
+        elif not any(aacplus_available.values()):
+            aac_note = QLabel("AAC-LC funciona com o codificador incluído. HE-AAC e HE-AAC v2 precisam de um codificador FDK AAC licenciado, fornecido separadamente como ffmpeg-aacplus.exe.")
+            aac_note.setObjectName("hint")
+            aac_note.setWordWrap(True)
+            f.addRow(aac_note)
+        else:
+            aac_note = QLabel("Perfis HE-AAC disponíveis: " + ", ".join(name for key, name in (("aac_he", "HE-AAC"), ("aac_he_v2", "HE-AAC v2")) if aacplus_available.get(key)))
             aac_note.setObjectName("hint")
             aac_note.setWordWrap(True)
             f.addRow(aac_note)
