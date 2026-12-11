@@ -379,6 +379,7 @@ class Destination:
         self._last_conn_err = (None, 0.0)
         # Cadeia DSP exclusiva desta estação: preset, estado dinâmico, ganho e limiter próprios.
         self.station_processor = Processor(None, None)
+        self.station_vst = None  # cadeia VST2/VST3 exclusiva desta estação
         # Medição própria desta transmissão: entrada pré-DSP e saída pós-DSP/ganho/limitador.
         self.input_level_dbfs = [-90.0, -90.0]
         self.level_dbfs = [-90.0, -90.0]
@@ -397,6 +398,34 @@ class Destination:
         self._station_last_audio = None
         self.last_gain_reduction_db = 0.0
         self._configure_station_dsp(self.cfg)
+        self._configure_station_vst(self.cfg)
+
+    def _configure_station_vst(self, cfg):
+        """Carrega a cadeia de plugins exclusiva desta estação."""
+        import vstchain
+        wanted = cfg.get("station_vst_plugins", []) or []
+        current = self.station_vst.to_config() if self.station_vst is not None else []
+        def signature(entries):
+            return [(x.get("path"), bool(x.get("enabled", True)), x.get("state")) for x in entries]
+        if self.station_vst is not None and signature(current) == signature(wanted):
+            return
+        old_chain, self.station_vst = self.station_vst, None
+        if old_chain is not None:
+            old_chain.close()
+        if not wanted:
+            return
+        chain = vstchain.VstChain()
+        chain.log = self.log
+        self.station_vst = chain
+        errors = []
+        for entry in wanted:
+            try:
+                chain.add(entry["path"], bool(entry.get("enabled", True)), entry.get("state"))
+            except Exception as exc:
+                chain.add_failed(entry, str(exc))
+                errors.append("{}: {}".format(entry.get("path", "plugin"), exc))
+        if errors:
+            self.log("Falha ao carregar plugin(s) desta estação: " + " | ".join(errors))
 
     def _configure_station_dsp(self, cfg):
         """Configura exclusivamente o DSP desta estação, sem herdar o processador global."""
@@ -438,6 +467,8 @@ class Destination:
         # Nenhum bloco pré-processado globalmente é reutilizado na transmissão.
         source = np.asarray(block, dtype=np.float32)
         processed = self.station_processor.process(source, INT_SR)
+        if self.station_vst is not None and self.station_vst.active():
+            processed = self.station_vst.process(processed, INT_SR)
         self.last_gain_reduction_db = float(self.station_processor.last_gain_reduction_db)
         pre_limiter = self.station_processor.apply_output_gain(processed)
         if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
@@ -844,6 +875,7 @@ class Destination:
             self._stop_station_capture()
             self.cfg = new
             self._configure_station_dsp(new)
+            self._configure_station_vst(new)
             try:
                 if new_mode != "shared":
                     self._start_station_capture()
@@ -857,6 +889,7 @@ class Destination:
                     except Exception as rollback_exc:
                         rollback_error = rollback_exc
                 self._configure_station_dsp(old)
+                self._configure_station_vst(old)
                 self.event("erro", f"Falha ao trocar fonte; configuração anterior restaurada: {exc}")
                 if rollback_error:
                     self.event("erro", f"Não foi possível reabrir a fonte anterior: {rollback_error}")
@@ -867,6 +900,7 @@ class Destination:
 
         self.cfg = new
         self._configure_station_dsp(new)
+        self._configure_station_vst(new)
         if new.get("audio_source_mode", "shared") != "shared" and self._station_cap is None:
             try:
                 self._start_station_capture()
@@ -1469,6 +1503,9 @@ class Engine:
         if d:
             d.stop()
             d._stop_station_capture()
+            if d.station_vst is not None:
+                d.station_vst.close()
+                d.station_vst = None
 
     # ------------------------------------------------------------ metadados (RDS)
     def refresh_meta(self):
@@ -1525,6 +1562,9 @@ class Engine:
         self.stop_all(manual=False)
         for destination in list(self.dests.values()):
             destination._stop_station_capture()
+            if destination.station_vst is not None:
+                destination.station_vst.close()
+                destination.station_vst = None
         self.stop_capture()
         for thread in (self._work_thread, self._meta_thread):
             if thread.is_alive() and thread is not threading.current_thread():
