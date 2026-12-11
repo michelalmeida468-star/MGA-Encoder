@@ -103,7 +103,7 @@ def run_sweep():
                 rows.append({
                     "preset": preset, "input_level_dbfs_peak": level,
                     "frequency_hz": frequency, **metrics,
-                    "gain_reduction_db_last": float(processor.last_gain_reduction_db),
+                    "gain_reduction_mean_db": float(processor.last_gain_reduction_db),
                 })
     return rows
 
@@ -128,7 +128,14 @@ def run_multitone():
             x = (signal * peak_in).astype(np.float32)
             stereo = np.column_stack((x, x))
             processor = make_processor(preset)
-            y = process_signal(processor, stereo)[:, 0]
+            y_stereo = np.empty_like(stereo)
+            gr_blocks = []
+            for block_start in range(0, n, BLOCK):
+                block_stop = min(block_start + BLOCK, n)
+                y_stereo[block_start:block_stop] = processor.process(stereo[block_start:block_stop], SR)
+                gr_blocks.append(float(processor.last_gain_reduction_db))
+            y = y_stereo[:, 0]
+            gr_blocks = np.asarray(gr_blocks, dtype=np.float64)
             # Estatísticas globais e por janela de 500 ms para observar recuperação.
             for start in range(0, n, SR // 2):
                 stop = min(start + SR // 2, n)
@@ -138,6 +145,9 @@ def run_multitone():
                 peak_out = float(np.max(np.abs(yo)))
                 crest_in = db(np.max(np.abs(xi)) / max(rms_in, 1e-15))
                 crest_out = db(peak_out / max(rms_out, 1e-15))
+                first_block = start // BLOCK
+                last_block = min(int(math.ceil(stop / BLOCK)), len(gr_blocks))
+                gr_window = gr_blocks[first_block:last_block]
                 rows.append({
                     "preset": preset, "input_level_dbfs_peak": level,
                     "window_start_s": start / SR,
@@ -145,7 +155,8 @@ def run_multitone():
                     "output_peak_dbfs": db(peak_out),
                     "input_crest_factor_db": crest_in,
                     "output_crest_factor_db": crest_out,
-                    "gain_reduction_db_last": float(processor.last_gain_reduction_db),
+                    "gain_reduction_mean_db": float(np.mean(gr_window)) if len(gr_window) else 0.0,
+                    "gain_reduction_max_db": float(np.max(gr_window)) if len(gr_window) else 0.0,
                 })
     return rows
 
@@ -192,6 +203,7 @@ def main():
                 str(level): float(np.mean([r["crest_factor_db"] for r in subset if r["input_level_dbfs_peak"] == level]))
                 for level in LEVELS_DBFS
             },
+            "mean_thd_percent_by_level_is_mean_over_frequency_points": True,
         }
     report = {
         "generated_utc": datetime.now(timezone.utc).isoformat(),
