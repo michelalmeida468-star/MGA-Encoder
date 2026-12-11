@@ -29,10 +29,10 @@ jobs:
         run: python tests/smoke_startup.py
       - name: Testar processamento valvulado e servidores
         run: python -m unittest discover -s tests -p "test_*.py" -v
-      - name: Publicar relatório de áudio dos 23 presets
+      - name: Publicar relatório PCM dos 24 presets (Neutro + 23 ativos)
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: MGA-DSP-Presets-Audio-Report
+          name: MGA-DSP-Presets-PCM-Report
           path: dsp_preset_audio_report.json
           if-no-files-found: warn
