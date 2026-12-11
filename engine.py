@@ -381,6 +381,7 @@ class Destination:
         self.station_processor = Processor(None, None)
         self.station_vst = None  # cadeia VST2/VST3 exclusiva desta estação
         self._station_vst_lock = threading.RLock()
+        self._last_processing_active = False
         # BYPASS geral da estação: desvia DSP interno e VST sem alterar presets/ajustes.
         self.processing_bypass = bool(cfg.get("processing_bypass", False))
         # Medição própria desta transmissão: entrada pré-DSP e saída pós-DSP/ganho/limitador.
@@ -458,12 +459,25 @@ class Destination:
         self.processing_bypass = bool(enabled)
 
     def processing_active(self):
-        """Estado combinado do processamento interno e dos plugins desta estação."""
+        """Consulta rápida para a interface; nunca espera o lock do bloco de áudio."""
         if getattr(self, "processing_bypass", False):
+            self._last_processing_active = False
             return False
-        with self._station_vst_lock:
+        lock = getattr(self, "_station_vst_lock", None)
+        if lock is None:
+            return bool(self.station_processor.active())
+        # process_station_audio mantém este lock enquanto aguarda o VST responder.
+        # A interface não pode ficar presa atrás de um plugin lento só para atualizar
+        # um indicador. Se estiver ocupado, devolve o último estado conhecido.
+        if not lock.acquire(blocking=False):
+            return bool(getattr(self, "_last_processing_active", False))
+        try:
             chain = self.station_vst
-            return bool(self.station_processor.active() or (chain is not None and chain.active()))
+            active = bool(self.station_processor.active() or (chain is not None and chain.active()))
+            self._last_processing_active = active
+            return active
+        finally:
+            lock.release()
 
     def process_station_audio(self, block, already_processed=False):
         """Mede e processa o áudio pela cadeia exclusiva desta estação."""
