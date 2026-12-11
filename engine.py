@@ -404,7 +404,7 @@ class Destination:
         """Carrega a cadeia VST exclusiva e troca sem interromper a cadeia anterior."""
         import vstchain
         wanted = cfg.get("station_vst_plugins", []) or []
-        current = self.station_vst.to_config() if self.station_vst is not None else []
+        current = self.station_vst.to_config(refresh=False) if self.station_vst is not None else []
         def signature(entries):
             return [(x.get("path"), bool(x.get("enabled", True)), x.get("state")) for x in entries]
         if self.station_vst is not None and signature(current) == signature(wanted):
@@ -444,6 +444,10 @@ class Destination:
             self.log(f"Processamento individual indisponível; bypass seguro ativado: {exc}")
         self.station_processor.set_bypass(bool(self.eng.proc.bypass))
         self.station_processor.set_output_gain_db(float(cfg.get("output_gain_db", 0.0) or 0.0))
+
+    def processing_active(self):
+        """Estado combinado do processamento interno e dos plugins desta estação."""
+        return bool(self.station_processor.active() or (self.station_vst is not None and self.station_vst.active()))
 
     def process_station_audio(self, block, already_processed=False):
         """Mede e processa o áudio pela cadeia exclusiva desta estação."""
