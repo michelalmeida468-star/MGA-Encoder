@@ -75,6 +75,29 @@ def band_response_db(source, output):
     return result
 
 
+def measure_dynamic_reduction(name, source):
+    """Estima GR real pela diferença de compressão entre dois níveis de entrada.
+
+    A comparação é feita antes do limitador final: a diferença entre a variação
+    de nível na entrada e na saída revela quanto a cadeia dinâmica comprimiu.
+    Ganhos tonais fixos se cancelam nessa comparação.
+    """
+    input_levels = []
+    output_levels = []
+    for scale in (0.25, 0.75):
+        processor = Processor(None)
+        processor.set_preset(name)
+        test_input = (source * np.float32(scale)).astype(np.float32)
+        processed = processor.process(test_input, SAMPLE_RATE)
+        if processor.faulted:
+            raise AssertionError(f"DSP entrou em falha: {processor.last_error}")
+        input_levels.append(audio_metrics(test_input)["rms_dbfs"])
+        output_levels.append(audio_metrics(processed)["rms_dbfs"])
+    input_span = input_levels[1] - input_levels[0]
+    output_span = output_levels[1] - output_levels[0]
+    return max(0.0, input_span - output_span)
+
+
 def measure_preset(name, source):
     processor = Processor(None)
     processor.set_preset(name)
@@ -88,7 +111,8 @@ def measure_preset(name, source):
         "input": audio_metrics(source),
         "output": audio_metrics(output),
         "frequency": band_response_db(source, output),
-        "gain_reduction_db": reported_reduction,
+        "reported_gain_reduction_db": reported_reduction,
+        "dynamic_gain_reduction_db": measure_dynamic_reduction(name, source),
         "faulted": processor.faulted,
         "samples": output,
     }
@@ -101,7 +125,8 @@ def _make_preset_test(index, preset_name):
         before = measured["input"]
         after = measured["output"]
         response = measured["frequency"]
-        reduction = measured["gain_reduction_db"]
+        reduction = measured["dynamic_gain_reduction_db"]
+        reported_reduction = measured["reported_gain_reduction_db"]
 
         with self.subTest(preset=preset_name, metric="integridade"):
             self.assertFalse(measured["faulted"])
@@ -128,14 +153,16 @@ def _make_preset_test(index, preset_name):
 
         with self.subTest(preset=preset_name, metric="reducao_de_ganho"):
             self.assertTrue(math.isfinite(reduction))
+            self.assertTrue(math.isfinite(reported_reduction))
             self.assertGreaterEqual(reduction, 0.0)
+            self.assertGreaterEqual(reported_reduction, 0.0)
             if preset_name == NEUTRO:
-                self.assertAlmostEqual(reduction, 0.0, places=6)
+                self.assertLessEqual(reduction, 0.10)
             else:
                 self.assertGreater(
                     reduction,
                     0.05,
-                    "O perfil ativo não informou redução de ganho no sinal de teste.",
+                    "A comparação entre dois níveis não detectou compressão dinâmica.",
                 )
 
         if preset_name != NEUTRO:
@@ -149,12 +176,12 @@ def _make_preset_test(index, preset_name):
             "MEDICAO | {name} | RMS {rms_in:.2f}->{rms_out:.2f} dBFS"
             " | pico {peak_in:.2f}->{peak_out:.2f} dBFS"
             " | crista {crest_in:.2f}->{crest_out:.2f} dB"
-            " | GR reportada {gr:.2f} dB | bandas {bands}".format(
+            " | GR medida {gr:.2f} dB (telemetria {reported:.2f} dB) | bandas {bands}".format(
                 name=preset_name,
                 rms_in=before["rms_dbfs"], rms_out=after["rms_dbfs"],
                 peak_in=before["peak_dbfs"], peak_out=after["peak_dbfs"],
                 crest_in=before["crest_db"], crest_out=after["crest_db"],
-                gr=reduction,
+                gr=reduction, reported=reported_reduction,
                 bands=", ".join(f"{key}:{value:+.2f}" for key, value in response.items()),
             )
         )
