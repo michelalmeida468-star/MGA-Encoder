@@ -1,0 +1,69 @@
+name: Teste real VST2 no Windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      plugin_path:
+        description: "Caminho completo da DLL VST2 no computador Windows do agente"
+        required: true
+        type: string
+        default: "C:\\Program Files\\VSTPlugins\\OptiPCx.dll"
+      duration:
+        description: "Duração de cada cenário (segundos)"
+        required: true
+        type: number
+        default: 60
+
+permissions:
+  contents: read
+
+jobs:
+  vst2-real:
+    # Requer um agente Windows local cadastrado com a etiqueta mga-vst-real.
+    runs-on: [self-hosted, Windows, X64, mga-vst-real]
+    timeout-minutes: 30
+    steps:
+      - name: Baixar o MGA Encoder
+        uses: actions/checkout@v4
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Instalar dependências do projeto
+        shell: powershell
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt psutil
+
+      - name: Validar a DLL VST2
+        shell: powershell
+        env:
+          PLUGIN_PATH: ${{ inputs.plugin_path }}
+        run: |
+          if (-not (Test-Path -LiteralPath $env:PLUGIN_PATH -PathType Leaf)) {
+            throw "DLL VST2 não encontrada no agente Windows: $env:PLUGIN_PATH"
+          }
+          $file = Get-Item -LiteralPath $env:PLUGIN_PATH
+          Write-Host "Plugin encontrado: $($file.FullName)"
+          Write-Host "Tamanho: $($file.Length) bytes"
+
+      - name: Executar teste real com 1, 2, 4 e 8 estações
+        shell: powershell
+        env:
+          PYTHONPATH: .
+          MGA_HOST_NOGUI: "1"
+          PLUGIN_PATH: ${{ inputs.plugin_path }}
+          TEST_DURATION: ${{ inputs.duration }}
+        run: |
+          python tests/benchmark_vst_load.py --mode vst2 --vst2 "$env:PLUGIN_PATH" --duration $env:TEST_DURATION --output vst2_real_results.json
+
+      - name: Publicar relatório
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MGA-OptiPCx-VST2-Real-Windows
+          path: vst2_real_results.json
+          if-no-files-found: warn
+          retention-days: 30
