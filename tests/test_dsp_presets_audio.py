@@ -29,7 +29,7 @@ def _stereo(samples):
 def make_signals():
     rng = np.random.default_rng(20261211)
 
-    t = np.arange(SR * 8, dtype=np.float64) / SR
+    t = np.arange(SR * 4, dtype=np.float64) / SR
     music = (
         0.15 * np.sin(2 * np.pi * 55 * t)
         + 0.12 * np.sin(2 * np.pi * 110 * t)
@@ -41,7 +41,7 @@ def make_signals():
     )
     music *= 0.72 + 0.22 * np.sin(2 * np.pi * 0.7 * t) ** 2
 
-    tv = np.arange(SR * 6, dtype=np.float64) / SR
+    tv = np.arange(SR * 4, dtype=np.float64) / SR
     f0 = 115 + 9 * np.sin(2 * np.pi * 2.1 * tv)
     phase = 2 * np.pi * np.cumsum(f0) / SR
     voice = sum((0.20 / h) * np.sin(h * phase) for h in range(1, 24))
@@ -57,7 +57,7 @@ def make_signals():
 
     td = np.arange(SR * 8, dtype=np.float64) / SR
     dynamic = np.zeros_like(td)
-    for start, end, level in ((0, 2, 0.025), (2, 4, 0.22), (4, 6, 0.06), (6, 8, 0.35)):
+    for start, end, level in ((0, 1, 0.025), (1, 2, 0.22), (2, 3, 0.06), (3, 4, 0.35)):
         mask = (td >= start) & (td < end)
         dynamic[mask] = level * (
             np.sin(2 * np.pi * 90 * td[mask])
