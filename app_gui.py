@@ -5,12 +5,11 @@ import collections
 import copy
 import csv
 import queue
-import subprocess
 import sys
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QByteArray, QRect, Qt, QTimer, QUrl, QThread, Signal
+from PySide6.QtCore import QEvent, QByteArray, QRect, Qt, QTimer, QUrl
 from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
                            QPainter, QPixmap, QPen, QPalette, QImage)
 from PySide6.QtWidgets import (
@@ -50,58 +49,6 @@ class QCheckBox(_QtCheckBox):
         painter.end()
 
 
-def _ffmpeg_has_encoder(ffmpeg, encoder):
-    """Confere o encoder pelo identificador exato informado por ffmpeg -encoders."""
-    if not ffmpeg:
-        return False
-    try:
-        result = subprocess.run([ffmpeg, "-hide_banner", "-encoders"], capture_output=True,
-                                text=True, timeout=6,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        for line in ((result.stdout or "") + "\n" + (result.stderr or "")).splitlines():
-            fields = line.split()
-            if len(fields) >= 2 and fields[1] == encoder:
-                return True
-    except Exception:
-        return False
-    return False
-
-
-def _ffmpeg_can_encode_aac_profile(ffmpeg, profile, bitrate, samplerate, channels):
-    """Teste curto de codificação real, além da simples presença do encoder."""
-    if not _ffmpeg_has_encoder(ffmpeg, "libfdk_aac"):
-        return False
-    if profile not in ("aac_he", "aac_he_v2"):
-        return False
-    if profile == "aac_he_v2" and int(channels) != 2:
-        return False
-    cmd = [ffmpeg, "-hide_banner", "-loglevel", "error", "-f", "lavfi",
-           "-i", "anullsrc=r=48000:cl=stereo", "-t", "0.35", "-vn",
-           "-c:a", "libfdk_aac", "-profile:a", profile,
-           "-b:a", f"{int(bitrate)}k", "-ar", str(int(samplerate)),
-           "-ac", str(int(channels)), "-f", "adts", "-y", os.devnull]
-    try:
-        result = subprocess.run(cmd, capture_output=True, text=True, timeout=10,
-                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
-        return result.returncode == 0
-    except Exception:
-        return False
-
-
-class EncoderProbeThread(QThread):
-    """Consulta suporte do FFmpeg fora da thread gráfica."""
-    result_ready = Signal(str, bool)
-
-    def __init__(self, ffmpeg_path):
-        super().__init__()
-        self.ffmpeg_path = str(ffmpeg_path or "")
-
-    def run(self):
-        available = _ffmpeg_has_encoder(self.ffmpeg_path, "libfdk_aac")
-        self.result_ready.emit(self.ffmpeg_path, bool(available))
-
-
-
 SERVER_TYPES = [("Icecast 2 (2.4 ou superior)", "icecast"), ("Shoutcast v1", "shoutcast1"),
                 ("Shoutcast v2", "shoutcast2"), ("RadioBOSS Cloud (compatível com Icecast)", "radioboss_cloud"),
                 ("Iniciar servidor interno", "internal")]
@@ -113,8 +60,6 @@ BITRATES = [16, 20, 24, 32, 40, 48, 56, 64, 72, 80, 96, 128, 160, 192, 256, 320]
 SAMPLERATES = [22050, 32000, 44100, 48000]
 
 _AUDIO_DEVICE_CACHE = {"input": None, "output": None}
-_AAC_ENCODER_CACHE = {}
-_ENCODER_PROBE_THREADS = []
 
 def resource(name):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -546,31 +491,6 @@ class DestDialog(QDialog):
         self._meta_form.setRowVisible(self.sp_station_meta_interval, source)
         self.btn_station_meta_browse.setVisible(mode == "file")
         self.sp_station_meta_interval.setEnabled(source)
-
-    def _start_aac_encoder_probe(self, ffmpeg_path):
-        if not ffmpeg_path:
-            _AAC_ENCODER_CACHE[ffmpeg_path] = False
-            note = getattr(self, "_aac_probe_note", None)
-            if note is not None:
-                note.setText("FFmpeg não foi localizado. AAC-LC depende do FFmpeg padrão; HE-AAC exige uma compilação com libfdk_aac.")
-            return
-        worker = EncoderProbeThread(ffmpeg_path)
-        self._aac_probe_thread = worker
-        _ENCODER_PROBE_THREADS.append(worker)
-        worker.result_ready.connect(self._aac_encoder_probe_finished)
-        worker.finished.connect(lambda w=worker: _ENCODER_PROBE_THREADS.remove(w) if w in _ENCODER_PROBE_THREADS else None)
-        worker.start()
-
-    def _aac_encoder_probe_finished(self, ffmpeg_path, available):
-        _AAC_ENCODER_CACHE[ffmpeg_path] = bool(available)
-        note = getattr(self, "_aac_probe_note", None)
-        if note is not None:
-            if available:
-                note.setText("✓ Encoder HE-AAC detectado. AAC-LC, HE-AAC e HE-AAC v2 podem ser selecionados conforme a compatibilidade do servidor.")
-                note.setStyleSheet("color:#16a879;font-weight:700;")
-            else:
-                note.setText("HE-AAC e HE-AAC v2 exigem FFmpeg 64-bit com libfdk_aac. AAC-LC usa o FFmpeg padrão.")
-                note.setStyleSheet("")
 
     def _quality_tab(self):
         w = QWidget()
