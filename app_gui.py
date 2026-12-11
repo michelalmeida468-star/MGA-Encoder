@@ -407,6 +407,27 @@ class DestDialog(QDialog):
         self._station_vst_job = job
         QThreadPool.globalInstance().start(job)
 
+    def _load_initial_station_vst(self):
+        if self._dialog_closing:
+            return
+        entries = list(getattr(self, "_pending_station_vst_entries", []) or [])
+        self._pending_station_vst_entries = []
+        if not entries:
+            return
+        def load_all():
+            errors = []
+            for entry in entries:
+                path = entry.get("path", "")
+                if not path:
+                    continue
+                try:
+                    self.station_vst_chain.add(path, bool(entry.get("enabled", True)), entry.get("state"))
+                except Exception as exc:
+                    self.station_vst_chain.add_failed(entry, str(exc))
+                    errors.append("{}: {}".format(path, exc))
+            return errors
+        self._run_station_vst_job(load_all, "carregando plugins salvos")
+
     def _station_vst_job_finished(self, result, error):
         self._station_vst_busy = False
         for button in (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor):
@@ -522,14 +543,10 @@ class DestDialog(QDialog):
         self.cb_audio_output = QComboBox()
         # Reutiliza a enumeração já feita na inicialização: abrir a janela de
         # configuração não deve bloquear a interface consultando drivers de áudio.
-        input_devices = _AUDIO_DEVICE_CACHE["input"]
-        output_devices = _AUDIO_DEVICE_CACHE["output"]
-        if input_devices is None:
-            input_devices = list_input_devices()
-            _AUDIO_DEVICE_CACHE["input"] = input_devices
-        if output_devices is None:
-            output_devices = list_output_devices()
-            _AUDIO_DEVICE_CACHE["output"] = output_devices
+        input_devices = _AUDIO_DEVICE_CACHE["input"] or []
+        output_devices = _AUDIO_DEVICE_CACHE["output"] or []
+        self._station_devices_need_scan = (_AUDIO_DEVICE_CACHE["input"] is None
+                                           or _AUDIO_DEVICE_CACHE["output"] is None)
         for label, idx in input_devices:
             self.cb_audio_input.addItem(label, label)
         for label, idx in output_devices:
@@ -549,7 +566,45 @@ class DestDialog(QDialog):
         f.addRow("Alto-falante / saída:", self.cb_audio_output)
         f.addRow(self.lb_source_note)
         self._source_rows()
+        if self._station_devices_need_scan:
+            QTimer.singleShot(0, self._load_station_devices_async)
         return w
+
+    def _load_station_devices_async(self):
+        if self._dialog_closing or getattr(self, "_station_devices_job", None) is not None:
+            return
+        def scan():
+            inputs = (_AUDIO_DEVICE_CACHE["input"] if _AUDIO_DEVICE_CACHE["input"] is not None
+                      else list_input_devices())
+            outputs = (_AUDIO_DEVICE_CACHE["output"] if _AUDIO_DEVICE_CACHE["output"] is not None
+                       else list_output_devices())
+            return inputs, outputs
+        job = _PluginJob(scan)
+        job.signals.finished.connect(self._station_devices_loaded)
+        self._station_devices_job = job
+        QThreadPool.globalInstance().start(job)
+
+    def _station_devices_loaded(self, result, error):
+        self._station_devices_job = None
+        if self._dialog_closing:
+            return
+        if error is not None:
+            self.lb_source_note.setText("Não foi possível consultar os dispositivos de áudio: " + str(error))
+            return
+        inputs, outputs = result
+        _AUDIO_DEVICE_CACHE["input"] = inputs
+        _AUDIO_DEVICE_CACHE["output"] = outputs
+        for combo, devices in ((self.cb_audio_input, inputs), (self.cb_audio_output, outputs)):
+            selected = combo.currentData()
+            combo.blockSignals(True)
+            combo.clear()
+            for label, idx in devices:
+                combo.addItem(label, label)
+            index = combo.findData(selected)
+            if index >= 0:
+                combo.setCurrentIndex(index)
+            combo.blockSignals(False)
+        self._source_rows()
 
     def _source_rows(self, *_):
         if not hasattr(self, "cb_audio_source"):
@@ -796,11 +851,11 @@ class DestDialog(QDialog):
         self._update_station_processing_controls()
         self._station_dsp_preset_changed()
         if not self._station_vst_chain_shared:
-            for entry in c.get("station_vst_plugins", []) or []:
-                try:
-                    self.station_vst_chain.add(entry["path"], bool(entry.get("enabled", True)), entry.get("state"))
-                except Exception as exc:
-                    self.station_vst_chain.add_failed(entry, str(exc))
+            # Não carrega DLLs VST dentro do construtor da janela: alguns plugins
+            # demoram para inicializar e deixavam o diálogo branco/bloqueado.
+            self._pending_station_vst_entries = list(c.get("station_vst_plugins", []) or [])
+            if self._pending_station_vst_entries:
+                QTimer.singleShot(0, self._load_initial_station_vst)
         self._station_vst_refresh()
         self._format_compat()
 
@@ -3052,10 +3107,9 @@ class MainWindow(QMainWindow):
                 summary_label.setText(self._fmt_text(c))
                 summary_label.setToolTip(self._fmt_text(c) + " · " + self._srv_text(c))
                 try:
-                    if d and getattr(d, "station_processor", None):
-                        active_processing = bool(d.station_processor.active())
-                    else:
-                        active_processing = False
+                    # O indicador representa a cadeia completa da estação:
+                    # DSP interno + VST2/VST3 habilitados e carregados.
+                    active_processing = bool(d and d.processing_active())
                 except Exception:
                     active_processing = False
                 processing_label.setText("● Processamento ativo" if active_processing else "○ Processamento inativo")
