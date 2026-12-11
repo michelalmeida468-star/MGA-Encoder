@@ -33,4 +33,4 @@ jobs:
       - name: Teste de carga VST com 1, 2, 4 e 8 estações
         env:
           MGA_VST_LOAD_SECONDS: "1.5"
-        run: python -m unittest tests.test_vst_load -v
+        run: python tests/test_vst_load.py -v
