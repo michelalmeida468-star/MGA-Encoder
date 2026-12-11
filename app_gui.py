@@ -9,7 +9,7 @@ import sys
 import threading
 import time
 
-from PySide6.QtCore import QEvent, QByteArray, QRect, Qt, QTimer, QUrl
+from PySide6.QtCore import QEvent, QByteArray, QRect, Qt, QTimer, QUrl, QObject, QRunnable, QThreadPool, Signal
 from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
                            QPainter, QPixmap, QPen, QPalette, QImage)
 from PySide6.QtWidgets import (
@@ -64,6 +64,23 @@ _AUDIO_DEVICE_CACHE = {"input": None, "output": None}
 def resource(name):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
     return os.path.join(base, name)
+
+
+class _PluginJobSignals(QObject):
+    finished = Signal(object, object)
+
+
+class _PluginJob(QRunnable):
+    def __init__(self, callback):
+        super().__init__()
+        self.callback = callback
+        self.signals = _PluginJobSignals()
+
+    def run(self):
+        try:
+            self.signals.finished.emit(self.callback(), None)
+        except Exception as exc:
+            self.signals.finished.emit(None, exc)
 
 
 def make_icon(live: bool) -> QIcon:
