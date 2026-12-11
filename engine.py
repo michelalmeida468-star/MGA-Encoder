@@ -433,8 +433,7 @@ class Destination:
     def _configure_station_dsp(self, cfg):
         """Configura exclusivamente o DSP desta estação, sem herdar o processador global."""
         enabled = bool(cfg.get("station_dsp_enabled", True))
-        follow_global = bool(cfg.get("station_dsp_follow_global", True))
-        preset = (self.eng.proc.preset if follow_global else cfg.get("station_dsp_preset", "MGA | Equilíbrio")) if enabled else DSP_NEUTRO
+        preset = cfg.get("station_dsp_preset", "MGA | Equilíbrio") if enabled else DSP_NEUTRO
         if preset not in DSP_PRESETS:
             preset = DSP_NEUTRO
         try:
