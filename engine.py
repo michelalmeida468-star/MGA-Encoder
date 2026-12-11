@@ -447,7 +447,10 @@ class Destination:
             # Falha de backend DSP não deve impedir a estação de abrir; usa bypass seguro.
             self.station_processor.set_preset(DSP_NEUTRO)
             self.log(f"Processamento individual indisponível; bypass seguro ativado: {exc}")
-        self.station_processor.set_bypass(bool(self.eng.proc.bypass))
+        # O DSP exclusivo da estação não pode herdar o bypass do processador global.
+        # O bypass desta cadeia é controlado somente por processing_bypass, em
+        # process_station_audio(), para que VST e DSP interno tenham estados independentes.
+        self.station_processor.set_bypass(False)
         self.station_processor.set_output_gain_db(float(cfg.get("output_gain_db", 0.0) or 0.0))
 
     def set_processing_bypass(self, enabled):
