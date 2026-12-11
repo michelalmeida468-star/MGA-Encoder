@@ -155,7 +155,7 @@ jobs:
       - name: Validar codificação AAC-LC incluída
         shell: pwsh
         run: |
-          & ".\ffmpeg.exe" -hide_banner -loglevel error -f lavfi -i "anullsrc=r=44100:cl=stereo" -t 1 -c:a aac -b:a 128k -f adts -y ".\aac_lc_test.aac"
+          & ".\ffmpeg.exe" -hide_banner -loglevel error -f lavfi -i "sine=frequency=1000:sample_rate=44100" -t 2 -c:a aac -b:a 128k -f adts -y ".\aac_lc_test.aac"
           if ($LASTEXITCODE -ne 0 -or -not (Test-Path ".\aac_lc_test.aac")) {
             throw "O FFmpeg incluído não conseguiu gerar AAC-LC."
           }
