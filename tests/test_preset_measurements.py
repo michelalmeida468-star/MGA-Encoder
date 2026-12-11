@@ -90,7 +90,6 @@ def measure_preset(name, source):
         "frequency": band_response_db(source, output),
         "gain_reduction_db": reported_reduction,
         "faulted": processor.faulted,
-        "output": audio_metrics(output),
         "samples": output,
     }
 
