@@ -20,6 +20,28 @@ import numpy as np
 SR = 48000
 HDR = struct.Struct("<cI")
 
+AUDIO_QUEUE_MAXSIZE = 2
+
+
+def enqueue_audio_frame(audio_q, data):
+    """Mantém a fila limitada; ao saturar, devolve o bloco antigo para bypass imediato."""
+    try:
+        audio_q.put_nowait(data)
+        return None
+    except queue.Full:
+        pass
+    try:
+        displaced = audio_q.get_nowait()
+    except queue.Empty:
+        displaced = None
+    if displaced is None:
+        return data
+    try:
+        audio_q.put_nowait(data)
+    except queue.Full:
+        return data
+    return displaced
+
 
 def recv_exact(sock, n):
     buf = bytearray()
@@ -52,7 +74,7 @@ class _Host:
         self.entries, self.order = {}, []
         self.next_id = 1
         self.stop = threading.Event()
-        self.audio_q = queue.Queue()
+        self.audio_q = queue.Queue(maxsize=AUDIO_QUEUE_MAXSIZE)
         self.cmd_q = queue.Queue()
         self.windows = {}
         self.qt = None
@@ -76,7 +98,10 @@ class _Host:
             while not self.stop.is_set():
                 typ, data = read_frame(self.sock)
                 if typ == b"A":
-                    self.audio_q.put(data)
+                    # Sobrecarga: não acumula áudio antigo; devolve o bloco deslocado em bypass.
+                    bypass = enqueue_audio_frame(self.audio_q, data)
+                    if bypass is not None:
+                        self.send(b"A", bypass)
                 elif typ == b"C":
                     self.cmd_q.put(json.loads(data))
         except Exception:
