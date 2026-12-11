@@ -28,6 +28,8 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt psutil
       - name: Executar carga simultânea de 1, 2, 4 e 8 estações
+        env:
+          PYTHONPATH: .
         run: python tests/benchmark_vst_load.py --mode transport --duration 15 --output vst_load_results.json
       - name: Publicar relatório de desempenho
         if: always()
