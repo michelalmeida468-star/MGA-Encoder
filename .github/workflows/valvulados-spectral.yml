@@ -1,0 +1,38 @@
+name: Análise espectral dos presets valvulados
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "dsp.py"
+      - "tests/analyze_valvulados_spectral.py"
+      - ".github/workflows/valvulados-spectral.yml"
+      - "requirements.txt"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  spectral-analysis:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Instalar dependências DSP
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+      - name: Executar varredura espectral e dinâmica
+        run: python tests/analyze_valvulados_spectral.py
+      - name: Publicar relatório completo
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MGA-Valvulados-Analise-Espectral
+          path: valvulados_spectral_report/
+          if-no-files-found: error
