@@ -1,76 +1,211 @@
-"""PCM validation of all internal MGA DSP presets."""
-import json, math, unittest
+"""Bateria PCM contínua dos 24 presets internos do MGA Encoder.
+
+Gera três sinais estéreo determinísticos (música multibanda, voz sintética e
+variação dinâmica), processa em blocos de 10 ms e registra o PCM de entrada e
+saída de cada preset. O JSON é atualizado após cada preset para sobreviver a
+falhas/interrupções do job.
+"""
+import json
+import math
+import unittest
+from pathlib import Path
+
 import numpy as np
-from dsp import PRESETS, NEUTRO, Processor
 
-SR, BLOCK = 48000, 480
+from dsp import NEUTRO, PRESETS, Processor
 
-def signals():
-    rng=np.random.default_rng(20261211)
-    t=np.arange(SR*8,dtype=np.float64)/SR
-    music=(.15*np.sin(2*np.pi*55*t)+.12*np.sin(2*np.pi*110*t)+
-           .10*np.sin(2*np.pi*440*t)+.08*np.sin(2*np.pi*1000*t)+
-           .07*np.sin(2*np.pi*2800*t)+.04*np.sin(2*np.pi*6500*t)+
-           .012*rng.standard_normal(len(t)))
-    music*=.72+.22*np.sin(2*np.pi*.7*t)**2
-    tv=np.arange(SR*6,dtype=np.float64)/SR
-    f0=115+9*np.sin(2*np.pi*2.1*tv)
-    phase=2*np.pi*np.cumsum(f0)/SR
-    voice=sum((.20/h)*np.sin(h*phase) for h in range(1,24))
-    voice+=(.18*np.sin(2*np.pi*720*tv)+.12*np.sin(2*np.pi*1450*tv)+
-            .08*np.sin(2*np.pi*2850*tv)) 
-    syll=.25+.75*np.maximum(0,np.sin(2*np.pi*3.2*tv))**1.5
-    voice=voice*syll+.025*rng.standard_normal(len(tv))*(np.sin(2*np.pi*.8*tv)>.35)
-    td=np.arange(SR*8,dtype=np.float64)/SR
-    dyn=np.zeros_like(td)
-    for a,b,g in ((0,2,.035),(2,4,.35),(4,6,.09),(6,8,.55)):
-        m=(td>=a)&(td<b)
-        dyn[m]=g*(np.sin(2*np.pi*90*td[m])+.55*np.sin(2*np.pi*900*td[m])+
-                  .3*np.sin(2*np.pi*4200*td[m]))
-    def st(x):
-        x=np.clip(x,-.9,.9).astype(np.float32)
-        return np.column_stack((x,(.91*x+.025*np.roll(x,17)).astype(np.float32)))
-    return {"musica_multibanda":st(music),"voz_sintetica":st(voice),
-            "variacao_dinamica":st(dyn)}
+SR = 48000
+BLOCK = 480
+REPORT_PATH = Path("dsp_preset_audio_report.json")
 
-def db(x): return 20*math.log10(max(float(x),1e-12))
 
-def run(name, sources):
-    p=Processor(None,None); p.set_preset(name); report={}
-    for label,src in sources.items():
-        out=[]
-        for i in range(0,len(src)-BLOCK+1,BLOCK):
-            y=p.process(src[i:i+BLOCK],SR)
-            y=p.apply_limiter(p.apply_output_gain(y))
-            out.append(y.copy())
-        y=np.concatenate(out); x=src[:len(y)]
-        d=y.astype(np.float64)-x.astype(np.float64)
-        xr=x.astype(np.float64); yr=y.astype(np.float64)
-        report[label]={
-          "entrada_rms_dbfs":round(db(np.sqrt(np.mean(xr*xr))),3),
-          "saida_rms_dbfs":round(db(np.sqrt(np.mean(yr*yr))),3),
-          "diferenca_rms_db_relativa":round(db(np.sqrt(np.mean(d*d))/max(np.sqrt(np.mean(xr*xr)),1e-12)),3),
-          "correlacao":round(float(np.corrcoef(xr.ravel(),yr.ravel())[0,1]),6),
-          "amostras_alteradas_pct":round(100*np.count_nonzero(np.abs(d)>1e-7)/d.size,3)}
-    return report,p.faulted,p.last_error
+def _stereo(samples):
+    samples = np.clip(samples, -0.85, 0.85).astype(np.float32)
+    right = 0.91 * samples + 0.025 * np.roll(samples, 17)
+    return np.column_stack((samples, right.astype(np.float32))).astype(np.float32)
+
+
+def make_signals():
+    rng = np.random.default_rng(20261211)
+
+    t = np.arange(SR * 8, dtype=np.float64) / SR
+    music = (
+        0.15 * np.sin(2 * np.pi * 55 * t)
+        + 0.12 * np.sin(2 * np.pi * 110 * t)
+        + 0.10 * np.sin(2 * np.pi * 440 * t)
+        + 0.08 * np.sin(2 * np.pi * 1000 * t)
+        + 0.07 * np.sin(2 * np.pi * 2800 * t)
+        + 0.04 * np.sin(2 * np.pi * 6500 * t)
+        + 0.008 * rng.standard_normal(len(t))
+    )
+    music *= 0.72 + 0.22 * np.sin(2 * np.pi * 0.7 * t) ** 2
+
+    tv = np.arange(SR * 6, dtype=np.float64) / SR
+    f0 = 115 + 9 * np.sin(2 * np.pi * 2.1 * tv)
+    phase = 2 * np.pi * np.cumsum(f0) / SR
+    voice = sum((0.20 / h) * np.sin(h * phase) for h in range(1, 24))
+    voice += (
+        0.18 * np.sin(2 * np.pi * 720 * tv)
+        + 0.12 * np.sin(2 * np.pi * 1450 * tv)
+        + 0.08 * np.sin(2 * np.pi * 2850 * tv)
+    )
+    syllables = 0.25 + 0.75 * np.maximum(0, np.sin(2 * np.pi * 3.2 * tv)) ** 1.5
+    voice = voice * syllables + 0.018 * rng.standard_normal(len(tv)) * (
+        np.sin(2 * np.pi * 0.8 * tv) > 0.35
+    )
+
+    td = np.arange(SR * 8, dtype=np.float64) / SR
+    dynamic = np.zeros_like(td)
+    for start, end, level in ((0, 2, 0.025), (2, 4, 0.22), (4, 6, 0.06), (6, 8, 0.35)):
+        mask = (td >= start) & (td < end)
+        dynamic[mask] = level * (
+            np.sin(2 * np.pi * 90 * td[mask])
+            + 0.55 * np.sin(2 * np.pi * 900 * td[mask])
+            + 0.30 * np.sin(2 * np.pi * 4200 * td[mask])
+        )
+
+    return {
+        "musica_multibanda": _stereo(music),
+        "voz_sintetica": _stereo(voice),
+        "variacao_dinamica": _stereo(dynamic),
+    }
+
+
+def _db(value):
+    return 20.0 * math.log10(max(float(value), 1e-12))
+
+
+def _measure_signal(preset_name, source):
+    processor = Processor(None, None)
+    processor.set_preset(preset_name)
+    output_blocks = []
+    gr_peak = 0.0
+
+    for offset in range(0, len(source), BLOCK):
+        block = source[offset:offset + BLOCK]
+        if len(block) != BLOCK:
+            break
+        processed = processor.process(block, SR)
+        gr_peak = max(gr_peak, float(processor.last_gain_reduction_db))
+        output_blocks.append(processor.apply_output_stage(processed).copy())
+
+    if processor.faulted:
+        raise AssertionError(f"{preset_name}: {processor.last_error}")
+
+    output = np.concatenate(output_blocks, axis=0)
+    input_audio = source[:len(output)].astype(np.float64)
+    output_audio = output.astype(np.float64)
+    difference = output_audio - input_audio
+    input_rms = float(np.sqrt(np.mean(input_audio ** 2)))
+    output_rms = float(np.sqrt(np.mean(output_audio ** 2)))
+    difference_rms = float(np.sqrt(np.mean(difference ** 2)))
+    correlation = float(np.corrcoef(input_audio.ravel(), output_audio.ravel())[0, 1])
+
+    return {
+        "entrada": {
+            "rms_dbfs": round(_db(input_rms), 4),
+            "pico_dbfs": round(_db(np.max(np.abs(input_audio))), 4),
+        },
+        "saida": {
+            "rms_dbfs": round(_db(output_rms), 4),
+            "pico_dbfs": round(_db(np.max(np.abs(output_audio))), 4),
+        },
+        "diferenca": {
+            "rms_db_relativa": round(_db(difference_rms / max(input_rms, 1e-12)), 4),
+            "correlacao": round(correlation, 7),
+            "amostras_alteradas_pct": round(
+                100.0 * np.count_nonzero(np.abs(difference) > 1e-7) / difference.size, 4
+            ),
+        },
+        "reducao_de_ganho_maxima_db": round(gr_peak, 4),
+        "amostras_finitas": bool(np.isfinite(output_audio).all()),
+        "frames_processados": int(len(output)),
+    }
+
+
+def _write_report(report):
+    REPORT_PATH.write_text(
+        json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+
 
 class AllPresetPCMTests(unittest.TestCase):
-    def test_all_23_presets_on_audio_pcm(self):
-        self.assertEqual(len(PRESETS),23,"A contagem de presets mudou; revisar cobertura.")
-        src=signals(); result={"sample_rate_hz":SR,"block_frames":BLOCK,"presets":{}}
-        for name in PRESETS:
-            with self.subTest(preset=name):
-                metrics,fault,error=run(name,src)
-                result["presets"][name]={"status":"DSP_FAULT" if fault else "OK",
-                                         "error":error,"signals":metrics}
-                self.assertFalse(fault,f"{name}: {error}")
-                deltas=[v["diferenca_rms_db_relativa"] for v in metrics.values()]
-                if name==NEUTRO:
-                    self.assertLess(max(deltas),-70.0,"Neutro modificou excessivamente o PCM.")
-                else:
-                    self.assertGreater(max(deltas),-60.0,f"{name} não alterou o PCM de forma mensurável.")
-        with open("dsp_preset_audio_report.json","w",encoding="utf-8") as f:
-            json.dump(result,f,ensure_ascii=False,indent=2)
-        print(json.dumps(result,ensure_ascii=False,indent=2))
+    def test_all_24_presets_on_three_pcm_signals(self):
+        self.assertEqual(len(PRESETS), 24, f"Esperadas 24 entradas, encontradas {len(PRESETS)}")
+        self.assertIn(NEUTRO, PRESETS)
 
-if __name__=="__main__": unittest.main(verbosity=2)
+        sources = make_signals()
+        report = {
+            "projeto": "MGA Encoder 4.0",
+            "tipo": "teste PCM sintético determinístico; não é gravação real",
+            "sample_rate_hz": SR,
+            "canais": 2,
+            "block_frames": BLOCK,
+            "block_duration_ms": 10,
+            "catalogo": {"total": len(PRESETS), "neutro": NEUTRO, "perfis_ativos": len(PRESETS) - 1},
+            "sinais": {
+                name: {"frames": int(len(audio)), "duracao_segundos": round(len(audio) / SR, 3)}
+                for name, audio in sources.items()
+            },
+            "criterio": {
+                "neutro": "diferenca RMS relativa abaixo de -70 dB nos tres sinais",
+                "perfil_ativo": "diferenca RMS relativa acima de -60 dB em pelo menos um sinal",
+                "integridade": "sem falha DSP e todas as amostras finitas",
+            },
+            "presets": {},
+            "resumo": {"concluidos": 0, "alteram_audio": [], "nao_detectados": [], "falhas": []},
+        }
+        _write_report(report)
+
+        for preset_name in PRESETS:
+            preset_result = {"status": "PROCESSANDO", "sinais": {}}
+            report["presets"][preset_name] = preset_result
+            _write_report(report)
+
+            try:
+                for signal_name, source in sources.items():
+                    preset_result["sinais"][signal_name] = _measure_signal(preset_name, source)
+
+                deltas = [
+                    values["diferenca"]["rms_db_relativa"]
+                    for values in preset_result["sinais"].values()
+                ]
+                finite = all(
+                    values["amostras_finitas"]
+                    for values in preset_result["sinais"].values()
+                )
+                if not finite:
+                    raise AssertionError(f"{preset_name}: saída contém NaN ou infinito")
+
+                if preset_name == NEUTRO:
+                    self.assertLess(
+                        max(deltas), -70.0,
+                        f"{preset_name}: saída neutra excedeu a diferença esperada: {deltas}",
+                    )
+                    preset_result["status"] = "NEUTRO_CONFIRMADO"
+                else:
+                    self.assertGreater(
+                        max(deltas), -60.0,
+                        f"{preset_name}: nenhuma alteração PCM mensurável: {deltas}",
+                    )
+                    preset_result["status"] = "ALTERA_AUDIO"
+                    report["resumo"]["alteram_audio"].append(preset_name)
+
+                report["resumo"]["concluidos"] += 1
+            except Exception as exc:
+                preset_result["status"] = "FALHA"
+                preset_result["erro"] = str(exc)
+                report["resumo"]["falhas"].append(preset_name)
+                _write_report(report)
+                raise
+            finally:
+                _write_report(report)
+
+        self.assertEqual(report["resumo"]["concluidos"], 24)
+        self.assertEqual(len(report["resumo"]["alteram_audio"]), 23)
+        self.assertEqual(report["resumo"]["falhas"], [])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
