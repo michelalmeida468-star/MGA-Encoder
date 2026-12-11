@@ -89,44 +89,18 @@ jobs:
           $zipPath = ".\ffmpeg.zip"
           $downloaded = $false
 
-          # Fonte principal: Gyan.dev
-          try {
-            Write-Host "Tentando baixar o FFmpeg pela fonte principal (Gyan.dev)..."
-            Download-And-Validate `
-              -Url "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" `
-              -Output $zipPath
-            $downloaded = $true
+          # Build ESSENTIALS oficial espelhado no GitHub. O build FULL anterior
+          # incluía dezenas de bibliotecas não usadas pelo MGA e gerava ffmpeg.exe de 160 MB.
+          # Essentials mantém os codecs usados pelo produto: AAC-LC nativo, MP3, Vorbis e Opus.
+          $ffmpegUrl = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip"
+          $expectedSha256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+          Download-And-Validate -Url $ffmpegUrl -Output $zipPath
+
+          $actualSha256 = (Get-FileHash $zipPath -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actualSha256 -ne $expectedSha256) {
+            throw "SHA-256 do pacote FFmpeg Essentials não confere: $actualSha256"
           }
-          catch {
-            Write-Warning "Gyan.dev não respondeu corretamente. Será usada a fonte alternativa."
-          }
-
-          # Fonte alternativa: builds estáticos para Windows publicados no GitHub.
-          if (-not $downloaded) {
-            Write-Host "Consultando a versão estável disponível no repositório FFmpeg-Builds..."
-
-            $headers = @{
-              "Accept" = "application/vnd.github+json"
-              "User-Agent" = "MGAEncoder-GitHubActions"
-              "X-GitHub-Api-Version" = "2022-11-28"
-              "Authorization" = "Bearer $env:GITHUB_TOKEN"
-            }
-
-            $release = Invoke-RestMethod `
-              -Uri "https://api.github.com/repos/FFmpeg-Builds/FFmpeg-Builds/releases/tags/latest" `
-              -Headers $headers -TimeoutSec 60
-
-            $asset = $release.assets |
-              Where-Object { $_.name -match '^ffmpeg-n\d+\.\d+-latest-win64-gpl-\d+\.\d+\.zip$' } |
-              Select-Object -First 1
-
-            if (-not $asset) {
-              throw "A fonte alternativa não publicou o ZIP estável esperado para Windows x64."
-            }
-
-            Write-Host "Pacote alternativo selecionado: $($asset.name)"
-            Download-And-Validate -Url $asset.browser_download_url -Output $zipPath
-          }
+          Write-Host "FFmpeg Essentials 9.1 validado por SHA-256."
 
           # Extrai o executável para a pasta raiz do projeto.
           if (Test-Path ".\ffmpeg_tmp") {
@@ -152,17 +126,29 @@ jobs:
           }
           Write-Host "FFmpeg pronto para a compilação do MGA Encoder."
 
-      - name: Validar codificação AAC-LC incluída
+      - name: Validar todos os codecs de transmissão
         shell: pwsh
         run: |
-          & ".\ffmpeg.exe" -hide_banner -loglevel error -f lavfi -i "sine=frequency=1000:sample_rate=44100" -t 2 -c:a aac -b:a 128k -f adts -y ".\aac_lc_test.aac"
-          if ($LASTEXITCODE -ne 0 -or -not (Test-Path ".\aac_lc_test.aac")) {
-            throw "O FFmpeg incluído não conseguiu gerar AAC-LC."
+          $checks = @(
+            @{ Name = "AAC-LC"; Args = @("-c:a", "aac", "-b:a", "128k", "-f", "adts"); File = "codec_test.aac" },
+            @{ Name = "MP3"; Args = @("-c:a", "libmp3lame", "-b:a", "128k", "-f", "mp3"); File = "codec_test.mp3" },
+            @{ Name = "Vorbis"; Args = @("-c:a", "libvorbis", "-b:a", "128k", "-f", "ogg"); File = "codec_test.ogg" },
+            @{ Name = "Opus"; Args = @("-c:a", "libopus", "-b:a", "128k", "-application", "audio", "-f", "ogg"); File = "codec_test_opus.ogg" }
+          )
+          foreach ($check in $checks) {
+            $codecArgs = $check.Args
+            $output = ".\\$($check.File)"
+            & ".\\ffmpeg.exe" -hide_banner -loglevel error -f lavfi -i "sine=frequency=1000:sample_rate=44100" -t 2 @codecArgs -y $output
+            if ($LASTEXITCODE -ne 0 -or -not (Test-Path $output)) {
+              throw "Falha no codec $($check.Name). O build Essentials não pode ser publicado."
+            }
+            if ((Get-Item $output).Length -lt 1000) {
+              throw "O teste do codec $($check.Name) gerou um arquivo inválido."
+            }
+            Remove-Item $output -Force
+            Write-Host "Codec $($check.Name): OK"
           }
-          $size = (Get-Item ".\aac_lc_test.aac").Length
-          if ($size -lt 1000) { throw "O teste AAC-LC gerou um arquivo inválido." }
-          Remove-Item ".\aac_lc_test.aac" -Force
-          Write-Host "AAC-LC validado. HE-AAC depende de ffmpeg-aacplus.exe fornecido separadamente."
+          Write-Host "AAC-LC, MP3, Vorbis e Opus validados. HE-AAC não faz parte das opções do MGA Encoder."
 
       - name: Instalar captura da saída (opcional)
         continue-on-error: true
@@ -186,8 +172,11 @@ jobs:
       - name: Relatório de tamanho dos arquivos instalados
         shell: pwsh
         run: |
-          Write-Host "Maiores arquivos da pasta instalada (MB):"
-          Get-ChildItem "dist\MGAEncoder" -File -Recurse |
+          $files = Get-ChildItem "dist\\MGAEncoder" -File -Recurse
+          $total = ($files | Measure-Object -Property Length -Sum).Sum
+          Write-Host ("TAMANHO TOTAL DA PASTA INSTALADA: {0:N2} MB" -f ($total / 1MB))
+          Write-Host "25 maiores arquivos da pasta instalada (MB):"
+          $files |
             Sort-Object Length -Descending |
             Select-Object -First 25 @{Name="MB";Expression={[math]::Round($_.Length / 1MB, 2)}}, FullName |
             Format-Table -AutoSize
