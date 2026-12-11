@@ -21,6 +21,7 @@ from dsp import PRESETS, NEUTRO, Processor
 
 SR = 48000
 BLOCK = 480
+LOOKAHEAD_FRAMES = round(SR * 0.005)
 
 
 def read_wav(path):
@@ -106,8 +107,9 @@ def process_recording(preset_name, source):
         raise RuntimeError(f"Falha DSP em {preset_name}: {processor.last_error}")
 
     output = np.concatenate(chunks, axis=0)
-    dry = source[:len(output)].astype(np.float64)
-    wet = output.astype(np.float64)
+    aligned_frames = len(output) - LOOKAHEAD_FRAMES
+    dry = source[:aligned_frames].astype(np.float64)
+    wet = output[LOOKAHEAD_FRAMES:].astype(np.float64)
     delta = wet - dry
     dry_rms = float(np.sqrt(np.mean(dry ** 2)))
     wet_rms = float(np.sqrt(np.mean(wet ** 2)))
@@ -127,7 +129,9 @@ def process_recording(preset_name, source):
         ),
         "reducao_de_ganho_maxima_db": round(max_gr, 4),
         "amostras_finitas": bool(np.isfinite(wet).all()),
-        "frames_processados": len(output),
+        "frames_comparados_alinhados": aligned_frames,
+        "latencia_compensada_frames": LOOKAHEAD_FRAMES,
+        "latencia_compensada_ms": 5.0,
     }
 
 
