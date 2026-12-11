@@ -191,8 +191,8 @@ def _make_preset_test(index, preset_name):
 class PresetMeasurementTests(unittest.TestCase):
     """Um caso de teste independente para cada preset cadastrado."""
 
-    def test_catalog_contains_exactly_23_presets(self):
-        self.assertEqual(len(PRESETS), 23, f"Catálogo atual: {len(PRESETS)} presets")
+    def test_catalog_contains_exactly_24_presets(self):
+        self.assertEqual(len(PRESETS), 24, f"Catálogo atual: {len(PRESETS)} presets")
         self.assertIn(NEUTRO, PRESETS)
 
 
