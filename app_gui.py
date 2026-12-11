@@ -530,6 +530,7 @@ class DestDialog(QDialog):
 
     def _station_vst_toggled(self, item):
         self.station_vst_chain.set_enabled(self.station_vst_list.row(item), item.checkState() == Qt.Checked)
+        self._station_vst_update_bypass_button()
 
     def _station_vst_remove(self):
         row = self.station_vst_list.currentRow()
