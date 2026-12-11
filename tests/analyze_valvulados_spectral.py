@@ -110,6 +110,7 @@ def run_sweep():
 
 def run_multitone():
     rows = []
+    dynamic_levels_dbfs_rms = (-30.0, -20.0, -13.0)
     duration = 5.0
     n = int(duration * SR)
     t = np.arange(n, dtype=np.float64) / SR
@@ -121,11 +122,11 @@ def run_multitone():
     envelope[int(2.0*SR):int(2.35*SR)] = 1.8
     envelope[int(3.0*SR):int(3.5*SR)] = 0.4
     signal = base * envelope
-    signal /= max(np.max(np.abs(signal)), 1e-12)
+    signal /= max(float(np.sqrt(np.mean(signal * signal))), 1e-12)
     for preset in PRESETS_TO_TEST:
-        for level in LEVELS_DBFS:
-            peak_in = 10.0 ** (level / 20.0)
-            x = (signal * peak_in).astype(np.float32)
+        for level in dynamic_levels_dbfs_rms:
+            rms_in_target = 10.0 ** (level / 20.0)
+            x = (signal * rms_in_target).astype(np.float32)
             stereo = np.column_stack((x, x))
             processor = make_processor(preset)
             y_stereo = np.empty_like(stereo)
@@ -149,7 +150,8 @@ def run_multitone():
                 last_block = min(int(math.ceil(stop / BLOCK)), len(gr_blocks))
                 gr_window = gr_blocks[first_block:last_block]
                 rows.append({
-                    "preset": preset, "input_level_dbfs_peak": level,
+                    "preset": preset, "input_level_dbfs_rms": level,
+                    "input_peak_dbfs": db(float(np.max(np.abs(x)))),
                     "window_start_s": start / SR,
                     "input_rms_dbfs": db(rms_in), "output_rms_dbfs": db(rms_out),
                     "output_peak_dbfs": db(peak_out),
@@ -213,6 +215,8 @@ def main():
         "input_levels_dbfs_peak": list(LEVELS_DBFS),
         "sweep_measurements": len(sweep),
         "dynamic_windows": len(dynamic),
+        "dynamic_input_levels_dbfs_rms": [-30.0, -20.0, -13.0],
+        "dynamic_method": "Multitone com envelope de atenuação e bursts; sinal normalizado por RMS para os níveis -30, -20 e -13 dBFS RMS; redução de ganho capturada bloco a bloco e agregada em janelas de 500 ms.",
         "summary": summary,
         "limitations": [
             "A resposta inclui os efeitos dinâmicos dependentes do nível e do estado do AGC; não é uma medição de filtro linear isolado.",
