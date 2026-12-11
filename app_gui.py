@@ -429,6 +429,10 @@ class DestDialog(QDialog):
         self._run_station_vst_job(load_all, "carregando plugins salvos")
 
     def _station_vst_job_finished(self, result, error):
+        # Um trabalho pode terminar depois que o usuário fechou o diálogo.
+        # Não tocar em widgets de uma janela que já está sendo destruída.
+        if self._dialog_closing:
+            return
         self._station_vst_busy = False
         for button in (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor):
             button.setEnabled(True)
@@ -436,6 +440,10 @@ class DestDialog(QDialog):
         self._station_vst_refresh()
         if error is not None:
             QMessageBox.warning(self, "Plugins da estação", str(error))
+        elif isinstance(result, dict) and "plugin_scan" in result:
+            found, info = result["plugin_scan"]
+            self._station_vst_choose_found(found, info, result.get("title", "Plugins encontrados"),
+                                           result.get("only_vst3", False))
         elif isinstance(result, list) and result:
             QMessageBox.warning(self, "Plugins da estação", "Alguns plugins não puderam ser carregados: " + " | ".join(result))
 
@@ -464,13 +472,17 @@ class DestDialog(QDialog):
         if folder.lower().endswith(".vst3"):
             self._station_vst_add_paths([folder])
             return
-        found, info = vstchain.scan_folder(folder)
-        self._station_vst_choose_found(found, info, "Plugins encontrados na pasta")
+        # A varredura recursiva pode levar vários segundos; nunca executá-la
+        # na thread gráfica, para a janela não ficar branca ou sem responder.
+        self._run_station_vst_job(
+            lambda: {"plugin_scan": vstchain.scan_folder(folder), "title": "Plugins encontrados na pasta"},
+            "procurando plugins na pasta")
 
     def _station_vst_scan_installed(self):
-        extra = getattr(self.parent(), "cfg", {}).get("plugin_folders", []) if self.parent() else []
-        found, info = vstchain.scan_installed(extra)
-        self._station_vst_choose_found(found, info, "Plugins instalados")
+        extra = list(getattr(self.parent(), "cfg", {}).get("plugin_folders", []) if self.parent() else [])
+        self._run_station_vst_job(
+            lambda: {"plugin_scan": vstchain.scan_installed(extra), "title": "Plugins instalados"},
+            "buscando plugins instalados")
 
     def _station_vst_choose_found(self, found, info, title, only_vst3=False):
         found = [(path, kind) for path, kind in found if not only_vst3 or kind == "VST3"]

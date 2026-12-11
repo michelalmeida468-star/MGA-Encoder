@@ -1,0 +1,60 @@
+import unittest
+
+from engine import Destination
+from vstchain import VstChain
+
+
+class _Processor:
+    def __init__(self, active=False):
+        self._active = active
+
+    def active(self):
+        return self._active
+
+
+def _chain(kind, enabled=True, loaded=True, error=None):
+    chain = VstChain()
+    chain.master = True
+    chain._alive = True
+    chain._bypass_until = 0.0
+    chain.items = [{
+        "kind": kind,
+        "enabled": enabled,
+        "hid": 7 if loaded else None,
+        "error": error,
+    }]
+    return chain
+
+
+class StationProcessingStatusTests(unittest.TestCase):
+    def _destination(self, processor_active=False, vst=None):
+        destination = Destination.__new__(Destination)
+        destination.station_processor = _Processor(processor_active)
+        destination.station_vst = vst
+        return destination
+
+    def test_vst2_enabled_and_loaded_is_active(self):
+        chain = _chain("VST2")
+        self.assertTrue(self._destination(vst=chain).processing_active())
+
+    def test_vst3_enabled_and_loaded_is_active(self):
+        chain = _chain("VST3")
+        self.assertTrue(self._destination(vst=chain).processing_active())
+
+    def test_disabled_unloaded_or_faulted_plugin_is_inactive(self):
+        for chain in (
+            _chain("VST2", enabled=False),
+            _chain("VST3", loaded=False),
+            _chain("VST2", error="plugin fault"),
+        ):
+            with self.subTest(chain=chain.items[0]):
+                self.assertFalse(self._destination(vst=chain).processing_active())
+
+    def test_internal_dsp_and_vst_are_combined(self):
+        self.assertTrue(self._destination(processor_active=True).processing_active())
+        self.assertTrue(self._destination(processor_active=True, vst=_chain("VST3")).processing_active())
+        self.assertFalse(self._destination().processing_active())
+
+
+if __name__ == "__main__":
+    unittest.main()
