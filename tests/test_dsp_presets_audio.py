@@ -16,6 +16,7 @@ from dsp import NEUTRO, PRESETS, Processor
 
 SR = 48000
 BLOCK = 480
+LOOKAHEAD_FRAMES = round(SR * 0.005)  # 5 ms do limitador lookahead.
 REPORT_PATH = Path("dsp_preset_audio_report.json")
 
 
@@ -93,8 +94,9 @@ def _measure_signal(preset_name, source):
         raise AssertionError(f"{preset_name}: {processor.last_error}")
 
     output = np.concatenate(output_blocks, axis=0)
-    input_audio = source[:len(output)].astype(np.float64)
-    output_audio = output.astype(np.float64)
+    aligned_frames = len(output) - LOOKAHEAD_FRAMES
+    input_audio = source[:aligned_frames].astype(np.float64)
+    output_audio = output[LOOKAHEAD_FRAMES:].astype(np.float64)
     difference = output_audio - input_audio
     input_rms = float(np.sqrt(np.mean(input_audio ** 2)))
     output_rms = float(np.sqrt(np.mean(output_audio ** 2)))
@@ -119,7 +121,9 @@ def _measure_signal(preset_name, source):
         },
         "reducao_de_ganho_maxima_db": round(gr_peak, 4),
         "amostras_finitas": bool(np.isfinite(output_audio).all()),
-        "frames_processados": int(len(output)),
+        "frames_comparados_alinhados": int(aligned_frames),
+        "latencia_compensada_frames": LOOKAHEAD_FRAMES,
+        "latencia_compensada_ms": 5.0,
     }
 
 
