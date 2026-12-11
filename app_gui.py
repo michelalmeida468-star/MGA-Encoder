@@ -610,7 +610,7 @@ class DestDialog(QDialog):
         if aacplus_available is None:
             f.addRow(self._aac_probe_note)
         elif not aacplus_available:
-            aac_note = QLabel("HE-AAC e HE-AAC v2 ficam disponíveis ao instalar uma compilação 64-bit do FFmpeg com libfdk_aac, como ffmpeg-aacplus.exe ao lado do programa. AAC-LC usa o FFmpeg padrão.")
+            aac_note = QLabel("AAC-LC funciona com o codificador incluído. HE-AAC e HE-AAC v2 exigem um FFmpeg 64-bit separado com libfdk_aac, fornecido pelo usuário como ffmpeg-aacplus.exe ao lado do MGA Encoder. Essa compilação não é distribuída junto com o programa por restrições de licença.")
             aac_note.setObjectName("hint")
             aac_note.setWordWrap(True)
             f.addRow(aac_note)
@@ -3033,13 +3033,15 @@ class MainWindow(QMainWindow):
                     visual["metrics"].setText(f"{elapsed//3600:02d}h {elapsed%3600//60:02d}m {elapsed%60:02d}s  ·  Enviados: {sent:.2f} MB  ·  Erros/tentativas: {errors}  ·  Reconexões: {reconnects}  ·  Ouvintes: {listeners} ({peak_listeners} pico)")
                     now_title = self.engine.station_now_playing.get(c["id"]) or self.engine.now_playing or c.get("station_title") or "Sem metadados"
                     visual["program"].setText(f"Programa  ·  {now_title}  ·  Fonte: {self._station_source_text(c)}")
-                    visual["processing"].setText("● Processamento ativo" if active_processing else "○ Processamento inativo")
+                    gr = float(getattr(d, "last_gain_reduction_db", 0.0) or 0.0) if d else 0.0
+                    visual["processing"].setText(("● Processamento ativo" if active_processing else "○ Processamento inativo") + (f" · redução {gr:.1f} dB" if active_processing else ""))
         if hasattr(self, "lb_dsp_activity"):
             if self.chk_dsp_bypass.isChecked():
                 self.lb_dsp_activity.setText("Processamento desviado — limitador de segurança mantido")
             else:
-                gr = float(getattr(self.engine.proc, "last_gain_reduction_db", 0.0) or 0.0)
-                self.lb_dsp_activity.setText(f"Processamento ligado · redução de ganho: {gr:.1f} dB")
+                reductions = [float(getattr(item, "last_gain_reduction_db", 0.0) or 0.0) for item in self.engine.dests.values()]
+                gr = max(reductions, default=float(getattr(self.engine.proc, "last_gain_reduction_db", 0.0) or 0.0))
+                self.lb_dsp_activity.setText(f"Processamento ligado · maior redução nas estações: {gr:.1f} dB")
         self._tbl_loading = False
 
     def _start_station_previews(self):
