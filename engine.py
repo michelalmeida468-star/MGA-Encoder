@@ -1469,6 +1469,7 @@ class Engine:
         elif not d.running:
             d.cfg = dict(cfg)
             d._configure_station_dsp(d.cfg)
+            d._configure_station_vst(d.cfg)
         d.start()
         return d
 
