@@ -401,7 +401,7 @@ class Destination:
         self._configure_station_vst(self.cfg)
 
     def _configure_station_vst(self, cfg):
-        """Carrega a cadeia de plugins exclusiva desta estação."""
+        """Carrega a cadeia VST exclusiva e troca sem interromper a cadeia anterior."""
         import vstchain
         wanted = cfg.get("station_vst_plugins", []) or []
         current = self.station_vst.to_config() if self.station_vst is not None else []
@@ -409,21 +409,24 @@ class Destination:
             return [(x.get("path"), bool(x.get("enabled", True)), x.get("state")) for x in entries]
         if self.station_vst is not None and signature(current) == signature(wanted):
             return
-        old_chain, self.station_vst = self.station_vst, None
-        if old_chain is not None:
-            old_chain.close()
+        old_chain = self.station_vst
         if not wanted:
+            self.station_vst = None
+            if old_chain is not None:
+                old_chain.close()
             return
-        chain = vstchain.VstChain()
-        chain.log = self.log
-        self.station_vst = chain
+        candidate = vstchain.VstChain()
+        candidate.log = self.log
         errors = []
         for entry in wanted:
             try:
-                chain.add(entry["path"], bool(entry.get("enabled", True)), entry.get("state"))
+                candidate.add(entry["path"], bool(entry.get("enabled", True)), entry.get("state"))
             except Exception as exc:
-                chain.add_failed(entry, str(exc))
+                candidate.add_failed(entry, str(exc))
                 errors.append("{}: {}".format(entry.get("path", "plugin"), exc))
+        self.station_vst = candidate
+        if old_chain is not None:
+            old_chain.close()
         if errors:
             self.log("Falha ao carregar plugin(s) desta estação: " + " | ".join(errors))
 
