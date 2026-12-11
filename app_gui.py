@@ -3407,8 +3407,24 @@ class MainWindow(QMainWindow):
         target_id = original.get("id")
         d = self.engine.dests.get(target_id)
         running = bool(d and d.running)
-        dlg = DestDialog(original, running=running, parent=self, engine=self.engine,
-                         on_gain_changed=self._station_gain_changed, on_source_preview=self._preview_station_source)
+        # Mostra uma tela de carregamento antes de construir os seis painéis
+        # da estação. Assim, qualquer custo de montagem não aparece como janela
+        # branca sem resposta.
+        loading = QDialog(self)
+        loading.setWindowTitle("MGA Encoder 4.0")
+        loading.setWindowModality(Qt.ApplicationModal)
+        loading.setFixedSize(360, 104)
+        loading_layout = QVBoxLayout(loading)
+        loading_label = QLabel("Preparando as configurações da estação…")
+        loading_label.setAlignment(Qt.AlignCenter)
+        loading_layout.addWidget(loading_label)
+        loading.show()
+        QApplication.processEvents()
+        try:
+            dlg = DestDialog(original, running=running, parent=self, engine=self.engine,
+                             on_gain_changed=self._station_gain_changed, on_source_preview=self._preview_station_source)
+        finally:
+            loading.close()
         if tab_index is not None:
             tabs = dlg.findChild(QTabWidget)
             if tabs is not None:
