@@ -1,3 +1,4 @@
+import threading
 import unittest
 
 from engine import Destination
@@ -31,6 +32,7 @@ class StationProcessingStatusTests(unittest.TestCase):
         destination = Destination.__new__(Destination)
         destination.station_processor = _Processor(processor_active)
         destination.station_vst = vst
+        destination._station_vst_lock = threading.RLock()
         return destination
 
     def test_vst2_enabled_and_loaded_is_active(self):
