@@ -40,6 +40,12 @@ class VstChain:
         self._replies = {}
         self._rid = 0
         self._audio_q = queue.Queue(maxsize=8)
+        self._audio_pending = {}
+        self._audio_pending_lock = threading.Lock()
+        self.processed_blocks = 0
+        self.process_timeouts = 0
+        self.last_process_ok = False
+        self.last_process_error = None
         self._seq = 0
         self._timeouts = 0
         self._bypass_until = 0.0
@@ -126,14 +132,11 @@ class VstChain:
                 typ, data = read_frame(conn)
                 if typ == b"A":
                     seq = struct.unpack_from("<I", data)[0]
-                    try:
-                        self._audio_q.put_nowait((seq, data[4:]))
-                    except queue.Full:
-                        try:
-                            self._audio_q.get_nowait()
-                            self._audio_q.put_nowait((seq, data[4:]))
-                        except Exception:
-                            pass
+                    with self._audio_pending_lock:
+                        slot = self._audio_pending.get(seq)
+                    if slot is not None:
+                        slot[1] = data[4:]
+                        slot[0].set()
                 elif typ == b"R":
                     msg = json.loads(data)
                     slot = self._replies.get(msg.get("rid"))
@@ -261,35 +264,48 @@ class VstChain:
                 and any(it["enabled"] and it.get("hid") and not it["error"] for it in self.items))
 
     def process(self, blk, sr=None):
-        """blk: (frames, 2) float32 -> (frames, 2) float32. Se o auxiliar atrasar, devolve o bloco sem processar."""
-        if not self._alive:
+        """Processa o bloco e aguarda somente a resposta correspondente."""
+        if not self.active():
+            self.last_process_ok = False
             return blk
         self._seq = (self._seq + 1) & 0xFFFFFFFF
         seq = self._seq
+        slot = [threading.Event(), None]
+        with self._audio_pending_lock:
+            self._audio_pending[seq] = slot
         try:
             self._send(b"A", struct.pack("<I", seq) + np.ascontiguousarray(blk, dtype="<f4").tobytes())
-        except OSError:
+        except OSError as exc:
+            with self._audio_pending_lock:
+                self._audio_pending.pop(seq, None)
             self._alive = False
+            self.last_process_ok = False
+            self.last_process_error = str(exc)
             return blk
-        deadline = time.time() + PROCESS_TIMEOUT
-        while True:
-            left = deadline - time.time()
-            if left <= 0:
+        try:
+            if not slot[0].wait(PROCESS_TIMEOUT) or slot[1] is None:
                 self._timeouts += 1
+                self.process_timeouts += 1
+                self.last_process_ok = False
+                self.last_process_error = "O processo auxiliar não respondeu dentro do prazo."
                 if self._timeouts >= 5:
                     self._bypass_until = time.time() + 3.0
                     self._timeouts = 0
-                    self.log("Os plugins estão lentos demais: o áudio segue sem eles por alguns segundos.")
+                    self.log("Os plugins estão demorando a responder; áudio em desvio de segurança por 3 segundos.")
                 return blk
-            try:
-                rseq, data = self._audio_q.get(timeout=left)
-            except queue.Empty:
-                continue
-            if rseq == seq:
-                break
-        self._timeouts = 0
-        out = np.frombuffer(data, dtype="<f4").reshape(-1, 2)
-        return out.astype(np.float32) if out.shape == blk.shape else blk
+            self._timeouts = 0
+            out = np.frombuffer(slot[1], dtype="<f4").reshape(-1, 2)
+            if out.shape != blk.shape or not np.isfinite(out).all():
+                self.last_process_ok = False
+                self.last_process_error = "O plugin devolveu um bloco inválido."
+                return blk
+            self.processed_blocks += 1
+            self.last_process_ok = True
+            self.last_process_error = None
+            return out.astype(np.float32, copy=False)
+        finally:
+            with self._audio_pending_lock:
+                self._audio_pending.pop(seq, None)
 
     # ---------------------------------------------------------------- janela e estado
     def show_editor(self, i):
@@ -316,8 +332,9 @@ class VstChain:
         except Exception:
             pass
 
-    def to_config(self):
-        self.refresh_states()
+    def to_config(self, refresh=True):
+        if refresh:
+            self.refresh_states()
         return [{"path": it["path"], "enabled": it["enabled"], "state": it.get("state")} for it in self.items]
 
     # ---------------------------------------------------------------- vigilância (chamada pela interface)
