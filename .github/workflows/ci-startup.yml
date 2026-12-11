@@ -23,9 +23,14 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
+          pip install psutil
       - name: Validar construção da janela principal e abertura de Opções
         env:
           QT_QPA_PLATFORM: offscreen
         run: python tests/smoke_startup.py
       - name: Testar processamento valvulado e servidores
         run: python -m unittest discover -s tests -p "test_*.py" -v
+      - name: Teste de carga VST com 1, 2, 4 e 8 estações
+        env:
+          MGA_VST_LOAD_SECONDS: "1.5"
+        run: python -m unittest tests.test_vst_load -v
