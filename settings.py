@@ -60,6 +60,7 @@ DEST_DEFAULTS = {
     "output_gain_db": 0.0,          # fader exclusivo desta transmissão, depois do processamento
     "station_dsp_enabled": True,
     "station_dsp_preset": "MGA | Equilíbrio",
+    "station_vst_plugins": [],
     "station_meta_mode": "manual",
     "station_meta_manual": "",
     "station_meta_file": "",
