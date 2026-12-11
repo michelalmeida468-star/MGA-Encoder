@@ -8,9 +8,21 @@ from vstchain import VstChain
 class _Processor:
     def __init__(self, active=False):
         self._active = active
+        self.bypass_values = []
+        self.presets = []
+        self.output_gains = []
 
     def active(self):
         return self._active
+
+    def set_preset(self, name):
+        self.presets.append(name)
+
+    def set_bypass(self, enabled):
+        self.bypass_values.append(bool(enabled))
+
+    def set_output_gain_db(self, value):
+        self.output_gains.append(float(value))
 
 
 def _chain(kind, enabled=True, loaded=True, error=None):
@@ -74,6 +86,16 @@ class StationProcessingStatusTests(unittest.TestCase):
                 self.assertTrue(destination.station_vst.items[0]["enabled"])
                 destination.set_processing_bypass(False)
                 self.assertTrue(destination.processing_active())
+
+    def test_station_dsp_does_not_inherit_global_processor_bypass(self):
+        destination = Destination.__new__(Destination)
+        destination.station_processor = _Processor()
+        destination.eng = type("EngineStub", (), {"proc": type("GlobalProcessor", (), {"bypass": True})()})()
+        destination.cfg = {"station_dsp_enabled": True, "station_dsp_preset": "MGA | Presença", "output_gain_db": 0.0}
+        destination.log = lambda message: None
+        destination._configure_station_dsp(destination.cfg)
+        self.assertEqual(destination.station_processor.presets, ["MGA | Presença"])
+        self.assertEqual(destination.station_processor.bypass_values, [False])
 
     def test_internal_dsp_and_vst_are_combined(self):
         self.assertTrue(self._destination(processor_active=True).processing_active())
