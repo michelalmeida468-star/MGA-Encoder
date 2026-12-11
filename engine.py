@@ -380,6 +380,8 @@ class Destination:
         # Cadeia DSP exclusiva desta estação: preset, estado dinâmico, ganho e limiter próprios.
         self.station_processor = Processor(None, None)
         self.station_vst = None  # cadeia VST2/VST3 exclusiva desta estação
+        # BYPASS geral da estação: desvia DSP interno e VST sem alterar presets/ajustes.
+        self.processing_bypass = bool(cfg.get("processing_bypass", False))
         # Medição própria desta transmissão: entrada pré-DSP e saída pós-DSP/ganho/limitador.
         self.input_level_dbfs = [-90.0, -90.0]
         self.level_dbfs = [-90.0, -90.0]
@@ -445,8 +447,14 @@ class Destination:
         self.station_processor.set_bypass(bool(self.eng.proc.bypass))
         self.station_processor.set_output_gain_db(float(cfg.get("output_gain_db", 0.0) or 0.0))
 
+    def set_processing_bypass(self, enabled):
+        """Desvia toda a cadeia de processamento da estação; mantém ganho de saída e limiter de segurança."""
+        self.processing_bypass = bool(enabled)
+
     def processing_active(self):
         """Estado combinado do processamento interno e dos plugins desta estação."""
+        if self.processing_bypass:
+            return False
         return bool(self.station_processor.active() or (self.station_vst is not None and self.station_vst.active()))
 
     def process_station_audio(self, block, already_processed=False):
@@ -472,9 +480,14 @@ class Destination:
         # Todas as fontes passam pelo processador próprio desta estação.
         # Nenhum bloco pré-processado globalmente é reutilizado na transmissão.
         source = np.asarray(block, dtype=np.float32)
-        processed = self.station_processor.process(source, INT_SR)
-        if self.station_vst is not None and self.station_vst.active():
-            processed = self.station_vst.process(processed, INT_SR)
+        if self.processing_bypass:
+            # Bypass total: não executa DSP interno nem VST2/VST3.
+            processed = source
+            self.last_gain_reduction_db = 0.0
+        else:
+            processed = self.station_processor.process(source, INT_SR)
+            if self.station_vst is not None and self.station_vst.active():
+                processed = self.station_vst.process(processed, INT_SR)
         self.last_gain_reduction_db = float(self.station_processor.last_gain_reduction_db)
         pre_limiter = self.station_processor.apply_output_gain(processed)
         if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
