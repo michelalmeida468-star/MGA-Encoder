@@ -109,6 +109,8 @@ class DestDialog(QDialog):
         self._original_gain = float(cfg.get("output_gain_db", 0.0) or 0.0)
         self._gain_changed = False
         self._loading = True
+        self.station_vst_chain = vstchain.VstChain()
+        self.station_vst_chain.log = lambda msg: None
         # A aparência vem da paleta global ativa; o diálogo não fixa cores próprias.
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 12)
@@ -203,6 +205,7 @@ class DestDialog(QDialog):
 
     def reject(self):
         self._dialog_closing = True
+        self._close_station_vst_editor_chain()
         # Ao cancelar, restaura a fonte anterior ou encerra a pré-escuta da estação ainda não salva.
         if getattr(self, "_previewed_source", False) and self.on_source_preview:
             try:
@@ -327,10 +330,120 @@ class DestDialog(QDialog):
         f.addRow(self.chk_station_dsp_follow_global)
         f.addRow("Perfil próprio da estação:", self.cb_station_dsp_preset)
         f.addRow(self.lb_station_dsp_description)
+        self.station_vst_list = QListWidget()
+        self.station_vst_list.setMinimumHeight(130)
+        self.station_vst_list.itemChanged.connect(self._station_vst_toggled)
+        vst_buttons = QHBoxLayout()
+        self.btn_station_vst2 = QPushButton("Adicionar DLL VST2")
+        self.btn_station_vst3 = QPushButton("Adicionar pasta VST3")
+        self.btn_station_vst_scan = QPushButton("Buscar instalados")
+        self.btn_station_vst_remove = QPushButton("Remover")
+        self.btn_station_vst_editor = QPushButton("Configurar plugin")
+        for button in (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor):
+            vst_buttons.addWidget(button)
+        self.btn_station_vst2.clicked.connect(self._station_vst_add_dll)
+        self.btn_station_vst3.clicked.connect(self._station_vst_add_vst3)
+        self.btn_station_vst_scan.clicked.connect(self._station_vst_scan_installed)
+        self.btn_station_vst_remove.clicked.connect(self._station_vst_remove)
+        self.btn_station_vst_editor.clicked.connect(self._station_vst_editor)
+        f.addRow("Plugins desta estação:", self.station_vst_list)
+        f.addRow(vst_buttons)
+        vst_note = QLabel("Plugins VST2/VST3 exclusivos desta transmissão. Marque para ativar; escolhas e ajustes são salvos separadamente em cada estação.")
+        vst_note.setWordWrap(True); vst_note.setObjectName("hint")
+        f.addRow(vst_note)
         note = QLabel("Cada estação processa somente o áudio de sua própria fonte, com estado de dinâmica, preset e limitador independentes. Alterar o perfil de uma estação não modifica as demais.")
         note.setWordWrap(True); note.setObjectName("hint")
         f.addRow(note)
         return w
+
+    def _station_vst_refresh(self, select=None):
+        self.station_vst_list.blockSignals(True)
+        self.station_vst_list.clear()
+        for entry in self.station_vst_chain.items:
+            kind = "[{}] ".format(entry.get("kind")) if entry.get("kind") else ""
+            suffix = " — ERRO: " + str(entry["error"]) if entry.get("error") else ""
+            item = QListWidgetItem(kind + entry.get("name", os.path.basename(entry.get("path", ""))) + suffix)
+            item.setToolTip(entry.get("path", ""))
+            item.setFlags(item.flags() | Qt.ItemIsUserCheckable)
+            item.setCheckState(Qt.Checked if entry.get("enabled", True) else Qt.Unchecked)
+            self.station_vst_list.addItem(item)
+        if select is not None and 0 <= select < self.station_vst_list.count():
+            self.station_vst_list.setCurrentRow(select)
+        self.station_vst_list.blockSignals(False)
+
+    def _station_vst_add_paths(self, paths):
+        errors = []
+        for path in paths:
+            if any(x.get("path", "").lower() == path.lower() for x in self.station_vst_chain.items):
+                continue
+            try:
+                self.station_vst_chain.add(path)
+            except Exception as exc:
+                errors.append("{}\\n{}".format(path, exc))
+        self._station_vst_refresh()
+        if errors:
+            QMessageBox.warning(self, "Plugins da estação", "Não foi possível carregar:\\n\\n" + "\\n\\n".join(errors))
+
+    def _station_vst_add_dll(self):
+        paths, _ = QFileDialog.getOpenFileNames(self, "Selecionar plugins VST2", "", "Plugins VST2 (*.dll)")
+        self._station_vst_add_paths(paths)
+
+    def _station_vst_add_vst3(self):
+        folder = QFileDialog.getExistingDirectory(self, "Selecione a pasta que contém o plugin VST3")
+        if not folder:
+            return
+        if folder.lower().endswith(".vst3"):
+            self._station_vst_add_paths([folder])
+            return
+        found, info = vstchain.scan_folder(folder)
+        self._station_vst_choose_found(found, info, "Plugins VST3 encontrados", only_vst3=True)
+
+    def _station_vst_scan_installed(self):
+        found, info = vstchain.scan_installed()
+        self._station_vst_choose_found(found, info, "Plugins instalados")
+
+    def _station_vst_choose_found(self, found, info, title, only_vst3=False):
+        found = [(path, kind) for path, kind in found if not only_vst3 or kind == "VST3"]
+        if not found:
+            QMessageBox.information(self, title, "Nenhum plugin compatível foi encontrado nas pastas verificadas.")
+            return
+        dialog = QDialog(self); dialog.setWindowTitle(title); dialog.resize(650, 420)
+        layout = QVBoxLayout(dialog)
+        layout.addWidget(QLabel("{} plugin(s) encontrados. Selecione os que deseja adicionar.".format(len(found))))
+        listing = QListWidget(); listing.setSelectionMode(QListWidget.ExtendedSelection)
+        for path, kind in found:
+            item = QListWidgetItem("[{}] {}".format(kind, os.path.basename(path)))
+            item.setData(Qt.UserRole, path); item.setToolTip(path); listing.addItem(item)
+        layout.addWidget(listing)
+        buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        buttons.accepted.connect(dialog.accept); buttons.rejected.connect(dialog.reject); layout.addWidget(buttons)
+        if dialog.exec():
+            self._station_vst_add_paths([item.data(Qt.UserRole) for item in listing.selectedItems()])
+
+    def _station_vst_toggled(self, item):
+        self.station_vst_chain.set_enabled(self.station_vst_list.row(item), item.checkState() == Qt.Checked)
+
+    def _station_vst_remove(self):
+        row = self.station_vst_list.currentRow()
+        if row >= 0:
+            self.station_vst_chain.remove(row)
+            self._station_vst_refresh()
+
+    def _station_vst_editor(self):
+        row = self.station_vst_list.currentRow()
+        if row < 0:
+            QMessageBox.information(self, "Configurar plugin", "Selecione um plugin da lista.")
+            return
+        try:
+            self.station_vst_chain.show_editor(row)
+        except Exception as exc:
+            QMessageBox.warning(self, "Configurar plugin", str(exc))
+
+    def _close_station_vst_editor_chain(self):
+        try:
+            self.station_vst_chain.close()
+        except Exception:
+            pass
 
     def _update_station_processing_controls(self, *_):
         enabled = self.chk_station_dsp.isChecked()
@@ -628,6 +741,12 @@ class DestDialog(QDialog):
         self.cb_station_dsp_preset.setCurrentIndex(max(0, dsp_index))
         self._update_station_processing_controls()
         self._station_dsp_preset_changed()
+        for entry in c.get("station_vst_plugins", []) or []:
+            try:
+                self.station_vst_chain.add(entry["path"], bool(entry.get("enabled", True)), entry.get("state"))
+            except Exception as exc:
+                self.station_vst_chain.add_failed(entry, str(exc))
+        self._station_vst_refresh()
         self._format_compat()
 
     def result_cfg(self):
@@ -647,6 +766,7 @@ class DestDialog(QDialog):
                  station_dsp_enabled=self.chk_station_dsp.isChecked(),
                  station_dsp_follow_global=self.chk_station_dsp_follow_global.isChecked(),
                  station_dsp_preset=self.cb_station_dsp_preset.currentData(),
+                 station_vst_plugins=self.station_vst_chain.to_config(),
                  audio_source_mode=self.cb_audio_source.currentData(),
                  audio_input_device=self.cb_audio_input.currentData() or "",
                  audio_output_device=self.cb_audio_output.currentData() or "",
@@ -3034,6 +3154,7 @@ class MainWindow(QMainWindow):
                 tabs.setCurrentIndex(tab_index)
         if dlg.exec():
             new = dlg.result_cfg()
+            dlg._close_station_vst_editor_chain()
             new["id"] = target_id  # a edição nunca cria uma identidade nova
             new["peak"] = original.get("peak", 0)
             current_row = next((i for i, item in enumerate(self._dests()) if item.get("id") == target_id), -1)
