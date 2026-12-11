@@ -61,6 +61,18 @@ class StationProcessingStatusTests(unittest.TestCase):
                 chain.set_enabled(0, True)
                 self.assertTrue(chain.active())
 
+    def test_station_wide_bypass_disables_internal_and_vst_processing(self):
+        for kind in ("VST2", "VST3"):
+            with self.subTest(kind=kind):
+                destination = self._destination(processor_active=True, vst=_chain(kind))
+                destination.processing_bypass = False
+                self.assertTrue(destination.processing_active())
+                destination.set_processing_bypass(True)
+                self.assertFalse(destination.processing_active())
+                self.assertTrue(destination.station_vst.items[0]["enabled"])
+                destination.set_processing_bypass(False)
+                self.assertTrue(destination.processing_active())
+
     def test_internal_dsp_and_vst_are_combined(self):
         self.assertTrue(self._destination(processor_active=True).processing_active())
         self.assertTrue(self._destination(processor_active=True, vst=_chain("VST3")).processing_active())
