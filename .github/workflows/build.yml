@@ -152,6 +152,18 @@ jobs:
           }
           Write-Host "FFmpeg pronto para a compilação do MGA Encoder."
 
+      - name: Validar codificação AAC-LC incluída
+        shell: pwsh
+        run: |
+          & ".\ffmpeg.exe" -hide_banner -loglevel error -f lavfi -i "anullsrc=r=44100:cl=stereo" -t 1 -c:a aac -b:a 128k -f adts -y ".\aac_lc_test.aac"
+          if ($LASTEXITCODE -ne 0 -or -not (Test-Path ".\aac_lc_test.aac")) {
+            throw "O FFmpeg incluído não conseguiu gerar AAC-LC."
+          }
+          $size = (Get-Item ".\aac_lc_test.aac").Length
+          if ($size -lt 1000) { throw "O teste AAC-LC gerou um arquivo inválido." }
+          Remove-Item ".\aac_lc_test.aac" -Force
+          Write-Host "AAC-LC validado. HE-AAC depende de ffmpeg-aacplus.exe fornecido separadamente."
+
       - name: Instalar captura da saída (opcional)
         continue-on-error: true
         run: pip install PyAudioWPatch
@@ -170,6 +182,15 @@ jobs:
           else { Write-Host "PyAudioWPatch ausente: a captura da saída (alto-falantes) ficará indisponível." }
           pyinstaller --noconfirm --clean --onedir --windowed --name MGAEncoder --icon icon.ico --add-binary "ffmpeg.exe;." --add-data "icon.png;." --collect-all pedalboard --collect-all sounddevice --collect-all _sounddevice_data @extra main.py
           if ($LASTEXITCODE -ne 0) { throw "Falha ao gerar o programa" }
+
+      - name: Relatório de tamanho dos arquivos instalados
+        shell: pwsh
+        run: |
+          Write-Host "Maiores arquivos da pasta instalada (MB):"
+          Get-ChildItem "dist\MGAEncoder" -File -Recurse |
+            Sort-Object Length -Descending |
+            Select-Object -First 25 @{Name="MB";Expression={[math]::Round($_.Length / 1MB, 2)}}, FullName |
+            Format-Table -AutoSize
 
       - name: Assinar o programa (opcional)
         if: env.CERT_B64 != ''

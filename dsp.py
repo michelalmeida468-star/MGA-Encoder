@@ -252,6 +252,7 @@ class _Dynamics:
         self.cfg, self.sr = cfg, sr
         self.tube = (_TubeStage(cfg.get('tube_drive', 1.5), cfg.get('tube_mix', 0.0), cfg.get('tube_asymmetry', 0.03)) if cfg.get('tube_mix', 0.0) else None)
         self.agc_gain = 1.0
+        self.last_gain_reduction_db = 0.0
         self.band_gain = np.ones(5, dtype=np.float64)
         self.subsonic = Pedalboard([HighpassFilter(float(cfg.get("hpf", 28.0))),
                                     HighpassFilter(float(cfg.get("hpf", 28.0)))])
@@ -351,6 +352,9 @@ class _Dynamics:
             self.band_gain[i] = self._smooth(self.band_gain[i], target_gain, dt,
                                              self.cfg["attacks"][i], self.cfg["releases"][i])
             out += band * np.float32(self.band_gain[i])
+        agc_reduction = max(0.0, -20.0 * math.log10(max(self.agc_gain, 1e-6)))
+        band_reduction = float(np.mean(np.maximum(0.0, -20.0 * np.log10(np.maximum(self.band_gain, 1e-6)))))
+        self.last_gain_reduction_db = agc_reduction + band_reduction
         return self._apply_deesser(out, sr)
 
 
@@ -405,6 +409,15 @@ class Processor:
         self._eq_override = None
         self._deesser_override = None
         self.last_error = None
+        self.bypass = False
+        self.last_gain_reduction_db = 0.0
+
+    def set_bypass(self, enabled):
+        """Desvia a cadeia de efeitos, preservando o limitador final de segurança."""
+        with self._lock:
+            self.bypass = bool(enabled)
+            if self.bypass:
+                self.last_gain_reduction_db = 0.0
 
     def set_gain_db(self, db):
         self.gain_lin = _lin(db)
@@ -438,6 +451,8 @@ class Processor:
             self.last_error = None
 
     def active(self):
+        if self.bypass:
+            return False
         return (self._dynamics is not None and not self.faulted) or \
                (self.vst is not None and self.vst.active()) or \
                (self.winamp is not None and self.winamp.active())
@@ -445,13 +460,20 @@ class Processor:
     def process(self, blk, sr=48000):
         out = np.asarray(blk, dtype=np.float32)
         with self._lock:
+            if self.bypass:
+                self.last_gain_reduction_db = 0.0
+                return out
             dynamics = self._dynamics
             if dynamics is not None and not self.faulted:
                 try:
                     out = dynamics.process(out, sr)
+                    self.last_gain_reduction_db = float(dynamics.last_gain_reduction_db)
                 except Exception as exc:
                     self.faulted = True
                     self.last_error = str(exc)
+                    self.last_gain_reduction_db = 0.0
+            else:
+                self.last_gain_reduction_db = 0.0
         if self.vst is not None and self.vst.active():
             out = self.vst.process(out, sr)
         if self.winamp is not None and self.winamp.active():
