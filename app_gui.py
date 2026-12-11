@@ -318,16 +318,12 @@ class DestDialog(QDialog):
         self.cb_station_dsp_preset = QComboBox()
         for name in dsp.PRESETS:
             self.cb_station_dsp_preset.addItem(name, name)
-        self.chk_station_dsp_follow_global = QCheckBox("Seguir a predefinição geral")
-        self.chk_station_dsp_follow_global.setChecked(True)
         self.lb_station_dsp_description = QLabel("")
         self.lb_station_dsp_description.setWordWrap(True)
         self.lb_station_dsp_description.setObjectName("hint")
         self.chk_station_dsp.toggled.connect(self._update_station_processing_controls)
-        self.chk_station_dsp_follow_global.toggled.connect(self._update_station_processing_controls)
         self.cb_station_dsp_preset.currentIndexChanged.connect(self._station_dsp_preset_changed)
         f.addRow(self.chk_station_dsp)
-        f.addRow(self.chk_station_dsp_follow_global)
         f.addRow("Perfil próprio da estação:", self.cb_station_dsp_preset)
         f.addRow(self.lb_station_dsp_description)
         self.station_vst_list = QListWidget()
@@ -448,9 +444,7 @@ class DestDialog(QDialog):
 
     def _update_station_processing_controls(self, *_):
         enabled = self.chk_station_dsp.isChecked()
-        follow_global = self.chk_station_dsp_follow_global.isChecked()
-        self.chk_station_dsp_follow_global.setEnabled(enabled)
-        self.cb_station_dsp_preset.setEnabled(enabled and not follow_global)
+        self.cb_station_dsp_preset.setEnabled(enabled)
 
     def _station_dsp_preset_changed(self, *_):
         if not hasattr(self, "cb_station_dsp_preset"):
@@ -737,7 +731,6 @@ class DestDialog(QDialog):
         self.chk_station_tg.setChecked(bool(c.get("station_alert_tg", False)))
         self.e_station_tg_token.setText(c.get("station_tg_token", "")); self.e_station_tg_chat.setText(c.get("station_tg_chat", ""))
         self.chk_station_dsp.setChecked(bool(c.get("station_dsp_enabled", True)))
-        self.chk_station_dsp_follow_global.setChecked(bool(c.get("station_dsp_follow_global", True)))
         dsp_index = self.cb_station_dsp_preset.findData(c.get("station_dsp_preset", "MGA | Equilíbrio"))
         self.cb_station_dsp_preset.setCurrentIndex(max(0, dsp_index))
         self._update_station_processing_controls()
@@ -765,7 +758,6 @@ class DestDialog(QDialog):
                  channels=self.cb_ch.currentData(),
                  output_gain_db=float(self.cfg.get("output_gain_db", 0.0) or 0.0),
                  station_dsp_enabled=self.chk_station_dsp.isChecked(),
-                 station_dsp_follow_global=self.chk_station_dsp_follow_global.isChecked(),
                  station_dsp_preset=self.cb_station_dsp_preset.currentData(),
                  station_vst_plugins=self.station_vst_chain.to_config(),
                  audio_source_mode=self.cb_audio_source.currentData(),
@@ -2390,13 +2382,6 @@ class MainWindow(QMainWindow):
         self.engine.proc._eq_override = None
         self.engine.proc._deesser_override = None
         self.engine.proc.set_preset(name)
-        for destination in list(self.engine.dests.values()):
-            try:
-                if destination.cfg.get("station_dsp_follow_global", True):
-                    destination.cfg["station_dsp_preset"] = name
-                destination._configure_station_dsp(destination.cfg)
-            except Exception as exc:
-                self._log_line(f"Não foi possível atualizar o processamento da estação: {exc}")
         self.engine.proc.set_gain_db(self.sp_gain.value())
         self.engine.proc.set_output_gain_db(self.sp_output_gain.value())
         self._apply_dsp_bypass()
