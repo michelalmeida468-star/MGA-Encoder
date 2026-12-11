@@ -60,6 +60,24 @@ class StationVstDialogBehaviorTests(unittest.TestCase):
         self.assertTrue(dialog._station_vst_cleanup_started)
         self.assertEqual(chain.to_config(), original)
 
+    def test_changed_shared_chain_is_not_closed_when_settings_dialog_closes(self):
+        chain = _Chain()
+        original = chain.to_config()
+        chain.items[0]["enabled"] = False
+        dialog = SimpleNamespace(
+            _station_vst_cleanup_started=False,
+            _station_vst_cleanup_pending=False,
+            _station_vst_chain_shared=True,
+            station_vst_chain=chain,
+        )
+
+        DestDialog._queue_station_vst_cleanup(dialog)
+
+        self.assertTrue(dialog._station_vst_cleanup_started)
+        self.assertFalse(dialog._station_vst_cleanup_pending)
+        self.assertFalse(chain.items[0]["enabled"])
+        self.assertEqual(chain.to_config()[1:], original[1:])
+
     def test_changed_chain_is_not_considered_unchanged(self):
         original = [{"path": "a.dll", "enabled": True, "state": "A"}]
         changed = [{"path": "a.dll", "enabled": False, "state": "A"}]
