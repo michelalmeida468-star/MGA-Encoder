@@ -24,13 +24,15 @@ class PluginHostQueueTests(unittest.TestCase):
         self.assertEqual(audio_q.get_nowait(), b"frame-3")
         self.assertTrue(audio_q.empty())
 
-    def test_when_queue_was_drained_concurrently_current_frame_is_bypassed(self):
-        audio_q = queue.Queue(maxsize=1)
-        audio_q.put_nowait(b"old")
-        audio_q.get_nowait()
-        # Simula a corrida em que o consumidor esvazia a fila após put_nowait falhar.
-        audio_q.put_nowait(b"new")
-        self.assertEqual(audio_q.get_nowait(), b"new")
+    def test_current_frame_is_bypassed_if_consumer_drains_during_overflow(self):
+        class DrainedQueue:
+            def put_nowait(self, _data):
+                raise queue.Full
+
+            def get_nowait(self):
+                raise queue.Empty
+
+        self.assertEqual(enqueue_audio_frame(DrainedQueue(), b"frame"), b"frame")
 
 
 if __name__ == "__main__":
