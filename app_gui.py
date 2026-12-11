@@ -107,8 +107,8 @@ SERVER_TYPES = [("Icecast 2 (2.4 ou superior)", "icecast"), ("Shoutcast v1", "sh
                 ("Iniciar servidor interno", "internal")]
 SERVER_SHORT = {"icecast": "Icecast", "shoutcast1": "Shoutcast v1", "shoutcast2": "Shoutcast v2",
                 "radioboss_cloud": "RadioBOSS Cloud", "internal": "Servidor interno"}
-FORMATS = [("MP3", "mp3"), ("AAC-LC", "aac"), ("HE-AAC (AAC+)", "aac_he"), ("HE-AAC v2 (AAC+ v2)", "aac_he_v2"), ("Ogg Vorbis (só Icecast)", "vorbis"), ("Opus (só Icecast)", "opus")]
-FORMAT_SHORT = {"mp3": "MP3", "aac": "AAC-LC", "aac_he": "HE-AAC", "aac_he_v2": "HE-AAC v2", "aacplus": "HE-AAC", "vorbis": "Vorbis", "opus": "Opus"}
+FORMATS = [("MP3", "mp3"), ("AAC-LC", "aac"), ("Ogg Vorbis (só Icecast)", "vorbis"), ("Opus (só Icecast)", "opus")]
+FORMAT_SHORT = {"mp3": "MP3", "aac": "AAC-LC", "vorbis": "Vorbis", "opus": "Opus"}
 BITRATES = [16, 20, 24, 32, 40, 48, 56, 64, 72, 80, 96, 128, 160, 192, 256, 320]
 SAMPLERATES = [22050, 32000, 44100, 48000]
 
@@ -583,15 +583,6 @@ class DestDialog(QDialog):
         self.cb_format = QComboBox()
         for t, d in FORMATS:
             self.cb_format.addItem(t, d)
-        aacplus_ffmpeg = str(getattr(self.engine, "ffmpeg_aacplus", "") or getattr(self.engine, "ffmpeg", None) or "")
-        # Nunca executar ffmpeg -encoders dentro da thread gráfica: esse subprocesso
-        # podia bloquear a abertura de cada janela de estação por vários segundos.
-        aacplus_available = _AAC_ENCODER_CACHE.get(aacplus_ffmpeg)
-        if aacplus_available is None:
-            self._aac_probe_note = QLabel("Verificando suporte a HE-AAC em segundo plano…")
-            self._aac_probe_note.setObjectName("hint")
-            self._aac_probe_note.setWordWrap(True)
-            self._start_aac_encoder_probe(aacplus_ffmpeg)
         self.cb_bitrate = QComboBox()
         for b in BITRATES:
             self.cb_bitrate.addItem(f"{b} kbps", b)
@@ -607,13 +598,6 @@ class DestDialog(QDialog):
         self.cb_sr.activated.connect(self._format_compat)
         f.addRow("Predefinição de qualidade", self.cb_preset)
         f.addRow("Formato", self.cb_format)
-        if aacplus_available is None:
-            f.addRow(self._aac_probe_note)
-        elif not aacplus_available:
-            aac_note = QLabel("AAC-LC funciona com o codificador incluído. HE-AAC e HE-AAC v2 exigem um FFmpeg 64-bit separado com libfdk_aac, fornecido pelo usuário como ffmpeg-aacplus.exe ao lado do MGA Encoder. Essa compilação não é distribuída junto com o programa por restrições de licença.")
-            aac_note.setObjectName("hint")
-            aac_note.setWordWrap(True)
-            f.addRow(aac_note)
         f.addRow("Taxa de bits", self.cb_bitrate)
         f.addRow("Taxa de amostragem", self.cb_sr)
         f.addRow("Canais", self.cb_ch)
@@ -660,21 +644,6 @@ class DestDialog(QDialog):
             idx = self.cb_sr.findData(48000)
             if idx >= 0:
                 self.cb_sr.setCurrentIndex(idx)
-        if fmt == "aac_he_v2":
-            # HE-AAC v2 usa Parametric Stereo: exige entrada/saída estéreo.
-            idx = self.cb_ch.findData(2)
-            if idx >= 0:
-                self.cb_ch.setCurrentIndex(idx)
-            if self.cb_bitrate.currentData() not in (24, 32, 40, 48):
-                idx = self.cb_bitrate.findData(32)
-                if idx >= 0: self.cb_bitrate.setCurrentIndex(idx)
-            if self.cb_sr.currentData() not in (32000, 44100, 48000):
-                idx = self.cb_sr.findData(44100)
-                if idx >= 0: self.cb_sr.setCurrentIndex(idx)
-        elif fmt == "aac_he":
-            if self.cb_bitrate.currentData() not in (32, 48, 64, 96):
-                idx = self.cb_bitrate.findData(64)
-                if idx >= 0: self.cb_bitrate.setCurrentIndex(idx)
 
     def _manual(self, *_):
         if not self._loading:
@@ -1680,7 +1649,7 @@ class MainWindow(QMainWindow):
         l1.addWidget(fm_note)
         v.addWidget(g1)
 
-        g2 = QGroupBox("PLUGINS EXTERNOS — VST2 (.dll) e VST3")
+        g2 = QGroupBox("PLUGINS DE ÁUDIO — VST2 (.dll) E VST3")
         l2 = QVBoxLayout(g2)
         t = QLabel("Equalizador, compressor, limiter, de-esser, exciter… Os plugins rodam num processo separado: a "
                    "janela do plugin abre sem travar o programa e, se um plugin falhar, a transmissão continua. "
@@ -1692,7 +1661,8 @@ class MainWindow(QMainWindow):
         self.chk_vst.toggled.connect(lambda on: self.chain.set_master(on))
         l2.addWidget(self.chk_vst)
         self.vst_list = QListWidget()
-        self.vst_list.setMinimumHeight(110)
+        self.vst_list.setMinimumHeight(150)
+        self.vst_list.setToolTip("Plugins de efeito carregados. Marque para ativar; dê dois cliques para abrir a janela de configuração.")
         self.vst_list.itemChanged.connect(self._vst_toggled)
         self.vst_list.itemDoubleClicked.connect(lambda *_: self._vst_edit())
         l2.addWidget(self.vst_list)
@@ -1704,19 +1674,20 @@ class MainWindow(QMainWindow):
         l2.addWidget(self.lb_vst_state)
         r1, r2 = QHBoxLayout(), QHBoxLayout()
         self.vst_btns = []
-        for text, fn, row in [("Procurar instalados…", self._vst_scan, r1), ("Adicionar VST2 / VST3…", self._vst_add_file, r1),
-                              ("Ler uma pasta de plugins…", self._vst_scan_folder, r1),
-                              ("Abrir janela do plugin", self._vst_edit, r2), ("▲", lambda: self._vst_move(-1), r2),
+        for text, fn, row in [("Procurar plugins instalados…", self._vst_scan, r1), ("Adicionar VST2 (.dll)…", self._vst_add_file, r1),
+                              ("Adicionar VST3 (pasta .vst3)…", self._vst_add_vst3_folder, r1), ("Ler uma pasta de plugins…", self._vst_scan_folder, r1),
+                              ("Abrir janela de configuração do plugin", self._vst_edit, r2), ("▲", lambda: self._vst_move(-1), r2),
                               ("▼", lambda: self._vst_move(1), r2), ("Remover", self._vst_remove, r2)]:
             bt = QPushButton(text)
+            bt.setMinimumHeight(32)
             bt.clicked.connect(fn)
             row.addWidget(bt)
             self.vst_btns.append(bt)
         l2.addLayout(r1)
         l2.addLayout(r2)
-        w2 = QLabel("Só plugins de 64 bits funcionam. “Ler uma pasta de plugins…” varre a pasta que você escolher (e as "
-                    "subpastas) e mostra todos os plugins VST2 (.dll) e VST3 que achar. Dê dois cliques num plugin da lista "
-                    "para abrir a janela dele; o efeito aparece no medidor SAÍDA mesmo sem transmitir, e os ajustes ficam salvos.")
+        w2 = QLabel("Só plugins de 64 bits funcionam. Adicione arquivos VST2 (.dll) ou pastas VST3 (.vst3) diretamente. "
+                    "A opção “Ler uma pasta de plugins…” procura automaticamente nas subpastas. Dê dois cliques num plugin "
+                    "da lista ou use “Abrir janela de configuração” para abrir seus controles. Os ajustes ficam salvos.")
         w2.setObjectName("hint")
         w2.setWordWrap(True)
         l2.addWidget(w2)
@@ -3216,23 +3187,6 @@ class MainWindow(QMainWindow):
         if err:
             warn(f"[{c['name']}] {err}")
             return False
-        if c.get("format") in ("aac_he", "aac_he_v2", "aacplus"):
-            aac_ffmpeg = self.engine.ffmpeg_for(c)
-            if not _ffmpeg_has_encoder(aac_ffmpeg, "libfdk_aac"):
-                warn("Este perfil exige FFmpeg 64-bit com libfdk_aac. Coloque uma compilação compatível como ffmpeg-aacplus.exe na pasta do MGA Encoder ou defina MGA_FFMPEG_AACPLUS. AAC-LC continua disponível no FFmpeg padrão.")
-                return False
-            if c.get("format") == "aac_he_v2" and int(c.get("channels", 2)) != 2:
-                warn("HE-AAC v2 exige estéreo. Selecione dois canais.")
-                return False
-            if c.get("format") == "aac_he_v2" and int(c.get("bitrate", 32)) not in (24, 32, 40, 48):
-                warn("Para HE-AAC v2, selecione 24, 32, 40 ou 48 kbps.")
-                return False
-            if c.get("format") == "aac_he" and int(c.get("bitrate", 64)) not in (32, 48, 56, 64, 72, 80, 96):
-                warn("Para HE-AAC, selecione um bitrate entre 32 e 96 kbps.")
-                return False
-            if not _ffmpeg_can_encode_aac_profile(aac_ffmpeg, c["format"], c["bitrate"], c["samplerate"], c["channels"]):
-                warn("O FFmpeg foi localizado, mas falhou no teste real de codificação deste perfil AAC. Confira versão, taxa de amostragem, canais e bitrate da compilação FDK AAC.")
-                return False
         # Fontes exclusivas são abertas pela própria estação em Destination.start().
         # Só a fonte compartilhada depende da captura geral da interface.
         if c.get("audio_source_mode", "shared") == "shared" and not self.engine.capturing:
@@ -3562,9 +3516,17 @@ class MainWindow(QMainWindow):
         self._run_bg(lambda: vstchain.scan_folder(d), done)
 
     def _vst_add_file(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, "Escolher plugin VST2 ou VST3", "",
-                                                "Plugins VST (*.dll *.vst3);;Todos (*)")
+        paths, _ = QFileDialog.getOpenFileNames(self, "Adicionar plugin VST2 (arquivo DLL)", "",
+                                                "Plugins VST2 (*.dll);;Todos os arquivos (*.*)")
         self._vst_add_paths(paths)
+
+    def _vst_add_vst3_folder(self):
+        path = QFileDialog.getExistingDirectory(self, "Selecione a pasta do plugin VST3 (terminada em .vst3)")
+        if not path:
+            return
+        if not path.lower().endswith(".vst3"):
+            return self._warn("Selecione a pasta do plugin VST3, cujo nome termina em .vst3.")
+        self._vst_add_paths([path])
 
     def _vst_edit(self):
         i = self.vst_list.currentRow()
