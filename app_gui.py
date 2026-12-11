@@ -599,43 +599,21 @@ class DestDialog(QDialog):
     def _queue_station_vst_cleanup(self):
         if getattr(self, "_station_vst_cleanup_started", False):
             return
-        if getattr(self, "_station_vst_busy", False):
-            self._station_vst_cleanup_pending = True
-            return
-        self._station_vst_cleanup_pending = False
         self._station_vst_cleanup_started = True
         shared = self._station_vst_chain_shared
         chain = self.station_vst_chain
-        if shared and chain is not None:
-            current = chain.to_config(refresh=False)
-            if _station_vst_configs_equal(current, self._station_vst_original_config):
-                # Não recria a cadeia se o usuário apenas abriu/fechou a tela
-                # de configurações. O host e a janela VST pertencem à estação,
-                # não ao diálogo temporário.
-                self._station_vst_cleanup_started = True
-                return
-        engine = self.engine
-        station_id = self.cfg.get("id")
-        original = copy.deepcopy(self._station_vst_original_config)
-
-        def cleanup():
-            try:
-                if shared and engine:
-                    destination = engine.dests.get(station_id)
-                    if destination is not None:
-                        restore_cfg = dict(destination.cfg)
-                        restore_cfg["station_vst_plugins"] = original
-                        destination._configure_station_vst(restore_cfg)
-                elif chain is not None:
-                    chain.close()
-            except Exception as exc:
-                if shared and engine:
-                    destination = engine.dests.get(station_id)
-                    if destination is not None:
-                        destination.log("Não foi possível restaurar a cadeia VST ao cancelar: {}".format(exc))
-
-        # Carregamento/restauração de plugins nunca ocorre na thread gráfica.
-        QThreadPool.globalInstance().start(_PluginJob(cleanup))
+        if shared:
+            # A cadeia compartilhada pertence ao motor da estação, não à janela.
+            # Fechar/cancelar o diálogo nunca pode descarregar os plugins ativos:
+            # isso interrompia o processamento e fechava os editores junto com o host.
+            # Alterações na cadeia compartilhada são aplicadas em tempo real e
+            # permanecem ativas; a próxima confirmação da estação grava sua configuração.
+            self._station_vst_cleanup_pending = False
+            return
+        if chain is not None:
+            # Cadeia temporária de uma estação ainda não criada: só ela pertence
+            # ao diálogo e pode ser encerrada quando a janela é descartada.
+            QThreadPool.globalInstance().start(_PluginJob(chain.close))
 
     def _close_station_vst_editor_chain(self):
         self._queue_station_vst_cleanup()
