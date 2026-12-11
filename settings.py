@@ -193,34 +193,57 @@ class Settings:
         self.load()
 
     def load(self):
-        try:
-            raw = json.loads(self.path.read_text(encoding="utf-8"))
-            cur = raw.get("current", {})
-            self.data.update(cur)
-            if cur.get("rds_json_field") and not self.data.get("rds_template"):
-                self.data["rds_template"] = cur["rds_json_field"]          # migração de versões anteriores
-            self.profiles = raw.get("profiles", {})
-            active = raw.get("active_profile")
-            self.active_profile = active if isinstance(active, str) and active in self.profiles else None
-            for k in SECRET_KEYS:
-                self.data[k] = secure.unprotect(self.data.get(k, ""))
-            legacy_title = str(self.data.get("now_playing", "") or "").strip()
-            raw_destinations = self.data.get("destinations", [])
-            for raw_dest in raw_destinations:
-                if raw_dest.get("station_meta_mode") == "inherit" and not raw_dest.get("station_meta_manual"):
-                    raw_dest["station_meta_manual"] = legacy_title
-            self.data["destinations"] = [self._complete(d) for d in raw_destinations]
-            for d in self.data["destinations"]:
-                for key in ("station_smtp_pass", "station_tg_token"):
-                    d[key] = secure.unprotect(d.get(key, ""))
-            if not self.data["destinations"] and "host" in cur:            # versão de servidor único
-                self.data["destinations"] = [self._from_legacy(cur)]
-            for name, prof in list(self.profiles.items()):
-                if not prof.get("destinations") and "host" in prof:
-                    prof["destinations"] = [self._from_legacy(prof)]
-                prof["destinations"] = [self._complete(d) for d in prof.get("destinations", [])]
-        except Exception:
-            pass
+        """Carrega a configuração principal; se estiver inválida, tenta a última cópia íntegra."""
+        self.load_error = None
+        candidates = (self.path, self.path.with_suffix(".bak"))
+        errors = []
+        for candidate in candidates:
+            if not candidate.exists():
+                continue
+            try:
+                raw = json.loads(candidate.read_text(encoding="utf-8"))
+                if not isinstance(raw, dict) or not isinstance(raw.get("current", {}), dict):
+                    raise ValueError("estrutura de configuração inválida")
+                cur = raw.get("current", {})
+                data = copy.deepcopy(DEFAULTS)
+                data.update(cur)
+                profiles = raw.get("profiles", {})
+                if not isinstance(profiles, dict):
+                    raise ValueError("estrutura de perfis inválida")
+                if cur.get("rds_json_field") and not data.get("rds_template"):
+                    data["rds_template"] = cur["rds_json_field"]
+                active = raw.get("active_profile")
+                active_profile = active if isinstance(active, str) and active in profiles else None
+                for k in SECRET_KEYS:
+                    data[k] = secure.unprotect(data.get(k, ""))
+                legacy_title = str(data.get("now_playing", "") or "").strip()
+                raw_destinations = data.get("destinations", [])
+                if not isinstance(raw_destinations, list):
+                    raise ValueError("lista de estações inválida")
+                for raw_dest in raw_destinations:
+                    if raw_dest.get("station_meta_mode") == "inherit" and not raw_dest.get("station_meta_manual"):
+                        raw_dest["station_meta_manual"] = legacy_title
+                data["destinations"] = [self._complete(d) for d in raw_destinations]
+                for d in data["destinations"]:
+                    for key in ("station_smtp_pass", "station_tg_token"):
+                        d[key] = secure.unprotect(d.get(key, ""))
+                if not data["destinations"] and "host" in cur:
+                    data["destinations"] = [self._from_legacy(cur)]
+                for name, prof in list(profiles.items()):
+                    if not isinstance(prof, dict):
+                        raise ValueError("perfil inválido: " + str(name))
+                    if not prof.get("destinations") and "host" in prof:
+                        prof["destinations"] = [self._from_legacy(prof)]
+                    prof["destinations"] = [self._complete(d) for d in prof.get("destinations", [])]
+                self.data, self.profiles, self.active_profile = data, profiles, active_profile
+                if candidate != self.path:
+                    self.load_error = "O arquivo principal estava inválido; as configurações foram recuperadas da cópia de segurança."
+                return
+            except Exception as exc:
+                errors.append(f"{candidate.name}: {exc}")
+        if errors:
+            self.load_error = "Não foi possível ler as configurações: " + " | ".join(errors)
+        # Arquivo ausente em primeira execução é normal; não gera alerta.
 
     @staticmethod
     def _complete(d):
@@ -252,31 +275,63 @@ class Settings:
         return Settings._complete(d)
 
     def save(self):
-        """Grava as configurações e informa falhas ao chamador, sem ocultá-las."""
+        """Grava atomicamente e preserva uma cópia íntegra anterior para recuperação."""
         tmp = self.path.with_suffix(".tmp")
+        backup = self.path.with_suffix(".bak")
+        backup_tmp = self.path.with_suffix(".bak.tmp")
         self.last_error = None
         try:
-            cur = dict(self.data)
+            cur = copy.deepcopy(self.data)
             for k in SECRET_KEYS:
                 cur[k] = secure.protect(cur.get(k, ""))
             cur["destinations"] = copy.deepcopy(cur.get("destinations", []))
             for d in cur["destinations"]:
                 for key in ("station_smtp_pass", "station_tg_token"):
                     d[key] = secure.protect(d.get(key, ""))
-            tmp.write_text(json.dumps({
+            payload = json.dumps({
                 "current": cur,
                 "profiles": self.profiles,
                 "active_profile": self.active_profile,
-            }, ensure_ascii=False, indent=2), encoding="utf-8")
+            }, ensure_ascii=False, indent=2).encode("utf-8")
+
+            def durable_write(path, content):
+                with path.open("wb") as stream:
+                    stream.write(content)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+
+            # Só substitui o backup se o arquivo atual ainda for JSON válido.
+            if self.path.exists():
+                try:
+                    existing = json.loads(self.path.read_text(encoding="utf-8"))
+                    if isinstance(existing, dict) and isinstance(existing.get("current", {}), dict):
+                        durable_write(backup_tmp, self.path.read_bytes())
+                        backup_tmp.replace(backup)
+                except (OSError, ValueError, TypeError):
+                    pass
+            durable_write(tmp, payload)
+            # Valida o conteúdo antes da troca atômica.
+            json.loads(tmp.read_text(encoding="utf-8"))
             tmp.replace(self.path)
+            # Persiste a entrada do diretório quando o sistema operacional permite.
+            if os.name != "nt":
+                try:
+                    fd = os.open(str(self.path.parent), os.O_RDONLY)
+                    try:
+                        os.fsync(fd)
+                    finally:
+                        os.close(fd)
+                except OSError:
+                    pass
             return True
         except Exception as exc:
             self.last_error = str(exc)
-            try:
-                if tmp.exists():
-                    tmp.unlink()
-            except OSError:
-                pass
+            for leftover in (tmp, backup_tmp):
+                try:
+                    if leftover.exists():
+                        leftover.unlink()
+                except OSError:
+                    pass
             return False
 
     def save_profile(self, name):
