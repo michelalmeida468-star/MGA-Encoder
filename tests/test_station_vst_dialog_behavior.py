@@ -35,14 +35,12 @@ class StationVstDialogBehaviorTests(unittest.TestCase):
             station_vst_list=_PluginList(),
             station_vst_chain=chain,
             _run_station_vst_job=lambda operation, description: jobs.append((operation, description)),
+            _station_vst_editor=lambda: jobs.append(("editor_called", "double_click")),
         )
 
         DestDialog._station_vst_item_double_clicked(dialog, object())
 
-        self.assertEqual(len(jobs), 1)
-        self.assertEqual(jobs[0][1], "abrindo a janela do plugin")
-        jobs[0][0]()
-        self.assertEqual(chain.opened, [1])
+        self.assertEqual(jobs, [("editor_called", "double_click")])
 
     def test_unchanged_shared_chain_does_not_get_recreated_on_dialog_close(self):
         chain = _Chain()
