@@ -359,19 +359,23 @@ class DestDialog(QDialog):
         self.btn_station_vst_scan = QPushButton("Buscar instalados")
         self.btn_station_vst_remove = QPushButton("Remover")
         self.btn_station_vst_editor = QPushButton("Configurar plugin")
-        for button in (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor):
+        self.btn_station_vst_bypass = QPushButton("Ativar bypass")
+        self.btn_station_vst_bypass.setToolTip("Desvia o áudio do plugin selecionado sem removê-lo nem perder seus ajustes.")
+        for button in (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor, self.btn_station_vst_bypass):
             vst_buttons.addWidget(button)
         self.btn_station_vst2.clicked.connect(self._station_vst_add_dll)
         self.btn_station_vst3.clicked.connect(self._station_vst_add_vst3)
         self.btn_station_vst_scan.clicked.connect(self._station_vst_scan_installed)
         self.btn_station_vst_remove.clicked.connect(self._station_vst_remove)
         self.btn_station_vst_editor.clicked.connect(self._station_vst_editor)
+        self.btn_station_vst_bypass.clicked.connect(self._station_vst_bypass)
+        self.station_vst_list.currentRowChanged.connect(self._station_vst_update_bypass_button)
         f.addRow("Plugins desta estação:", self.station_vst_list)
         f.addRow(vst_buttons)
         self.lb_station_vst_status = QLabel("")
         self.lb_station_vst_status.setObjectName("hint")
         f.addRow(self.lb_station_vst_status)
-        vst_note = QLabel("Plugins VST2/VST3 exclusivos desta transmissão. Marque para ativar; escolhas e ajustes são salvos separadamente em cada estação.")
+        vst_note = QLabel("Plugins VST2/VST3 exclusivos desta transmissão. Use o botão de bypass para desviar o áudio do plugin selecionado sem removê-lo; os ajustes são preservados. As caixas de seleção também permitem ativar ou desativar cada plugin.")
         vst_note.setWordWrap(True); vst_note.setObjectName("hint")
         f.addRow(vst_note)
         note = QLabel("Cada estação processa somente o áudio de sua própria fonte, com estado de dinâmica, preset e limitador independentes. Alterar o perfil de uma estação não modifica as demais.")
@@ -393,13 +397,34 @@ class DestDialog(QDialog):
         if select is not None and 0 <= select < self.station_vst_list.count():
             self.station_vst_list.setCurrentRow(select)
         self.station_vst_list.blockSignals(False)
+        self._station_vst_update_bypass_button()
+
+    def _station_vst_update_bypass_button(self, *_):
+        row = self.station_vst_list.currentRow()
+        valid = 0 <= row < len(self.station_vst_chain.items)
+        self.btn_station_vst_bypass.setEnabled(valid and not getattr(self, "_station_vst_busy", False))
+        if not valid:
+            self.btn_station_vst_bypass.setText("Ativar bypass")
+            return
+        entry = self.station_vst_chain.items[row]
+        self.btn_station_vst_bypass.setText(
+            "Desativar bypass" if not entry.get("enabled", True) else "Ativar bypass"
+        )
+
+    def _station_vst_bypass(self):
+        row = self.station_vst_list.currentRow()
+        if not 0 <= row < len(self.station_vst_chain.items):
+            return
+        entry = self.station_vst_chain.items[row]
+        self.station_vst_chain.set_enabled(row, not bool(entry.get("enabled", True)))
+        self._station_vst_refresh(select=row)
 
     def _run_station_vst_job(self, operation, description):
         if getattr(self, "_station_vst_busy", False):
             return
         self._station_vst_busy = True
         self.lb_station_vst_status.setText("Aguarde: " + description)
-        buttons = (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor)
+        buttons = (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor, self.btn_station_vst_bypass)
         for button in buttons:
             button.setEnabled(False)
         job = _PluginJob(operation)
@@ -436,6 +461,7 @@ class DestDialog(QDialog):
         self._station_vst_busy = False
         for button in (self.btn_station_vst2, self.btn_station_vst3, self.btn_station_vst_scan, self.btn_station_vst_remove, self.btn_station_vst_editor):
             button.setEnabled(True)
+        self._station_vst_update_bypass_button()
         self.lb_station_vst_status.setText("")
         self._station_vst_refresh()
         if error is not None:
