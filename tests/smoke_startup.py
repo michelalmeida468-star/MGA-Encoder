@@ -13,7 +13,7 @@ _test_home = tempfile.TemporaryDirectory(prefix="mga-smoke-")
 os.environ["APPDATA"] = _test_home.name
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtWidgets import QApplication
+from PySide6.QtWidgets import QApplication, QPushButton
 from app_gui import MainWindow
 from engine import Engine
 from settings import Settings, data_dir
@@ -35,7 +35,16 @@ def main():
         window.open_page("opts")
         app.processEvents()
         assert window._pages["opts"].isVisible(), "A janela Opções não abriu."
-        print("OK: MainWindow inicializada e janela Opções aberta.")
+        assert "proc" in window._pages, "A janela de processamento não foi registrada."
+        proc_page = window._pages["proc"]
+        buttons = {button.text() for button in proc_page.findChildren(QPushButton)}
+        assert any("Adicionar VST2 (.dll)" in label for label in buttons), "O botão para adicionar VST2 não está visível."
+        assert any("Adicionar VST3 (pasta .vst3)" in label for label in buttons), "O botão para adicionar VST3 não está visível."
+        assert any("Abrir janela de configuração do plugin" in label for label in buttons), "O botão para abrir a janela do plugin não está visível."
+        window.open_page("proc")
+        app.processEvents()
+        assert proc_page.isVisible(), "A janela de processamento não abriu."
+        print("OK: interface, processamento e controles VST2/VST3 disponíveis.")
     finally:
         if window is not None:
             window._quitting = True
