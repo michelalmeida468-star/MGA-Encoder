@@ -980,6 +980,10 @@ class DestDialog(QDialog):
         return c
 
     def _accept(self):
+        if getattr(self, "_station_vst_busy", False):
+            QMessageBox.information(self, "Plugins da estação",
+                                    "Aguarde a operação VST terminar antes de salvar as configurações.")
+            return
         c = self.result_cfg()
         if not c["host"]:
             QMessageBox.warning(self, "Transmissão", "Informe o endereço do servidor.")
@@ -995,6 +999,10 @@ class DestDialog(QDialog):
                                                      "Escolha outro formato ou use Icecast.")
             return
         self._dialog_closing = True
+        if not self._station_vst_chain_shared:
+            # Em uma estação ainda não iniciada, o destino será criado a partir
+            # da configuração serializada; encerra o host temporário do diálogo.
+            QThreadPool.globalInstance().start(_PluginJob(self.station_vst_chain.close))
         self.accept()
 
 
