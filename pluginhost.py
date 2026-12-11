@@ -172,18 +172,27 @@ class _Host:
         return pid, ent
 
     def _state_of(self, ent):
-        pl = ent["plugin"]
-        if pl is None:
-            return None
-        if ent["kind"] == "VST2":
-            return pl.get_state()
-        try:
-            return base64.b64encode(bytes(pl.raw_state)).decode()
-        except Exception:
-            return None
+        # VST2/VST3 não devem receber consultas de estado concorrentes ao process().
+        with self.proc_lock:
+            pl = ent["plugin"]
+            if pl is None:
+                return None
+            if ent["kind"] == "VST2":
+                return pl.get_state()
+            try:
+                return base64.b64encode(bytes(pl.raw_state)).decode()
+            except Exception:
+                return None
 
     # ---------------------------------------------------------------- janela do plugin
     def _resize(self, pid, w, h):
+        # audioMasterSizeWindow pode ser chamado pela thread de áudio do VST.
+        # Nunca manipular QWidget diretamente fora da thread gráfica.
+        bridge = getattr(self, "_resize_bridge", None)
+        if self.use_qt and bridge is not None:
+            bridge.resize_requested.emit(int(pid), int(w), int(h))
+
+    def _apply_resize(self, pid, w, h):
         win = self.windows.get(pid)
         if win is not None and self.use_qt:
             fit_window(win, int(w), int(h))
@@ -213,18 +222,20 @@ class _Host:
         class Win(QWidget):
             def closeEvent(self, ev):
                 try:
-                    pl.close_editor()
+                    with host.proc_lock:
+                        pl.close_editor()
                 finally:
                     host.windows.pop(pid, None)
                     host.event(ev="editor_closed", id=pid, state=host._state_of(ent))
                 ev.accept()
         w = Win()
         w.setWindowTitle(f"{ent['name']} — MGA Encoder")
-        size = pl.editor_rect() or (640, 400)
-        fit_window(w, *size)
-        w.show()
-        self.windows[pid] = w
-        got = pl.open_editor(int(w.winId()))
+        with self.proc_lock:
+            size = pl.editor_rect() or (640, 400)
+            fit_window(w, *size)
+            w.show()
+            self.windows[pid] = w
+            got = pl.open_editor(int(w.winId()))
         if got:                                              # alguns plugins só informam o tamanho depois de abrir
             fit_window(w, *got)
         self.event(ev="editor_opened", id=pid)
@@ -264,7 +275,9 @@ class _Host:
                 self.reply(rid, ok=True)
                 self._open_editor(cmd["id"])
             elif name == "states":
-                self.reply(rid, ok=True, states={str(i): self._state_of(e) for i, e in self.entries.items()})
+                with self.proc_lock:
+                    states = {str(i): self._state_of(e) for i, e in self.entries.items()}
+                self.reply(rid, ok=True, states=states)
             elif name == "ping":
                 self.reply(rid, ok=True)
             elif name == "shutdown":
@@ -274,26 +287,37 @@ class _Host:
             self.reply(rid, ok=False, error=f"{ex}")
 
     def idle_editors(self):
-        for pid in list(self.windows):
-            e = self.entries.get(pid)
-            if e and e["plugin"] is not None:
-                try:
-                    e["plugin"].idle()
-                except Exception:
-                    pass
-        for e in self.entries.values():
-            if e.get("test_editor"):
-                e["plugin"].idle()
+        # idle() também chama a API nativa do plugin; serializa com process()/close().
+        with self.proc_lock:
+            for pid in list(self.windows):
+                e = self.entries.get(pid)
+                if e and e["plugin"] is not None:
+                    try:
+                        e["plugin"].idle()
+                    except Exception:
+                        pass
+            for e in self.entries.values():
+                if e.get("test_editor"):
+                    try:
+                        e["plugin"].idle()
+                    except Exception:
+                        pass
 
     # ---------------------------------------------------------------- laço principal
     def run(self):
         threading.Thread(target=self.reader, daemon=True).start()
         threading.Thread(target=self.audio_loop, daemon=True).start()
         if self.use_qt:
-            from PySide6.QtCore import QTimer
+            from PySide6.QtCore import QObject, QTimer, Qt, Signal
             from PySide6.QtWidgets import QApplication
             app = QApplication.instance() or QApplication([])
             app.setQuitOnLastWindowClosed(False)
+
+            class _ResizeBridge(QObject):
+                resize_requested = Signal(int, int, int)
+
+            self._resize_bridge = _ResizeBridge()
+            self._resize_bridge.resize_requested.connect(self._apply_resize, Qt.QueuedConnection)
 
             def pump():
                 while True:
