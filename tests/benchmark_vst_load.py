@@ -19,11 +19,14 @@ from pathlib import Path
 import numpy as np
 import psutil
 
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 import vstchain
 
 # Garante que cada auxiliar execute o despachante real do aplicativo (main.py),
 # mesmo quando o benchmark é iniciado a partir da pasta tests.
-vstchain.VstChain.host_cmd = [sys.executable, str(Path(__file__).resolve().parents[1] / "main.py")]
+vstchain.VstChain.host_cmd = [sys.executable, str(ROOT / "main.py")]
+
 
 
 SR = 48000
