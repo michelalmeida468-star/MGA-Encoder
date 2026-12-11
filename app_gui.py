@@ -604,7 +604,9 @@ class DestDialog(QDialog):
             if index >= 0:
                 combo.setCurrentIndex(index)
             combo.blockSignals(False)
-        self._source_rows()
+        mode = self.cb_audio_source.currentData()
+        self.cb_audio_input.setEnabled(mode == "input")
+        self.cb_audio_output.setEnabled(mode == "output")
 
     def _source_rows(self, *_):
         if not hasattr(self, "cb_audio_source"):
