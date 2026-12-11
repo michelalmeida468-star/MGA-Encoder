@@ -228,17 +228,30 @@ class VstChain:
                                    state=entry.get("state"), error=error, editor_open=False))
 
     def remove(self, i):
+        # Só confirma a remoção local depois que o processo auxiliar confirmar a
+        # remoção real. Antes, um timeout deixava a UI sem o item enquanto o host
+        # continuava processando o plugin.
         with self._lock:
             if not 0 <= i < len(self.items):
-                return
-            it = self.items.pop(i)
+                return False
+            it = self.items[i]
+        if it.get("editor_open"):
+            raise RuntimeError("Feche a janela de configuração deste plugin antes de removê-lo.")
         if it.get("hid") and self._alive:
+            reply = self._request({"cmd": "remove", "id": it["hid"]}, timeout=10)
+            if not reply.get("ok"):
+                raise RuntimeError(reply.get("error", "O processo auxiliar não confirmou a remoção."))
+        with self._lock:
+            # Usa a identidade do item, não o índice antigo: evita remover outro
+            # plugin caso a lista tenha mudado enquanto a operação aguardava.
             try:
-                self._request({"cmd": "remove", "id": it["hid"]}, timeout=10)
-            except Exception:
-                pass
-        if not any(x.get("hid") for x in self.items):
+                self.items.remove(it)
+            except ValueError:
+                return False
+            has_loaded = any(x.get("hid") for x in self.items)
+        if not has_loaded:
             self._stop_host()                      # sem plugins: libera o processo (programa fica mais leve)
+        return True
 
     def move(self, i, delta):
         with self._lock:
