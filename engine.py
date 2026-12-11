@@ -453,7 +453,7 @@ class Destination:
 
     def processing_active(self):
         """Estado combinado do processamento interno e dos plugins desta estação."""
-        if self.processing_bypass:
+        if getattr(self, "processing_bypass", False):
             return False
         return bool(self.station_processor.active() or (self.station_vst is not None and self.station_vst.active()))
 
