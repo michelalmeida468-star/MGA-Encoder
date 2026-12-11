@@ -2701,6 +2701,14 @@ class MainWindow(QMainWindow):
             head.addWidget(summary)
             processing = QLabel("PROCESSAMENTO INATIVO"); processing.setObjectName("stationProcessing")
             processing.setMinimumWidth(54); processing.setMaximumWidth(118); processing.setWordWrap(True); processing.setAlignment(Qt.AlignCenter); processing.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Preferred)
+            bypass = QPushButton("BYPASS" if cfg.get("processing_bypass", False) else "BYPASS")
+            bypass.setObjectName("stationAction")
+            bypass.setCheckable(True)
+            bypass.setChecked(bool(cfg.get("processing_bypass", False)))
+            bypass.setMinimumWidth(66)
+            bypass.setToolTip("Desvia todo o processamento desta estação (predefinições internas e plugins VST2/VST3), mantendo o áudio, o ganho de saída e o limitador de segurança.")
+            bypass.setStyleSheet("QPushButton:checked{background:#b45309;color:#ffffff;border:1px solid #d97706;font-weight:800;}")
+            bypass.clicked.connect(lambda checked=False, sid=station_id: self._station_processing_bypass(sid, checked))
 
             toggle = QPushButton("▶ Iniciar"); toggle.setObjectName("stationStart")
             toggle.setCursor(Qt.PointingHandCursor)
@@ -2715,6 +2723,7 @@ class MainWindow(QMainWindow):
             mini_vu.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             head.addWidget(mini_vu, 1)
             head.addWidget(processing)
+            head.addWidget(bypass)
             metadata = QPushButton("Config."); metadata.setObjectName("stationAction"); metadata.setToolTip("Abrir configurações técnicas desta estação")
             color_btn = QPushButton("●"); color_btn.setObjectName("stationAction")
             color_btn.setFixedWidth(32); color_btn.setToolTip("Escolher cor de identificação desta estação")
@@ -2800,7 +2809,7 @@ class MainWindow(QMainWindow):
             self.station_cards_layout.addWidget(card)
             self._station_card_refs[station_id] = (state, toggle, source, processing, summary)
             self._station_expand_refs[station_id] = (details, expand)
-            self._station_visual_refs[station_id] = {"card":card,"color_button":color_btn,"vu_meter":station_vu,"mini_vu":mini_vu,"metrics":metrics,"program":program,"processing":processing_detail,"fader":station_fader,"fader_value":fader_value}
+            self._station_visual_refs[station_id] = {"card":card,"color_button":color_btn,"vu_meter":station_vu,"mini_vu":mini_vu,"metrics":metrics,"program":program,"processing":processing_detail,"bypass":bypass,"fader":station_fader,"fader_value":fader_value}
         self.station_cards_layout.addStretch(1)
 
     def _toggle_station_details(self, station_id):
@@ -2911,6 +2920,19 @@ class MainWindow(QMainWindow):
             f"QPushButton#{button.objectName()}{{background:{color};color:#fff;border:1px solid rgba(255,255,255,35);"
             "border-radius:7px;padding:5px 16px;min-height:34px;font-size:12px;font-weight:800;}"
         )
+
+    def _station_processing_bypass(self, station_id, enabled):
+        cfg = next((item for item in self._dests() if item.get("id") == station_id), None)
+        if cfg is None:
+            return
+        cfg["processing_bypass"] = bool(enabled)
+        destination = self.engine.dests.get(station_id)
+        if destination is not None:
+            destination.set_processing_bypass(enabled)
+        self.save()
+        self._update_table_cells()
+        self._log_line("[{}] BYPASS geral do processamento {}.".format(
+            cfg.get("name", "Estação"), "ativado" if enabled else "desativado"))
 
     def _card_toggle_by_id(self, station_id):
         cfg = next((item for item in self._dests() if item.get("id") == station_id), None)
@@ -3153,10 +3175,18 @@ class MainWindow(QMainWindow):
                     active_processing = bool(d and d.processing_active())
                 except Exception:
                     active_processing = False
-                processing_label.setText("● Processamento ativo" if active_processing else "○ Processamento inativo")
+                bypass_button = getattr(self, "_station_visual_refs", {}).get(c["id"], {}).get("bypass")
+                bypass_on = bool(c.get("processing_bypass", False))
+                if bypass_button is not None:
+                    bypass_button.blockSignals(True)
+                    bypass_button.setChecked(bypass_on)
+                    bypass_button.setText("BYPASS ATIVO" if bypass_on else "BYPASS")
+                    bypass_button.setToolTip("Processamento totalmente desviado nesta estação. Clique para restaurar DSP interno e plugins VST." if bypass_on else "Desvia todo o processamento desta estação: predefinições internas e plugins VST2/VST3. Ganho de saída e limiter de segurança permanecem.")
+                    bypass_button.blockSignals(False)
+                processing_label.setText("■ BYPASS GERAL ATIVO" if bypass_on else ("● Processamento ativo" if active_processing else "○ Processamento inativo"))
                 processing_label.setStyleSheet(
                     "font-size:11px;font-weight:700;padding:5px 8px;border-radius:6px;border:0;"
-                    + ("color:#20a464;background:rgba(32,164,100,0.12);" if active_processing else "color:palette(mid);background:palette(alternate-base);")
+                    + ("color:#d97706;background:rgba(217,119,6,0.14);" if bypass_on else ("color:#20a464;background:rgba(32,164,100,0.12);" if active_processing else "color:palette(mid);background:palette(alternate-base);"))
                 )
                 toggle.setText("■ Parar" if running else "▶ Iniciar")
                 toggle.setObjectName("stationStop" if running else "stationStart")
