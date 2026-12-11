@@ -185,7 +185,9 @@ class DestDialog(QDialog):
         self.monitor_timer = QTimer(self)
         self.monitor_timer.timeout.connect(self._update_monitor)
         self.monitor_timer.start(500)
-        self._update_monitor()
+        # Primeiro deixa o Qt pintar a janela. A leitura do estado da estação
+        # ocorre depois, sem bloquear a exibição inicial do diálogo.
+        QTimer.singleShot(30, self._update_monitor)
 
     def _tab_selection_effect(self, index):
         # O realce da aba selecionada acompanha imediatamente a configuração ativa.
