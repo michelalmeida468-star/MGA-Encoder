@@ -380,6 +380,7 @@ class Destination:
         # Cadeia DSP exclusiva desta estação: preset, estado dinâmico, ganho e limiter próprios.
         self.station_processor = Processor(None, None)
         self.station_vst = None  # cadeia VST2/VST3 exclusiva desta estação
+        self._station_vst_lock = threading.RLock()
         # BYPASS geral da estação: desvia DSP interno e VST sem alterar presets/ajustes.
         self.processing_bypass = bool(cfg.get("processing_bypass", False))
         # Medição própria desta transmissão: entrada pré-DSP e saída pós-DSP/ganho/limitador.
@@ -406,28 +407,30 @@ class Destination:
         """Carrega a cadeia VST exclusiva e troca sem interromper a cadeia anterior."""
         import vstchain
         wanted = cfg.get("station_vst_plugins", []) or []
-        current = self.station_vst.to_config(refresh=False) if self.station_vst is not None else []
+        with self._station_vst_lock:
+            current_chain = self.station_vst
+            current = current_chain.to_config(refresh=False) if current_chain is not None else []
         def signature(entries):
             return [(x.get("path"), bool(x.get("enabled", True)), x.get("state")) for x in entries]
-        if self.station_vst is not None and signature(current) == signature(wanted):
+        if current_chain is not None and signature(current) == signature(wanted):
             return
-        old_chain = self.station_vst
-        if not wanted:
-            self.station_vst = None
-            if old_chain is not None:
-                old_chain.close()
-            return
-        candidate = vstchain.VstChain()
-        candidate.log = self.log
+        candidate = None
         errors = []
-        for entry in wanted:
-            try:
-                candidate.add(entry["path"], bool(entry.get("enabled", True)), entry.get("state"))
-            except Exception as exc:
-                candidate.add_failed(entry, str(exc))
-                errors.append("{}: {}".format(entry.get("path", "plugin"), exc))
-        self.station_vst = candidate
-        if old_chain is not None:
+        if wanted:
+            candidate = vstchain.VstChain()
+            candidate.log = self.log
+            for entry in wanted:
+                try:
+                    candidate.add(entry["path"], bool(entry.get("enabled", True)), entry.get("state"))
+                except Exception as exc:
+                    candidate.add_failed(entry, str(exc))
+                    errors.append("{}: {}".format(entry.get("path", "plugin"), exc))
+        # O áudio mantém o lock durante process(); a cadeia antiga só é encerrada
+        # depois que nenhum bloco puder mais estar usando sua instância.
+        with self._station_vst_lock:
+            old_chain = self.station_vst
+            self.station_vst = candidate
+        if old_chain is not None and old_chain is not candidate:
             old_chain.close()
         if errors:
             self.log("Falha ao carregar plugin(s) desta estação: " + " | ".join(errors))
@@ -455,7 +458,9 @@ class Destination:
         """Estado combinado do processamento interno e dos plugins desta estação."""
         if getattr(self, "processing_bypass", False):
             return False
-        return bool(self.station_processor.active() or (self.station_vst is not None and self.station_vst.active()))
+        with self._station_vst_lock:
+            chain = self.station_vst
+            return bool(self.station_processor.active() or (chain is not None and chain.active()))
 
     def process_station_audio(self, block, already_processed=False):
         """Mede e processa o áudio pela cadeia exclusiva desta estação."""
@@ -486,8 +491,10 @@ class Destination:
             self.last_gain_reduction_db = 0.0
         else:
             processed = self.station_processor.process(source, INT_SR)
-            if self.station_vst is not None and self.station_vst.active():
-                processed = self.station_vst.process(processed, INT_SR)
+            with self._station_vst_lock:
+                chain = self.station_vst
+                if chain is not None and chain.active():
+                    processed = chain.process(processed, INT_SR)
         self.last_gain_reduction_db = float(self.station_processor.last_gain_reduction_db)
         pre_limiter = self.station_processor.apply_output_gain(processed)
         if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
