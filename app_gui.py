@@ -554,6 +554,7 @@ class DestDialog(QDialog):
         row = self.station_vst_list.currentRow()
         if row < 0:
             return
+        # A remoção depende de IPC com o processo do plugin; mantém a UI livre.
         # A remoção pode depender de IPC com o processo do plugin. Executa fora
         # da thread gráfica e só atualiza a lista após confirmação do host.
         self._run_station_vst_job(
