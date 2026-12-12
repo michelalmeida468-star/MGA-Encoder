@@ -490,18 +490,55 @@ class StationLedMeter(QWidget):
         super().__init__(parent)
         self.compact = bool(compact)
         self.left = self.right = -90.0
+        self.target_left = self.target_right = -90.0
         self.clip_left = self.clip_right = False
+        self._clip_until = [0.0, 0.0]
+        self._last_smooth = time.monotonic()
+        self._smooth_timer = QTimer(self)
+        self._smooth_timer.setInterval(16)  # animação visual a 60 Hz, independente da leitura do áudio
+        self._smooth_timer.timeout.connect(self._smooth_levels)
         self.setMinimumSize(128 if self.compact else 300, 38 if self.compact else 66)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setToolTip("VU estéreo horizontal compacto · escala dBFS · verde: normal; amarelo: elevado; vermelho: próximo do clipping.")
+        self.setToolTip("Medidor estéreo de pico dBFS com resposta visual suavizada · verde: normal; amarelo: elevado; vermelho: próximo do clipping.")
 
     def set_levels(self, left, right):
-        left, right = float(left), float(right)
-        clip_left, clip_right = left >= 0.0, right >= 0.0
-        if (abs(left-self.left) >= 0.25 or abs(right-self.right) >= 0.25 or
-                clip_left != self.clip_left or clip_right != self.clip_right):
-            self.left, self.right = left, right
-            self.clip_left, self.clip_right = clip_left, clip_right
+        self.target_left = max(-90.0, min(6.0, float(left)))
+        self.target_right = max(-90.0, min(6.0, float(right)))
+        now = time.monotonic()
+        if self.target_left >= 0.0:
+            self._clip_until[0] = now + 0.8
+        if self.target_right >= 0.0:
+            self._clip_until[1] = now + 0.8
+        self.clip_left = now < self._clip_until[0]
+        self.clip_right = now < self._clip_until[1]
+        if not self._smooth_timer.isActive():
+            self._last_smooth = now
+            self._smooth_timer.start()
+
+    def _smooth_levels(self):
+        now = time.monotonic()
+        dt = max(0.001, min(0.060, now - self._last_smooth))
+        self._last_smooth = now
+        changed = False
+        for attr, target in (("left", self.target_left), ("right", self.target_right)):
+            current = getattr(self, attr)
+            # Ataque rápido para acompanhar transientes; queda um pouco mais lenta
+            # para que a barra não fique tremendo nem pareça atrasada.
+            tau = 0.045 if target > current else 0.180
+            alpha = 1.0 - __import__("math").exp(-dt / tau)
+            value = current + (target - current) * alpha
+            if abs(value - current) >= 0.035:
+                setattr(self, attr, value)
+                changed = True
+        self.clip_left = now < self._clip_until[0]
+        self.clip_right = now < self._clip_until[1]
+        if changed or self.clip_left or self.clip_right:
+            self.update()
+        settled = (abs(self.left - self.target_left) < 0.06 and
+                   abs(self.right - self.target_right) < 0.06)
+        if settled and not self.clip_left and not self.clip_right:
+            self.left, self.right = self.target_left, self.target_right
+            self._smooth_timer.stop()
             self.update()
 
     @staticmethod
