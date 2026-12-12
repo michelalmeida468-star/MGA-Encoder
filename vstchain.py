@@ -228,6 +228,20 @@ class VstChain:
     # ---------------------------------------------------------------- gerenciamento da lista
     def add(self, path, enabled=True, state_b64=None):
         low = path.lower().rstrip("/\\")
+        # O MGA Processador é a unidade principal de processamento por estação:
+        # não deve aparecer duas vezes quando a DLL automática também foi salva
+        # manualmente nas configurações. Compara caminhos canônicos para cobrir
+        # diferenças de maiúsculas, caminhos relativos e junctions/symlinks.
+        if os.path.basename(low) == "mga processador.dll":
+            canonical = os.path.normcase(os.path.realpath(os.path.abspath(path)))
+            with self._lock:
+                duplicate = next((it for it in self.items
+                                  if os.path.basename(str(it.get("path", "")).lower().rstrip("/\\")) == "mga processador.dll"
+                                  and os.path.normcase(os.path.realpath(os.path.abspath(it.get("path", "")))) == canonical), None)
+            if duplicate is not None:
+                duplicate["enabled"] = bool(enabled)
+                self._sync()
+                return
         if not (low.endswith((".vst3", ".dll")) or low.startswith("builtin:")
                 or (sys.platform != "win32" and low.endswith(".so"))):
             raise ValueError("Escolha um plugin VST3 (.vst3) ou VST2 (.dll).")
