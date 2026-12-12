@@ -17,7 +17,7 @@ if str(ROOT) not in sys.path:
 from app_gui import MainWindow
 from settings import DEST_DEFAULTS, Settings
 from vstchain import VstChain
-from vst2host import Vst2Plugin, audioMasterAutomate
+from vst2host import Vst2Plugin, audioMasterAutomate, audioMasterUpdateDisplay
 
 
 class CrashRecoveryTests(unittest.TestCase):
@@ -113,6 +113,12 @@ class CrashRecoveryTests(unittest.TestCase):
         plugin._master(None, audioMasterAutomate, 4, 0, None, 0.75)
         plugin._master(None, audioMasterAutomate, 4, 0, None, 0.80)
         self.assertEqual(calls, ["changed"])
+        preset_plugin = Vst2Plugin.__new__(Vst2Plugin)
+        preset_calls = []
+        preset_plugin.on_state_changed = lambda: preset_calls.append("preset")
+        preset_plugin._last_state_notify = 0.0
+        preset_plugin._master(None, audioMasterUpdateDisplay, 0, 0, None, 0.0)
+        self.assertEqual(preset_calls, ["preset"])
 
     def test_vst_parameter_change_event_requests_immediate_persistence(self):
         chain = VstChain()
