@@ -48,10 +48,9 @@ Name: "autostart"; Description: "Iniciar o MGA Encoder junto com o Windows (mini
 
 [Files]
 Source: "dist\MGAEncoder\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-; Se a DLL estiver na pasta plugins durante a compilação, instala o processador junto ao Encoder.
-#if FileExists("plugins\MGA Processador.dll")
+; Obrigatório: o pipeline valida e prepara a DLL antes de chamar o Inno Setup.
+; A compilação falha se o processador oficial não estiver disponível.
 Source: "plugins\MGA Processador.dll"; DestDir: "{app}\plugins"; Flags: ignoreversion
-#endif
 Source: "about_icon.bmp"; Flags: dontcopy
 
 [Icons]
