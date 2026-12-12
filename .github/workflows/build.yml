@@ -247,8 +247,9 @@ jobs:
           $installer = (Resolve-Path 'installer_out/MGAEncoder-Setup.exe').Path
           $installDir = Join-Path $env:RUNNER_TEMP 'MGA Encoder Install Test'
           if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
-          & $installer /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$installDir"
-          if ($LASTEXITCODE -ne 0) { throw "Instalação silenciosa falhou: código $LASTEXITCODE" }
+          $installProcess = Start-Process -FilePath $installer -ArgumentList @('/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/DIR=$installDir") -Wait -PassThru
+          if ($installProcess.ExitCode -ne 0) { throw "Instalação silenciosa falhou: código $($installProcess.ExitCode)" }
+          Write-Host "Instalador finalizou com código $($installProcess.ExitCode)."
           $exe = Join-Path $installDir 'MGAEncoder.exe'
           $dll = Join-Path $installDir 'plugins\MGA Processador.dll'
           if (-not (Test-Path $exe)) { throw 'MGAEncoder.exe não foi instalado.' }
