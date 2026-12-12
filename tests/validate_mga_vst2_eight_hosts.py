@@ -1,4 +1,5 @@
 """Teste real do MGA Processador VST2 em oito hosts independentes."""
+import argparse
 import os
 import sys
 import numpy as np
@@ -7,12 +8,17 @@ from vstchain import VstChain
 
 
 def main():
-    plugin = os.path.abspath(os.path.join("plugins", "MGA Processador.dll"))
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--plugin", default=os.path.join("plugins", "MGA Processador.dll"))
+    parser.add_argument("--host", default="")
+    args = parser.parse_args()
+    plugin = os.path.abspath(args.plugin)
     if not os.path.isfile(plugin):
         raise SystemExit(f"DLL ausente: {plugin}")
 
     # Cada VstChain deve abrir seu próprio processo auxiliar, como ocorre por estação.
-    VstChain.host_cmd = [sys.executable, os.path.abspath("main.py")]
+    VstChain.host_cmd = ([args.host] if args.host else
+                         [sys.executable, os.path.abspath("main.py")])
     chains = []
     try:
         for index in range(8):
