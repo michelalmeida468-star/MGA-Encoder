@@ -26,7 +26,7 @@ except Exception:
     StreamResampler = None
 
 import rds
-from dsp import Processor, PRESETS as DSP_PRESETS, NEUTRO as DSP_NEUTRO
+from dsp import Processor, StageProfiler, PRESETS as DSP_PRESETS, NEUTRO as DSP_NEUTRO
 from servers import ConnectError, InternalStreamServer, connect_source, fetch_stats, update_metadata
 from vstchain import VstChain
 from winamp_dsp import WinampChain
@@ -380,6 +380,8 @@ class Destination:
         self._last_conn_err = (None, 0.0)
         # Cadeia DSP exclusiva desta estação: preset, estado dinâmico, ganho e limiter próprios.
         self.station_processor = Processor(None, None)
+        self.performance_profiler = StageProfiler()
+        self.station_processor.performance_profiler = self.performance_profiler
         self.station_vst = None  # cadeia VST2/VST3 exclusiva desta estação
         self._station_vst_lock = threading.RLock()
         self._last_processing_active = False
@@ -492,6 +494,7 @@ class Destination:
 
     def process_station_audio(self, block, already_processed=False):
         """Mede e processa o áudio pela cadeia exclusiva desta estação."""
+        metrics_started = time.perf_counter_ns()
         if getattr(block, "ndim", 0) == 2 and block.shape[0]:
             in_abs = np.abs(block)
             in_peak = np.max(in_abs, axis=0)
@@ -510,6 +513,7 @@ class Destination:
             else:
                 self.silence_since = None
                 self.silence_active = False
+        self.performance_profiler.record_ns("metrics_input", time.perf_counter_ns() - metrics_started)
         # Todas as fontes passam pelo processador próprio desta estação.
         # Nenhum bloco pré-processado globalmente é reutilizado na transmissão.
         source = np.asarray(block, dtype=np.float32)
@@ -525,6 +529,7 @@ class Destination:
                     processed = chain.process(processed, INT_SR)
         self.last_gain_reduction_db = float(self.station_processor.last_gain_reduction_db)
         pre_limiter = self.station_processor.apply_output_gain(processed)
+        metrics_started = time.perf_counter_ns()
         if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
             self.output_clip_samples += int(np.count_nonzero(np.abs(pre_limiter) > 1.0))
         out = self.station_processor.apply_limiter(pre_limiter)
@@ -548,6 +553,7 @@ class Destination:
             self.last_audio_health = "Sinal baixo"
         else:
             self.last_audio_health = "Áudio normal"
+        self.performance_profiler.record_ns("metrics_output", time.perf_counter_ns() - metrics_started)
         return out
 
     def log(self, msg):
@@ -656,17 +662,23 @@ class Destination:
                     continue
                 if block is None:
                     break
+                worker_started = time.perf_counter_ns()
                 try:
                     out = self.process_station_audio(block, already_processed=False)
                 except Exception as exc:
                     self.log(f"Falha no processamento individual; áudio em bypass de segurança: {exc}")
                     out = block
                 try:
+                    pcm_started = time.perf_counter_ns()
                     safe = np.clip(out, -1.0, 1.0)
-                    self.write((safe * 32767.0).astype("<i2").tobytes())
+                    pcm = (safe * 32767.0).astype("<i2").tobytes()
+                    self.performance_profiler.record_ns("pcm_conversion", time.perf_counter_ns() - pcm_started)
+                    self.write(pcm)
                 except Exception as exc:
                     if self.running:
                         self.log(f"Falha ao entregar áudio desta estação: {exc}")
+                finally:
+                    self.performance_profiler.record_ns("worker_block_total", time.perf_counter_ns() - worker_started)
 
         thread = threading.Thread(target=worker, name=f"MGA-SharedAudio-{self.id}", daemon=True)
         self._shared_audio_thread = thread
@@ -984,7 +996,12 @@ class Destination:
                     self.event("erro", f"Falha na gravação WAV: {exc}")
         with self._plock:
             p = self._proc
-            ok = p.write(pcm) if p else True
+            if p:
+                ffmpeg_started = time.perf_counter_ns()
+                ok = p.write(pcm)
+                self.performance_profiler.record_ns("ffmpeg_write", time.perf_counter_ns() - ffmpeg_started)
+            else:
+                ok = True
         if not ok and self.running:
             self._respawn_ev.set()
 
