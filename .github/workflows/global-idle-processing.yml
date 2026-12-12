@@ -1,0 +1,37 @@
+name: Auditoria de processamento global ocioso
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "audit/**"]
+    paths:
+      - "tests/benchmark_global_idle_processing.py"
+      - "dsp.py"
+      - ".github/workflows/global-idle-processing.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  benchmark:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Instalar dependências do DSP
+        run: |
+          python -m pip install --upgrade pip
+          pip install numpy pedalboard
+      - name: Medir custo do processamento global sem transmissão
+        run: python tests/benchmark_global_idle_processing.py
+      - name: Publicar relatório
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MGA-Global-Idle-Processing-Audit
+          path: global_idle_processing_results.json
+          if-no-files-found: warn
+          retention-days: 30
