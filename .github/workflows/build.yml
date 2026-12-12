@@ -3,7 +3,7 @@ name: Gerar MGA Encoder
 on:
   workflow_dispatch:
   push:
-    branches: [main, master]
+    branches: [main, master, fix/global-dsp-visibility-gate]
     tags: ["v*"]
 
 permissions:
@@ -150,6 +150,33 @@ jobs:
           }
           Write-Host "AAC-LC, MP3, Vorbis e Opus validados. HE-AAC não faz parte das opções do MGA Encoder."
 
+      - name: Baixar e validar MGA Processador VST2 x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $url = 'https://github.com/michelalmeida468-star/MGA-Processador/releases/download/mga-processador-vst2-v1/MGA-Processador-VST2-Windows-x64.zip'
+          Invoke-WebRequest -Uri $url -OutFile MGA-Processador-VST2-Windows-x64.zip -TimeoutSec 120
+          if (-not (Test-Path MGA-Processador-VST2-Windows-x64.zip) -or (Get-Item MGA-Processador-VST2-Windows-x64.zip).Length -lt 100KB) {
+            throw 'Pacote oficial do MGA Processador VST2 não foi baixado corretamente.'
+          }
+          Expand-Archive -Path MGA-Processador-VST2-Windows-x64.zip -DestinationPath vst2-package -Force
+          $dll = Get-ChildItem vst2-package -Recurse -Filter 'MGA Processador.dll' | Select-Object -First 1
+          if (-not $dll) { throw 'MGA Processador.dll não existe no pacote oficial.' }
+          $hash = (Get-FileHash $dll.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = '73aae55fa4279dbcfca1f612c4a6e715799cc9f4b60486fd2df9b44915b50a58'
+          if ($hash -ne $expected) { throw "SHA-256 da DLL não confere: $hash" }
+          $bytes = [IO.File]::ReadAllBytes($dll.FullName)
+          $peOffset = [BitConverter]::ToInt32($bytes, 0x3c)
+          if ([Text.Encoding]::ASCII.GetString($bytes, 0, 2) -ne 'MZ' -or [Text.Encoding]::ASCII.GetString($bytes, $peOffset, 4) -ne "PE`0`0") {
+            throw 'MGA Processador não é uma DLL PE válida.'
+          }
+          if ([BitConverter]::ToUInt16($bytes, $peOffset + 4) -ne 0x8664) { throw 'MGA Processador não é x64.' }
+          New-Item -ItemType Directory -Force plugins | Out-Null
+          Copy-Item $dll.FullName 'plugins/MGA Processador.dll' -Force
+          if (-not (Test-Path 'plugins/MGA Processador.dll')) { throw 'Não foi possível preparar a pasta plugins.' }
+          Write-Host "MGA Processador VST2 x64 validado. SHA-256: $hash"
+
       - name: Instalar captura da saída (opcional)
         continue-on-error: true
         run: pip install PyAudioWPatch
@@ -168,6 +195,12 @@ jobs:
           else { Write-Host "PyAudioWPatch ausente: a captura da saída (alto-falantes) ficará indisponível." }
           pyinstaller --noconfirm --clean --onedir --windowed --name MGAEncoder --icon icon.ico --add-binary "ffmpeg.exe;." --add-data "icon.png;." --collect-all pedalboard --collect-all sounddevice --collect-all _sounddevice_data @extra main.py
           if ($LASTEXITCODE -ne 0) { throw "Falha ao gerar o programa" }
+
+      - name: Validar oito instâncias reais do MGA Processador VST2
+        shell: pwsh
+        run: |
+          python tests/validate_mga_vst2_eight_hosts.py
+          if ($LASTEXITCODE -ne 0) { throw 'Falha no teste real de oito hosts VST2 independentes.' }
 
       - name: Relatório de tamanho dos arquivos instalados
         shell: pwsh
