@@ -4,6 +4,7 @@ import shutil
 import collections
 import copy
 import csv
+import ctypes
 import queue
 import sys
 import threading
@@ -69,6 +70,10 @@ def resource(name):
 
 class _PluginJobSignals(QObject):
     finished = Signal(object, object)
+
+
+class _VstStateSignals(QObject):
+    changed = Signal()
 
 
 class _PluginJob(QRunnable):
@@ -1088,6 +1093,16 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.s, self.cfg, self.engine = settings, settings.data, engine
         self.chain = engine.chain
+        self._system_shutdown = False
+        self._startup_sync_error = None
+        self._vst_state_signals = _VstStateSignals(self)
+        self._vst_state_signals.changed.connect(self._schedule_vst_recovery_checkpoint)
+        self.chain.on_state_changed = self._vst_state_signals.changed.emit
+        self.engine.vst_state_changed = self._vst_state_signals.changed.emit
+        if sys.platform == "win32":
+            ok, err = set_windows_startup(True, bool(self.cfg.get("start_minimized", True)))
+            self.cfg["start_with_windows"] = True
+            self._startup_sync_error = err if not ok else None
         self._migrate_station_sources()
         self._loading = False
         self._plugins_loading = False
@@ -1114,6 +1129,9 @@ class MainWindow(QMainWindow):
         self._recovery_save_timer = QTimer(self)
         self._recovery_save_timer.setSingleShot(True)
         self._recovery_save_timer.timeout.connect(self._save_recovery_ui_checkpoint)
+        self._vst_checkpoint_timer = QTimer(self)
+        self._vst_checkpoint_timer.setSingleShot(True)
+        self._vst_checkpoint_timer.timeout.connect(self._start_recovery_checkpoint)
         self.write_ui()
         self._load_plugins()
         self._refresh_profiles(select=self.s.active_profile)
@@ -1168,6 +1186,8 @@ class MainWindow(QMainWindow):
                     "\n\n".join(lines) + ("\n\nOutros arquivos também apresentam alertas." if len(wav_issues) > 8 else ""))
         except Exception as exc:
             self._log_line(f"Não foi possível executar o diagnóstico WAV: {exc}")
+        if self._startup_sync_error:
+            self._log_line("[Inicialização] Não foi possível ativar a inicialização automática do Windows: " + self._startup_sync_error)
         if self.s.load_error:
             self._log_line("[Recuperação] " + self.s.load_error)
             QMessageBox.warning(self, "Recuperação das configurações", self.s.load_error)
@@ -2325,7 +2345,9 @@ class MainWindow(QMainWindow):
         auto_layout = QVBoxLayout(automatic)
         auto_layout.setContentsMargins(14, 18, 14, 12)
         auto_layout.setSpacing(8)
-        self.chk_win = QCheckBox("Iniciar o MGA Encoder junto com o Windows")
+        self.chk_win = QCheckBox("Iniciar o MGA Encoder junto com o Windows (obrigatório para recuperação)")
+        self.chk_win.setEnabled(False)
+        self.chk_win.setToolTip("A inicialização automática é mantida ativa para permitir a recuperação após reinicializações inesperadas.")
         self.chk_min = QCheckBox("Ao iniciar com o Windows, abrir minimizado na bandeja")
         self.chk_tray = QCheckBox("Ao minimizar, enviar o programa para a bandeja do sistema")
         self.chk_win.toggled.connect(self._apply_startup)
@@ -2459,9 +2481,9 @@ class MainWindow(QMainWindow):
     # ================================================================ config <-> UI
     def write_ui(self):
         c, self._loading = self.cfg, True
-        if sys.platform == "win32":                      # o registro manda (o instalador também grava lá)
+        if sys.platform == "win32":                      # recuperação exige inicialização automática
             on, minimized = get_windows_startup()
-            c["start_with_windows"] = on
+            c["start_with_windows"] = True
             if on:
                 c["start_minimized"] = minimized
         self.cb_theme.setCurrentIndex(max(0, self.cb_theme.findText(c.get("theme") or themes.DEFAULT_THEME)))
@@ -2476,7 +2498,7 @@ class MainWindow(QMainWindow):
         self.chk_auto.setChecked(bool(c["auto_start_on_signal"]))
         self.sp_thr.setValue(int(c["signal_threshold_db"]))
         self.sp_hold.setValue(int(c["signal_hold_ms"]))
-        self.chk_win.setChecked(bool(c["start_with_windows"]))
+        self.chk_win.setChecked(True if sys.platform == "win32" else bool(c["start_with_windows"]))
         self.chk_min.setChecked(bool(c["start_minimized"]))
         self.chk_tray.setChecked(bool(c["minimize_to_tray"]))
         if c.get("light_mode") is None:                         # automático: computadores com poucos núcleos usam o modo leve
@@ -2708,7 +2730,8 @@ class MainWindow(QMainWindow):
     def _apply_startup(self, *_):
         if self._loading:
             return
-        ok, err = set_windows_startup(self.chk_win.isChecked(), self.chk_min.isChecked())
+        self.chk_win.setChecked(True)
+        ok, err = set_windows_startup(True, self.chk_min.isChecked())
         if not ok:
             QMessageBox.warning(self, "Início com o Windows", f"Não foi possível configurar: {err}")
 
@@ -3578,8 +3601,16 @@ class MainWindow(QMainWindow):
             restored += bool(self._start_dest(cfg, auto=True))
         self._log_line(f"[Recuperação] Retomada solicitada para {len(wanted)} estação(ões); {restored} iniciada(s) ou já ativas.")
 
+    def _schedule_vst_recovery_checkpoint(self):
+        """Agenda checkpoint após notificação nativa de mudança de parâmetro/preset VST."""
+        if not self._quitting and hasattr(self, "_vst_checkpoint_timer"):
+            self._vst_checkpoint_timer.start(180)
+
     def _start_recovery_checkpoint(self):
-        if self._recovery_checkpoint_busy or self._quitting:
+        if self._quitting:
+            return
+        if self._recovery_checkpoint_busy:
+            self._recovery_checkpoint_pending = True
             return
         self._recovery_checkpoint_busy = True
 
@@ -3600,6 +3631,9 @@ class MainWindow(QMainWindow):
         self._recovery_checkpoint_busy = False
         if error is not None:
             self._log_line("[Checkpoint] Não foi possível consultar o estado dos plugins: " + str(error))
+            if getattr(self, "_recovery_checkpoint_pending", False) and not self._quitting:
+                self._recovery_checkpoint_pending = False
+                self._vst_checkpoint_timer.start(180)
             return
         if self._quitting:
             return
@@ -3621,6 +3655,9 @@ class MainWindow(QMainWindow):
                 self._log_line("[Checkpoint] Falha ao gravar recuperação: " + self._settings_save_error())
         except Exception as exc:
             self._log_line("[Checkpoint] Erro ao preparar a recuperação: " + str(exc))
+        if getattr(self, "_recovery_checkpoint_pending", False) and not self._quitting:
+            self._recovery_checkpoint_pending = False
+            self._vst_checkpoint_timer.start(180)
 
     def _start_dest(self, c, auto=False):
         warn = self._auto_fail if auto else self._warn
@@ -4107,6 +4144,21 @@ class MainWindow(QMainWindow):
             self.hide()
             self.setWindowState(Qt.WindowNoState)     # ao reabrir volta normal (não "minimizada fantasma")
 
+    def nativeEvent(self, eventType, message):
+        # Durante reinicialização/desligamento do Windows, preservar o checkpoint
+        # das estações no ar. Fechamento voluntário continua limpando a retomada.
+        if sys.platform == "win32":
+            try:
+                from ctypes import wintypes
+                msg = ctypes.cast(int(message), ctypes.POINTER(wintypes.MSG)).contents
+                if msg.message == 0x0011:  # WM_QUERYENDSESSION
+                    self._system_shutdown = True
+                elif msg.message == 0x0016:  # WM_ENDSESSION
+                    self._system_shutdown = bool(msg.wParam)
+            except Exception:
+                pass
+        return super().nativeEvent(eventType, message)
+
     def closeEvent(self, ev):
         if not self._quitting and self.engine.streaming and self.tray.isVisible():
             ev.ignore()
@@ -4133,9 +4185,19 @@ class MainWindow(QMainWindow):
         self._quitting = True
         if hasattr(self, "_recovery_checkpoint_timer"):
             self._recovery_checkpoint_timer.stop()
-        # Encerramento solicitado é limpo: não retomar no próximo boot.
-        self.cfg["resume_destination_ids"] = []
-        self.cfg["resume_on_launch"] = False
+        if self._system_shutdown:
+            # Reinicialização/desligamento do Windows não é uma saída voluntária.
+            self.cfg["resume_destination_ids"] = [sid for sid, dest in self.engine.dests.items() if dest.running]
+            self.cfg["resume_on_launch"] = bool(self.cfg["resume_destination_ids"])
+            self.cfg["vst_plugins"] = self.chain.to_config(refresh=False)
+            for cfg in self._dests():
+                dest = self.engine.dests.get(cfg.get("id"))
+                if dest and dest.station_vst is not None:
+                    cfg["station_vst_plugins"] = dest.station_vst.to_config(refresh=False)
+        else:
+            # Encerramento solicitado é limpo: não retomar no próximo boot.
+            self.cfg["resume_destination_ids"] = []
+            self.cfg["resume_on_launch"] = False
         try:
             self.save()
         finally:
