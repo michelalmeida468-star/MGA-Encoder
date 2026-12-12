@@ -400,6 +400,12 @@ class Destination:
         self._station_thread = None
         self._station_stop = None
         self._station_last_audio = None
+        # Fonte compartilhada: worker/fila próprios para não bloquear outras estações.
+        self._shared_audio_q = None
+        self._shared_audio_stop = None
+        self._shared_audio_thread = None
+        self._shared_audio_drops = 0
+        self._shared_audio_last_drop_log = 0.0
         self.last_gain_reduction_db = 0.0
         self._configure_station_dsp(self.cfg)
         self._configure_station_vst(self.cfg)
@@ -591,6 +597,8 @@ class Destination:
         try:
             if self.cfg.get("audio_source_mode", "shared") != "shared":
                 self._start_station_capture()
+            else:
+                self._start_shared_audio_worker()
         except Exception:
             self.running = False
             self._stop.set()
@@ -613,6 +621,7 @@ class Destination:
             return
         self.stop_recording()
         self.running = False
+        self._stop_shared_audio_worker()
         self._stop.set()
         for t in self._threads:
             t.join(timeout=2)
@@ -627,6 +636,86 @@ class Destination:
         self.status = "Parado"
         self.event("parou", "Parada")
         self.log("Encerrada.")
+
+    def _start_shared_audio_worker(self):
+        """Worker exclusivo para áudio compartilhado, com fila curta e limitada."""
+        if self._shared_audio_thread is not None and self._shared_audio_thread.is_alive():
+            return
+        audio_q = queue.Queue(maxsize=3)
+        stop = threading.Event()
+        self._shared_audio_q = audio_q
+        self._shared_audio_stop = stop
+
+        def worker():
+            while not stop.is_set():
+                try:
+                    block = audio_q.get(timeout=0.05)
+                except queue.Empty:
+                    continue
+                if block is None:
+                    break
+                try:
+                    out = self.process_station_audio(block, already_processed=False)
+                except Exception as exc:
+                    self.log(f"Falha no processamento individual; áudio em bypass de segurança: {exc}")
+                    out = block
+                try:
+                    safe = np.clip(out, -1.0, 1.0)
+                    self.write((safe * 32767.0).astype("<i2").tobytes())
+                except Exception as exc:
+                    if self.running:
+                        self.log(f"Falha ao entregar áudio desta estação: {exc}")
+
+        thread = threading.Thread(target=worker, name=f"MGA-SharedAudio-{self.id}", daemon=True)
+        self._shared_audio_thread = thread
+        thread.start()
+
+    def enqueue_shared_audio(self, block):
+        """Enfileira sem esperar o DSP/VST; descarta áudio antigo quando a estação atrasa."""
+        audio_q = self._shared_audio_q
+        stop = self._shared_audio_stop
+        if audio_q is None or stop is None or stop.is_set() or not self.running:
+            return False
+        item = np.array(block, dtype=np.float32, copy=True, order="C")
+        try:
+            audio_q.put_nowait(item)
+            return True
+        except queue.Full:
+            try:
+                audio_q.get_nowait()
+            except queue.Empty:
+                pass
+            self._shared_audio_drops += 1
+            now = time.monotonic()
+            if now - self._shared_audio_last_drop_log >= 5.0:
+                self._shared_audio_last_drop_log = now
+                self.log(f"Processamento atrasado; descartados {self._shared_audio_drops} blocos antigos para preservar o tempo real.")
+            try:
+                audio_q.put_nowait(item)
+                return True
+            except queue.Full:
+                self._shared_audio_drops += 1
+                return False
+
+    def _stop_shared_audio_worker(self):
+        stop, self._shared_audio_stop = self._shared_audio_stop, None
+        audio_q, self._shared_audio_q = self._shared_audio_q, None
+        thread, self._shared_audio_thread = self._shared_audio_thread, None
+        if stop:
+            stop.set()
+        if audio_q is not None:
+            try:
+                audio_q.put_nowait(None)
+            except queue.Full:
+                try:
+                    audio_q.get_nowait()
+                    audio_q.put_nowait(None)
+                except (queue.Empty, queue.Full):
+                    pass
+        if thread and thread.is_alive() and thread is not threading.current_thread():
+            thread.join(timeout=1.5)
+            if thread.is_alive():
+                self.log("Aviso: worker de áudio compartilhado não encerrou no prazo de segurança.")
 
     def _start_station_capture(self):
         """Abre uma fonte exclusiva e um worker isolado desta estação."""
@@ -919,14 +1008,19 @@ class Destination:
             if new_mode == "shared" and self.eng._cap is None:
                 return "Fonte não alterada: ative primeiro a captura compartilhada ou selecione uma fonte exclusiva."
             self._stop_station_capture()
+            if old.get("audio_source_mode", "shared") == "shared":
+                self._stop_shared_audio_worker()
             self.cfg = new
             self._configure_station_dsp(new)
             self._configure_station_vst(new)
             try:
                 if new_mode != "shared":
                     self._start_station_capture()
+                elif self.running:
+                    self._start_shared_audio_worker()
             except Exception as exc:
                 self._stop_station_capture()
+                self._stop_shared_audio_worker()
                 self.cfg = old
                 rollback_error = None
                 if old.get("audio_source_mode", "shared") != "shared":
@@ -934,6 +1028,8 @@ class Destination:
                         self._start_station_capture()
                     except Exception as rollback_exc:
                         rollback_error = rollback_exc
+                elif self.running:
+                    self._start_shared_audio_worker()
                 self._configure_station_dsp(old)
                 self._configure_station_vst(old)
                 self.event("erro", f"Falha ao trocar fonte; configuração anterior restaurada: {exc}")
@@ -1371,18 +1467,15 @@ class Engine:
         return [to_db(p[0]), to_db(p[1]) if len(p) > 1 else to_db(p[0])]
 
     def _write_all(self, audio):
-        """Distribui áudio float32; cada estação processa sua própria cadeia antes do encoder."""
+        """Distribui áudio sem bloquear: cada estação processa em seu próprio worker."""
         for d in list(self.dests.values()):
             if not d.running or d.cfg.get("audio_source_mode", "shared") != "shared":
                 continue
             try:
-                station_out = d.process_station_audio(audio, already_processed=False)
-                safe = np.clip(station_out, -1.0, 1.0)
-                d.write((safe * 32767.0).astype("<i2").tobytes())
+                if not d.enqueue_shared_audio(audio):
+                    d.log("Worker de áudio ainda não está disponível; bloco ignorado.")
             except Exception as exc:
-                d.log(f"Falha no processamento individual; usando áudio de segurança: {exc}")
-                safe = np.clip(audio, -1.0, 1.0)
-                d.write((safe * 32767.0).astype("<i2").tobytes())
+                d.log(f"Falha ao enfileirar áudio da estação: {exc}")
 
     def _work(self):
         while not self._quit:
