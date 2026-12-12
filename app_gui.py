@@ -154,6 +154,11 @@ class DestDialog(QDialog):
             live_destination.station_vst.log = live_destination.log
         self.station_vst_chain = live_destination.station_vst if self._station_vst_chain_shared else vstchain.VstChain()
         self.station_vst_chain.log = live_destination.log if self._station_vst_chain_shared else (lambda msg: None)
+        if parent is not None and hasattr(parent, "_vst_state_signals"):
+            self.station_vst_chain.on_state_changed = parent._vst_state_signals.changed.emit
+            if not self._station_vst_chain_shared:
+                parent._transient_station_vst_chains[self.cfg.get("id")] = self.station_vst_chain
+                self.finished.connect(lambda *_: parent._transient_station_vst_chains.pop(self.cfg.get("id"), None))
         # A aparência vem da paleta global ativa; o diálogo não fixa cores próprias.
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 12)
@@ -1093,6 +1098,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.s, self.cfg, self.engine = settings, settings.data, engine
         self.chain = engine.chain
+        self._transient_station_vst_chains = {}
         self._system_shutdown = False
         self._startup_sync_error = None
         self._vst_state_signals = _VstStateSignals(self)
@@ -3621,6 +3627,9 @@ class MainWindow(QMainWindow):
                 chain = destination.station_vst
                 if chain is not None:
                     stations[station_id] = chain.to_config(refresh=True)
+            for station_id, chain in list(self._transient_station_vst_chains.items()):
+                if chain is not None:
+                    stations[station_id] = chain.to_config(refresh=True)
             return global_plugins, stations
 
         job = _PluginJob(collect)
@@ -4185,15 +4194,19 @@ class MainWindow(QMainWindow):
         self._quitting = True
         if hasattr(self, "_recovery_checkpoint_timer"):
             self._recovery_checkpoint_timer.stop()
+        if hasattr(self, "_vst_checkpoint_timer"):
+            self._vst_checkpoint_timer.stop()
         if self._system_shutdown:
             # Reinicialização/desligamento do Windows não é uma saída voluntária.
             self.cfg["resume_destination_ids"] = [sid for sid, dest in self.engine.dests.items() if dest.running]
             self.cfg["resume_on_launch"] = bool(self.cfg["resume_destination_ids"])
             self.cfg["vst_plugins"] = self.chain.to_config(refresh=False)
             for cfg in self._dests():
-                dest = self.engine.dests.get(cfg.get("id"))
-                if dest and dest.station_vst is not None:
-                    cfg["station_vst_plugins"] = dest.station_vst.to_config(refresh=False)
+                station_id = cfg.get("id")
+                dest = self.engine.dests.get(station_id)
+                chain = dest.station_vst if dest and dest.station_vst is not None else self._transient_station_vst_chains.get(station_id)
+                if chain is not None:
+                    cfg["station_vst_plugins"] = chain.to_config(refresh=False)
         else:
             # Encerramento solicitado é limpo: não retomar no próximo boot.
             self.cfg["resume_destination_ids"] = []
