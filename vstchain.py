@@ -52,6 +52,7 @@ class VstChain:
         self._bypass_until = 0.0
         self._restart_times = []
         self._last_restart_try = 0.0
+        self._restart_pending = False
 
     # ---------------------------------------------------------------- processo auxiliar
     @property
@@ -152,10 +153,14 @@ class VstChain:
                             slot[0].set()
                 elif typ == b"E":
                     self._on_event(json.loads(data))
-        except Exception:
-            pass
+        except Exception as exc:
+            reason = str(exc)
+        else:
+            reason = "conexão encerrada"
         if conn is self._sock:
             self._alive = False
+            code = self._proc.poll() if self._proc is not None else None
+            self.log(f"Processo auxiliar VST encerrou inesperadamente (código {code}): {reason}")
             with self._reply_lock:
                 pending = list(self._replies.values())
             for slot in pending:
@@ -315,7 +320,8 @@ class VstChain:
                 if self._timeouts >= 5:
                     self._bypass_until = time.time() + 3.0
                     self._timeouts = 0
-                    self.log("Os plugins estão demorando a responder; áudio em desvio de segurança por 3 segundos.")
+                    self.log("O processo VST excedeu repetidamente o prazo de áudio; ativando bypass e reiniciando o auxiliar isolado.")
+                    self._abort_unresponsive_host()
                 return blk
             self._timeouts = 0
             out = np.frombuffer(slot[1], dtype="<f4").reshape(-1, 2)
@@ -362,8 +368,35 @@ class VstChain:
         return [{"path": it["path"], "enabled": it["enabled"], "state": it.get("state")} for it in self.items]
 
     # ---------------------------------------------------------------- vigilância (chamada pela interface)
+    def _abort_unresponsive_host(self):
+        """Encerra fora da thread de áudio um auxiliar que parou de responder."""
+        if self._restart_pending:
+            return
+        self._restart_pending = True
+        self._alive = False
+        sock, self._sock = self._sock, None
+        proc, self._proc = self._proc, None
+
+        def cleanup():
+            if sock is not None:
+                try:
+                    sock.close()
+                except Exception:
+                    pass
+            if proc is not None and proc.poll() is None:
+                try:
+                    proc.kill()
+                    proc.wait(timeout=2.0)
+                except Exception:
+                    pass
+            self._restart_pending = False
+
+        threading.Thread(target=cleanup, name="MGA-VST-watchdog", daemon=True).start()
+
     def maintain(self):
         """Reinicia o processo de plugins se ele cair, recarregando os plugins e seus ajustes."""
+        if self._restart_pending:
+            return
         wanted = [it for it in self.items if it.get("path") and (it.get("hid") or it["error"] is None)]
         if self._alive or not wanted or not self.master:
             return
