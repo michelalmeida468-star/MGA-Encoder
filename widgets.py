@@ -1,4 +1,5 @@
 """Componentes visuais: fader de mesa de som e proteção contra a roda do mouse mudar valores sem querer."""
+import math
 import time
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal, QTimer
@@ -525,7 +526,7 @@ class StationLedMeter(QWidget):
             # Ataque rápido para acompanhar transientes; queda um pouco mais lenta
             # para que a barra não fique tremendo nem pareça atrasada.
             tau = 0.045 if target > current else 0.180
-            alpha = 1.0 - __import__("math").exp(-dt / tau)
+            alpha = 1.0 - math.exp(-dt / tau)
             value = current + (target - current) * alpha
             if abs(value - current) >= 0.035:
                 setattr(self, attr, value)
