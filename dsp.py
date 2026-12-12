@@ -266,8 +266,12 @@ class _Crossover:
     def split(self, x):
         # pedalboard recebe canais x amostras e mantém o estado entre blocos.
         a = np.ascontiguousarray(x.T, dtype=np.float32)
-        lo = self.low(a, self.sr, reset=False).T.copy()
-        hi = self.high(a, self.sr, reset=False).T.copy()
+        # O buffer retornado pelo Pedalboard já é proprietário e permanece vivo
+        # através da view transposta. Evitamos duas cópias por divisão sem alterar
+        # qualquer amostra; a próxima divisão volta a receber uma matriz contígua
+        # em canais x frames por meio de x.T.
+        lo = self.low(a, self.sr, reset=False).T
+        hi = self.high(a, self.sr, reset=False).T
         return lo, hi
 
 
