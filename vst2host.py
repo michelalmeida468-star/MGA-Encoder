@@ -9,6 +9,7 @@ import json
 import os
 import struct
 import sys
+import time
 from ctypes import CFUNCTYPE, POINTER, Structure, c_char, c_float, c_int16, c_int32, c_ssize_t, c_void_p
 
 import numpy as np
@@ -150,6 +151,7 @@ class Vst2Plugin:
     def __init__(self, path, sr=48000, block=4096, on_resize=None, on_state_changed=None):
         self.path, self.sr, self.block, self.on_resize = path, float(sr), int(block), on_resize
         self.on_state_changed = on_state_changed
+        self._last_state_notify = 0.0
         self.editor_open = False
         if sys.platform == "win32":
             mach = pe_machine(path)
@@ -227,7 +229,9 @@ class Vst2Plugin:
             if op == audioMasterAutomate or op == audioMasterUpdateDisplay:
                 # O plugin sinaliza alterações de parâmetros/preset ao host. O host
                 # agenda a captura do estado fora desta callback nativa.
-                if self.on_state_changed:
+                now = time.monotonic()
+                if self.on_state_changed and now - self._last_state_notify >= 0.35:
+                    self._last_state_notify = now
                     self.on_state_changed()
                 return 0
             if op == audioMasterVersion:
