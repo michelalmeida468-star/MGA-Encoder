@@ -1266,7 +1266,7 @@ class MainWindow(QMainWindow):
         faders_layout.setContentsMargins(0, 0, 0, 0)
         faders_layout.setSpacing(5)
 
-        cap_in = QLabel("ENTRADA · PRÉ-DSP")
+        cap_in = QLabel("ENTRADA · PRÉ-PROCESSADOR")
         cap_in.setObjectName("cap")
         cap_in.setFixedHeight(18)
         cap_in.setWordWrap(False)
@@ -1276,7 +1276,7 @@ class MainWindow(QMainWindow):
         self.sp_gain.setMinimumWidth(0)
         self.sp_gain.setFixedHeight(78)
         self.sp_gain.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.sp_gain.setToolTip("Ganho de entrada: ajusta o áudio capturado antes do DSP e dos plugins. Duplo clique = 0 dB.")
+        self.sp_gain.setToolTip("Ganho de entrada: ajusta o áudio capturado antes do MGA Processador VST2. Duplo clique = 0 dB.")
         self.sp_gain.valueChanged.connect(self._apply_gain)
         faders_layout.addWidget(self.sp_gain)
 
@@ -1650,8 +1650,8 @@ class MainWindow(QMainWindow):
         self.diag_labels = {}
         for key, label in (("fonte", "Dispositivo"), ("captura", "Formato capturado"),
                            ("callback", "Saúde da captura"), ("fila", "Fila de áudio"),
-                           ("clipping", "Clipping na entrada"), ("dsp", "Processamento DSP"),
-                           ("tempo_dsp", "Tempo de processamento"), ("clip_saida", "Sobrecarga na saída"),
+                           ("clipping", "Clipping na entrada"), ("dsp", "Processamento VST"),
+                           ("tempo_dsp", "Tempo de processamento VST"), ("clip_saida", "Sobrecarga na saída"),
                            ("ffmpeg", "Codificador FFmpeg")):
             lb = QLabel("—")
             lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
