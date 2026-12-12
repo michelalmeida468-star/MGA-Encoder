@@ -235,6 +235,7 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
                     "reconnects": int(destination.reconnects),
                     "station_dsp_active": bool(destination.station_processor.active()),
                     "station_vst_instances": len(destination.cfg.get("station_vst_plugins", []) or []),
+                    "stage_timings": destination.performance_profiler.snapshot(),
                 })
 
             cpu_core_avg = (cpu_end - cpu_start) / max(elapsed, 1e-6) * 100.0
@@ -285,6 +286,9 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
                     "Medição de execução real do motor Destination, DSP individual, processos FFmpeg e servidores internos.",
                     "Não inclui hardware real de captura, VST comercial, servidor Icecast/Shoutcast externo ou tráfego de internet.",
                     "CPU é reportada como percentual de um núcleo e como percentual normalizado pela quantidade de CPUs lógicas.",
+                    "Tempos por etapa coletados no worker: dinâmica, limitador, métricas de entrada/saída, conversão PCM, escrita no stdin do FFmpeg e bloco total.",
+                    "A escrita FFmpeg mede a chamada p.write(), incluindo flush e espera pelo lock do encoder; não mede codificação interna nem envio de rede.",
+                    "A instrumentação usa perf_counter_ns e amostras limitadas; não altera amostras, parâmetros, ordem nem algoritmos do áudio.",
                     "RSS da árvore de processos é uma aproximação e pode contabilizar páginas compartilhadas mais de uma vez no Windows.",
                 ],
             }
