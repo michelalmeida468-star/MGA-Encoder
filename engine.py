@@ -460,6 +460,7 @@ class Destination:
         if wanted:
             candidate = vstchain.VstChain()
             candidate.log = self.log
+            candidate.on_state_changed = self.eng.vst_state_changed
             for entry in wanted:
                 try:
                     candidate.add(entry["path"], bool(entry.get("enabled", True)), entry.get("state"))
@@ -1248,6 +1249,7 @@ class Engine:
         self._ev_lock = threading.Lock()
         self.chain = VstChain()
         self.chain.log = self._log
+        self.vst_state_changed = None
         self.winamp = WinampChain()
         self.proc = Processor(self.chain, self.winamp)
         # O Encoder não aplica mais processamento dinâmico interno; a cadeia
