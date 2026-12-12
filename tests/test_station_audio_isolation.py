@@ -1,0 +1,68 @@
+import threading
+import time
+import unittest
+
+import numpy as np
+
+from engine import Destination, Engine
+
+
+class StationAudioIsolationTests(unittest.TestCase):
+    def _station(self, station_id, delay=0.0):
+        station = Destination.__new__(Destination)
+        station.id = station_id
+        station.running = True
+        station._shared_audio_q = None
+        station._shared_audio_stop = None
+        station._shared_audio_thread = None
+        station._shared_audio_drops = 0
+        station._shared_audio_last_drop_log = 0.0
+        station.logs = []
+        station.outputs = []
+        station.log = station.logs.append
+        station.write = station.outputs.append
+        station.processed = threading.Event()
+
+        def process(block, already_processed=False):
+            if delay:
+                time.sleep(delay)
+            station.processed.set()
+            return block
+
+        station.process_station_audio = process
+        station._start_shared_audio_worker()
+        return station
+
+    def test_slow_station_does_not_block_distribution_to_other_stations(self):
+        slow = self._station("slow", delay=0.25)
+        fast = self._station("fast")
+        engine = Engine.__new__(Engine)
+        engine.dests = {"slow": slow, "fast": fast}
+        block = np.ones((480, 2), dtype=np.float32) * 0.1
+
+        started = time.perf_counter()
+        Engine._write_all(engine, block)
+        elapsed = time.perf_counter() - started
+
+        try:
+            self.assertLess(elapsed, 0.05)
+            self.assertTrue(fast.processed.wait(0.5))
+            self.assertTrue(slow.processed.wait(0.5))
+        finally:
+            slow._stop_shared_audio_worker()
+            fast._stop_shared_audio_worker()
+
+    def test_shared_station_queue_is_bounded_and_drops_old_audio(self):
+        station = self._station("bounded", delay=0.2)
+        block = np.ones((480, 2), dtype=np.float32) * 0.1
+        try:
+            for _ in range(12):
+                station.enqueue_shared_audio(block)
+            self.assertLessEqual(station._shared_audio_q.qsize(), 3)
+            self.assertGreater(station._shared_audio_drops, 0)
+        finally:
+            station._stop_shared_audio_worker()
+
+
+if __name__ == "__main__":
+    unittest.main()
