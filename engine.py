@@ -414,10 +414,40 @@ class Destination:
         self._configure_station_dsp(self.cfg)
         self._configure_station_vst(self.cfg)
 
+    @staticmethod
+    def _bundled_mga_processor_path():
+        """Localiza a DLL padrão do processador MGA junto ao aplicativo ou em pastas VST2 comuns."""
+        app_dir = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+                   else os.path.dirname(os.path.abspath(__file__)))
+        roots = [
+            os.path.join(app_dir, "plugins"),
+            app_dir,
+            os.path.join(getattr(sys, "_MEIPASS", app_dir), "plugins"),
+            os.path.join(os.environ.get("ProgramFiles", r"C:\\Program Files"), "VSTPlugins"),
+            os.path.join(os.environ.get("ProgramFiles", r"C:\\Program Files"), "Common Files", "VST2"),
+        ]
+        for root in roots:
+            candidate = os.path.join(root, "MGA Processador.dll")
+            if os.path.isfile(candidate):
+                return os.path.abspath(candidate)
+        return None
+
     def _configure_station_vst(self, cfg):
         """Carrega a cadeia VST exclusiva e troca sem interromper a cadeia anterior."""
         import vstchain
-        wanted = cfg.get("station_vst_plugins", []) or []
+        wanted = list(cfg.get("station_vst_plugins", []) or [])
+        # O MGA Processador é o processador principal de cada estação. Se a DLL
+        # estiver instalada e ainda não estiver na cadeia, entra na primeira posição.
+        default_plugin = self._bundled_mga_processor_path()
+        if default_plugin and not any(
+            os.path.normcase(os.path.abspath(x.get("path", ""))) == os.path.normcase(default_plugin)
+            for x in wanted if x.get("path")
+        ):
+            wanted.insert(0, {"path": default_plugin, "enabled": True, "state": None})
+            cfg["station_vst_plugins"] = wanted
+            self.cfg["station_vst_plugins"] = wanted
+        elif not default_plugin and not wanted:
+            self.log("MGA Processador VST2 não encontrado. Coloque 'MGA Processador.dll' na pasta plugins do MGA Encoder.")
         with self._station_vst_lock:
             current_chain = self.station_vst
             current = current_chain.to_config(refresh=False) if current_chain is not None else []
@@ -448,20 +478,10 @@ class Destination:
 
     def _configure_station_dsp(self, cfg):
         """Configura exclusivamente o DSP desta estação, sem herdar o processador global."""
-        enabled = bool(cfg.get("station_dsp_enabled", True))
-        preset = cfg.get("station_dsp_preset", "MGA | Equilíbrio") if enabled else DSP_NEUTRO
-        if preset not in DSP_PRESETS:
-            preset = DSP_NEUTRO
-        try:
-            self.station_processor.set_preset(preset)
-        except Exception as exc:
-            # Falha de backend DSP não deve impedir a estação de abrir; usa bypass seguro.
-            self.station_processor.set_preset(DSP_NEUTRO)
-            self.log(f"Processamento individual indisponível; bypass seguro ativado: {exc}")
-        # O DSP exclusivo da estação não pode herdar o bypass do processador global.
-        # O bypass desta cadeia é controlado somente por processing_bypass, em
-        # process_station_audio(), para que VST e DSP interno tenham estados independentes.
-        self.station_processor.set_bypass(False)
+        # O DSP interno foi retirado da rota de áudio. Mantemos apenas o objeto
+        # Processor como utilitário de ganho de saída e limiter final de segurança.
+        self.station_processor.set_preset(DSP_NEUTRO)
+        self.station_processor.set_bypass(True)
         self.station_processor.set_output_gain_db(float(cfg.get("output_gain_db", 0.0) or 0.0))
 
     def set_processing_bypass(self, enabled):
@@ -486,7 +506,7 @@ class Destination:
             return bool(getattr(self, "_last_processing_active", False))
         try:
             chain = self.station_vst
-            active = bool(self.station_processor.active() or (chain is not None and chain.active()))
+            active = bool(chain is not None and chain.active())
             self._last_processing_active = active
             return active
         finally:
@@ -522,7 +542,9 @@ class Destination:
             processed = source
             self.last_gain_reduction_db = 0.0
         else:
-            processed = self.station_processor.process(source, INT_SR)
+            # Somente o MGA Processador (VST2) e os plugins explicitamente
+            # configurados recebem o áudio. Nenhum DSP interno é executado.
+            processed = source
             with self._station_vst_lock:
                 chain = self.station_vst
                 if chain is not None and chain.active():
@@ -1223,6 +1245,10 @@ class Engine:
         self.chain.log = self._log
         self.winamp = WinampChain()
         self.proc = Processor(self.chain, self.winamp)
+        # O Encoder não aplica mais processamento dinâmico interno; a cadeia
+        # VST exclusiva de cada estação é a responsável pelo processamento.
+        self.proc.set_preset(DSP_NEUTRO)
+        self.proc.set_bypass(True)
         self.log_q = queue.Queue()
         self.level = [-90.0, -90.0]
         self.in_level = [-90.0, -90.0]
@@ -1548,24 +1574,15 @@ class Engine:
             streaming = self.streaming
             process_started = time.perf_counter()
             if self._should_process_global():   # não duplicar DSP global só porque há transmissão
-                out = blk
+                # Prévia/medidor global sem DSP interno. O processamento real
+                # acontece de forma independente no VST de cada estação.
                 try:
-                    if self.proc.active():
-                        was_faulted = self.proc.faulted
-                        out = self.proc.process(blk, INT_SR)
-                        if self.proc.faulted and not was_faulted:
-                            with self._diag_lock:
-                                self._diag["processing_errors"] += 1
-                            self._log(f"Falha no DSP; processamento nativo desativado: {self.proc.last_error or 'erro não identificado'}")
-                    # O fader de saída e o limitador de segurança ficam depois de
-                    # todos os processadores/plugins e imediatamente antes do encoder.
-                    out = self.proc.apply_output_stage(out)
+                    out = self.proc.apply_output_stage(blk)
                 except Exception as e:
-                    self.proc.faulted = True
                     with self._diag_lock:
                         self._diag["processing_errors"] += 1
-                    self._log(f"Erro no processamento de áudio — bypass ativado: {e}")
-                    out = self.proc.apply_output_stage(blk)
+                    self._log(f"Falha no estágio final de segurança: {e}")
+                    out = np.clip(blk, -1.0, 1.0)
                 safe_out = np.clip(out, -1.0, 1.0)
                 elapsed_ms = (time.perf_counter() - process_started) * 1000.0
                 with self._diag_lock:
