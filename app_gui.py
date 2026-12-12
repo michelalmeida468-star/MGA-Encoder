@@ -3610,7 +3610,7 @@ class MainWindow(QMainWindow):
     def _schedule_vst_recovery_checkpoint(self):
         """Agenda checkpoint após notificação nativa de mudança de parâmetro/preset VST."""
         if not self._quitting and hasattr(self, "_vst_checkpoint_timer"):
-            self._vst_checkpoint_timer.start(180)
+            self._vst_checkpoint_timer.start(120)
 
     def _start_recovery_checkpoint(self):
         if self._quitting:
@@ -3642,7 +3642,7 @@ class MainWindow(QMainWindow):
             self._log_line("[Checkpoint] Não foi possível consultar o estado dos plugins: " + str(error))
             if getattr(self, "_recovery_checkpoint_pending", False) and not self._quitting:
                 self._recovery_checkpoint_pending = False
-                self._vst_checkpoint_timer.start(180)
+                self._vst_checkpoint_timer.start(120)
             return
         if self._quitting:
             return
@@ -3666,7 +3666,7 @@ class MainWindow(QMainWindow):
             self._log_line("[Checkpoint] Erro ao preparar a recuperação: " + str(exc))
         if getattr(self, "_recovery_checkpoint_pending", False) and not self._quitting:
             self._recovery_checkpoint_pending = False
-            self._vst_checkpoint_timer.start(180)
+            self._vst_checkpoint_timer.start(120)
 
     def _start_dest(self, c, auto=False):
         warn = self._auto_fail if auto else self._warn
