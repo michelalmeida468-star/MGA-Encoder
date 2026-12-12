@@ -58,8 +58,8 @@ DEST_DEFAULTS = {
     "samplerate": 44100,
     "channels": 2,
     "output_gain_db": 0.0,          # fader exclusivo desta transmissão, depois do processamento
-    "station_dsp_enabled": True,
-    "station_dsp_preset": "MGA | Equilíbrio",
+    "station_dsp_enabled": False,       # DSP interno removido; processamento feito pelo MGA Processador VST2
+    "station_dsp_preset": "Neutro (sem processamento)",
     "station_vst_plugins": [],
     "station_meta_mode": "manual",
     "station_meta_manual": "",
