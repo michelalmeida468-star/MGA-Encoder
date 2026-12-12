@@ -15,6 +15,7 @@ if str(ROOT) not in sys.path:
 
 from app_gui import MainWindow
 from settings import DEST_DEFAULTS, Settings
+from vstchain import VstChain
 
 
 class CrashRecoveryTests(unittest.TestCase):
@@ -94,6 +95,23 @@ class CrashRecoveryTests(unittest.TestCase):
             restored = Settings(path)
             self.assertEqual(restored.data["theme"], "Tema anterior")
             self.assertIn("recuperadas", restored.load_error.lower())
+
+
+    def test_windows_startup_is_enabled_by_default(self):
+        settings = Settings(os.path.join(tempfile.gettempdir(), "mga-startup-default-test.json"))
+        self.assertTrue(settings.data["start_with_windows"])
+        self.assertTrue(settings.data["start_minimized"])
+
+    def test_vst_parameter_change_event_requests_immediate_persistence(self):
+        chain = VstChain()
+        calls = []
+        chain.on_state_changed = lambda: calls.append("changed")
+        chain.items.append({"hid": 7, "state": None, "editor_open": True, "name": "MGA Processador"})
+        chain._on_event({"ev": "state_changed", "id": 7})
+        self.assertEqual(calls, ["changed"])
+        chain._on_event({"ev": "editor_closed", "id": 7, "state": "latest-state"})
+        self.assertEqual(calls, ["changed", "changed"])
+        self.assertEqual(chain.items[0]["state"], "latest-state")
 
     def test_startup_resume_targets_only_stations_saved_as_running(self):
         stations = [{"id": f"station-{i}"} for i in range(1, 9)]
