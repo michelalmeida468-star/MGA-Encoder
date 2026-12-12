@@ -293,7 +293,14 @@ class Vst2Plugin:
 
     # ------------------------------------------------------------------ estado
     def get_state(self) -> str:
+        # Salva também o programa/preset selecionado. Alguns VST2 (incluindo o
+        # MGA Processador) expõem os parâmetros individualmente, sem chunks.
         d = {"v": 1}
+        if self.eff.numPrograms > 0:
+            try:
+                d["program"] = int(self._disp(effGetProgram))
+            except Exception:
+                pass
         if self.flags & FLAG_PROGRAM_CHUNKS:
             p = c_void_p()
             size = self._disp(effGetChunk, index=0, ptr=ctypes.addressof(p))
@@ -306,6 +313,9 @@ class Vst2Plugin:
     def set_state(self, b64):
         try:
             d = json.loads(base64.b64decode(b64))
+            program = d.get("program")
+            if isinstance(program, int) and self.eff.numPrograms > 0 and 0 <= program < self.eff.numPrograms:
+                self._disp(effSetProgram, value=program)
             if "chunk" in d:
                 data = base64.b64decode(d["chunk"])
                 buf = ctypes.create_string_buffer(data, len(data))
