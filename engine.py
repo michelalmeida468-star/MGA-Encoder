@@ -35,6 +35,7 @@ from settings import data_dir
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 INT_SR = 48000          # formato interno: 48 kHz estéreo (tudo é convertido para ele)
 FRAME_BYTES = 4         # int16 x 2 canais
+SHARED_AUDIO_QUEUE_BLOCKS = 8  # 80 ms de tolerância a jitter, sem fila ilimitada
 
 _RECORDING_JOURNAL_LOCK = threading.Lock()
 
@@ -405,6 +406,7 @@ class Destination:
         self._shared_audio_stop = None
         self._shared_audio_thread = None
         self._shared_audio_drops = 0
+        self._shared_audio_queue_peak = 0
         self._shared_audio_last_drop_log = 0.0
         self.last_gain_reduction_db = 0.0
         self._configure_station_dsp(self.cfg)
@@ -641,7 +643,7 @@ class Destination:
         """Worker exclusivo para áudio compartilhado, com fila curta e limitada."""
         if self._shared_audio_thread is not None and self._shared_audio_thread.is_alive():
             return
-        audio_q = queue.Queue(maxsize=3)
+        audio_q = queue.Queue(maxsize=SHARED_AUDIO_QUEUE_BLOCKS)
         stop = threading.Event()
         self._shared_audio_q = audio_q
         self._shared_audio_stop = stop
@@ -679,6 +681,7 @@ class Destination:
         item = np.array(block, dtype=np.float32, copy=True, order="C")
         try:
             audio_q.put_nowait(item)
+            self._shared_audio_queue_peak = max(self._shared_audio_queue_peak, audio_q.qsize())
             return True
         except queue.Full:
             try:
@@ -692,6 +695,7 @@ class Destination:
                 self.log(f"Processamento atrasado; descartados {self._shared_audio_drops} blocos antigos para preservar o tempo real.")
             try:
                 audio_q.put_nowait(item)
+                self._shared_audio_queue_peak = max(self._shared_audio_queue_peak, audio_q.qsize())
                 return True
             except queue.Full:
                 self._shared_audio_drops += 1
