@@ -532,7 +532,9 @@ class Destination:
         metrics_started = time.perf_counter_ns()
         if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
             self.output_clip_samples += int(np.count_nonzero(np.abs(pre_limiter) > 1.0))
+        self.performance_profiler.record_ns("metrics_pre_limiter", time.perf_counter_ns() - metrics_started)
         out = self.station_processor.apply_limiter(pre_limiter)
+        metrics_started = time.perf_counter_ns()
         if getattr(out, "ndim", 0) == 2 and out.shape[0]:
             out_abs = np.abs(out)
             peak = np.max(out_abs, axis=0)
