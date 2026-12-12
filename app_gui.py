@@ -26,7 +26,8 @@ import themes
 from version import AUTHOR, __version__
 from widgets import Fader, LevelMeter, StationLedMeter, WheelGuard
 import vstchain
-from engine import list_input_devices, list_output_devices, loopback_available, recover_interrupted_recordings, diagnose_recording_history
+from engine import (Destination, list_input_devices, list_output_devices, loopback_available,
+                    recover_interrupted_recordings, diagnose_recording_history)
 from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
                       set_windows_startup)
 
@@ -379,6 +380,14 @@ class DestDialog(QDialog):
         f.addRow(self.chk_station_dsp)
         f.addRow("Perfil próprio da estação:", self.cb_station_dsp_preset)
         f.addRow(self.lb_station_dsp_description)
+        # A cadeia DSP nativa foi substituída pelo MGA Processador VST2.
+        self.chk_station_dsp.hide()
+        self.cb_station_dsp_preset.hide()
+        self.lb_station_dsp_description.hide()
+        processor_note = QLabel("O processamento interno foi desativado. Esta estação utiliza o MGA Processador VST2 como processador principal; ganho de saída e limiter final de segurança permanecem no Encoder.")
+        processor_note.setWordWrap(True)
+        processor_note.setObjectName("hint")
+        f.addRow(processor_note)
         self.station_vst_list = QListWidget()
         self.station_vst_list.setMinimumHeight(130)
         self.station_vst_list.itemChanged.connect(self._station_vst_toggled)
@@ -954,6 +963,12 @@ class DestDialog(QDialog):
             # Não carrega DLLs VST dentro do construtor da janela: alguns plugins
             # demoram para inicializar e deixavam o diálogo branco/bloqueado.
             self._pending_station_vst_entries = list(c.get("station_vst_plugins", []) or [])
+            if not self._pending_station_vst_entries:
+                default_plugin = Destination._bundled_mga_processor_path()
+                if default_plugin:
+                    self._pending_station_vst_entries = [
+                        {"path": default_plugin, "enabled": True, "state": None}
+                    ]
             if self._pending_station_vst_entries:
                 QTimer.singleShot(0, self._load_initial_station_vst)
         self._station_vst_refresh()
@@ -1263,7 +1278,7 @@ class MainWindow(QMainWindow):
         self.sp_gain.valueChanged.connect(self._apply_gain)
         faders_layout.addWidget(self.sp_gain)
 
-        cap_out = QLabel("SAÍDA · PÓS-DSP")
+        cap_out = QLabel("SAÍDA · PÓS-PROCESSADOR")
         cap_out.setObjectName("cap")
         cap_out.setFixedHeight(18)
         cap_out.setWordWrap(False)
@@ -1273,7 +1288,7 @@ class MainWindow(QMainWindow):
         self.sp_output_gain.setMinimumWidth(0)
         self.sp_output_gain.setFixedHeight(78)
         self.sp_output_gain.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.sp_output_gain.setToolTip("Ganho de saída: ajusta o áudio depois do DSP e dos plugins, imediatamente antes do stream. Duplo clique = 0 dB.")
+        self.sp_output_gain.setToolTip("Ganho de saída: ajusta o áudio depois do MGA Processador VST2, imediatamente antes do stream. Duplo clique = 0 dB.")
         self.sp_output_gain.valueChanged.connect(self._apply_output_gain)
         faders_layout.addWidget(self.sp_output_gain)
         mix_layout.addWidget(faders)
@@ -1894,7 +1909,7 @@ class MainWindow(QMainWindow):
     def _build_proc_tab(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        g1 = QGroupBox("Predefinições de áudio (processamento interno)")
+        g1 = QGroupBox("Predefinições de áudio (processamento interno desativado)")
         l1 = QVBoxLayout(g1)
         self.cb_dsp = QComboBox()
         for name in dsp.PRESETS:
@@ -1918,9 +1933,16 @@ class MainWindow(QMainWindow):
         fm_note.setWordWrap(True)
         fm_note.setObjectName("hint")
         l1.addWidget(fm_note)
-        v.addWidget(g1)
+        g1.hide()
+        processor_info = QGroupBox("Processamento de áudio")
+        processor_info_layout = QVBoxLayout(processor_info)
+        processor_info_note = QLabel("O MGA Encoder utiliza o MGA Processador VST2 em cada estação, com uma instância independente por transmissão. O DSP interno foi retirado do caminho de áudio. O ganho de entrada, o ganho de saída e o limiter final de segurança continuam disponíveis.")
+        processor_info_note.setWordWrap(True)
+        processor_info_note.setObjectName("hint")
+        processor_info_layout.addWidget(processor_info_note)
+        v.addWidget(processor_info)
 
-        g2 = QGroupBox("PLUGINS DE ÁUDIO — VST2 (.dll) E VST3")
+        g2 = QGroupBox("PLUGINS GLOBAIS (APENAS MONITORAMENTO)")
         l2 = QVBoxLayout(g2)
         t = QLabel("Equalizador, compressor, limiter, de-esser, exciter… Os plugins rodam num processo separado: a "
                    "janela do plugin abre sem travar o programa e, se um plugin falhar, a transmissão continua. "
@@ -3282,8 +3304,7 @@ class MainWindow(QMainWindow):
                 summary_label.setText(self._fmt_text(c))
                 summary_label.setToolTip(self._fmt_text(c) + " · " + self._srv_text(c))
                 try:
-                    # O indicador representa a cadeia completa da estação:
-                    # DSP interno + VST2/VST3 habilitados e carregados.
+                    # O indicador representa a cadeia VST2/VST3 da estação.
                     active_processing = bool(d and d.processing_active())
                 except Exception:
                     active_processing = False
@@ -3293,7 +3314,7 @@ class MainWindow(QMainWindow):
                     bypass_button.blockSignals(True)
                     bypass_button.setChecked(bypass_on)
                     bypass_button.setText("BYPASS ATIVO" if bypass_on else "BYPASS")
-                    bypass_button.setToolTip("Processamento totalmente desviado nesta estação. Clique para restaurar DSP interno e plugins VST." if bypass_on else "Desvia todo o processamento desta estação: predefinições internas e plugins VST2/VST3. Ganho de saída e limiter de segurança permanecem.")
+                    bypass_button.setToolTip("Processamento VST desviado nesta estação. Clique para reativar o MGA Processador." if bypass_on else "Desvia o MGA Processador VST2 desta estação. Ganho de saída e limiter final de segurança permanecem.")
                     bypass_button.blockSignals(False)
                 processing_label.setText("■ BYPASS GERAL ATIVO" if bypass_on else ("● Processamento ativo" if active_processing else "○ Processamento inativo"))
                 processing_label.setStyleSheet(
