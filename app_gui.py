@@ -1082,6 +1082,7 @@ class MainWindow(QMainWindow):
         self._log_backlog = collections.deque(maxlen=500)
         self._tray_told = False
         self._last_maint = 0.0
+        self._maintenance_job_busy = False
         self._ed_prev = False
         self._cpu_prev = (time.process_time(), time.time())
         self._ev_shown = (None, -1)
@@ -3684,6 +3685,40 @@ class MainWindow(QMainWindow):
         super().hideEvent(ev)
         self._apply_timer_interval()
 
+    def _schedule_plugin_maintenance(self):
+        """Vigia VST global e de todas as estações fora da thread gráfica."""
+        if self._maintenance_job_busy or self._quitting:
+            return
+        chains = [self.chain]
+        chains.extend(d.station_vst for d in list(self.engine.dests.values())
+                      if d.station_vst is not None)
+        unique = []
+        seen = set()
+        for chain in chains:
+            if id(chain) not in seen:
+                seen.add(id(chain))
+                unique.append(chain)
+        self._maintenance_job_busy = True
+
+        def maintain_all():
+            for chain in unique:
+                if self._quitting:
+                    break
+                if chain is self.chain or any(
+                    d.station_vst is chain for d in list(self.engine.dests.values())
+                ):
+                    chain.maintain()
+
+        job = _PluginJob(maintain_all)
+
+        def finished(_result, error):
+            self._maintenance_job_busy = False
+            if error is not None and not self._quitting:
+                self._log_line("[VST] Falha na rotina de recuperação: " + str(error))
+
+        job.signals.finished.connect(finished)
+        QThreadPool.globalInstance().start(job)
+
     def _tick(self):
         e = self.engine
         visible = self._ui_visible()
@@ -3697,7 +3732,7 @@ class MainWindow(QMainWindow):
         now = time.time()
         if now - self._last_maint > 2.0:
             self._last_maint = now
-            self.chain.maintain()
+            self._schedule_plugin_maintenance()
             ed = any(it.get("editor_open") for it in self.chain.items)
             if ed != self._ed_prev:
                 self._ed_prev = ed
