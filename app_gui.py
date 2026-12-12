@@ -963,12 +963,14 @@ class DestDialog(QDialog):
             # Não carrega DLLs VST dentro do construtor da janela: alguns plugins
             # demoram para inicializar e deixavam o diálogo branco/bloqueado.
             self._pending_station_vst_entries = list(c.get("station_vst_plugins", []) or [])
-            if not self._pending_station_vst_entries:
-                default_plugin = Destination._bundled_mga_processor_path()
-                if default_plugin:
-                    self._pending_station_vst_entries = [
-                        {"path": default_plugin, "enabled": True, "state": None}
-                    ]
+            default_plugin = Destination._bundled_mga_processor_path()
+            if default_plugin and not any(
+                os.path.normcase(os.path.abspath(item.get("path", ""))) == os.path.normcase(default_plugin)
+                for item in self._pending_station_vst_entries if item.get("path")
+            ):
+                self._pending_station_vst_entries.insert(
+                    0, {"path": default_plugin, "enabled": True, "state": None}
+                )
             if self._pending_station_vst_entries:
                 QTimer.singleShot(0, self._load_initial_station_vst)
         self._station_vst_refresh()
