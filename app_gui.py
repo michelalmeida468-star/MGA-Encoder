@@ -3018,6 +3018,7 @@ class MainWindow(QMainWindow):
         d = self.engine.dests.get(station_id)
         if d and d.running:
             self.engine.stop_dest(station_id)
+            self._forget_resume_destination(station_id)
             self._animate_station_action(station_id, False)
         else:
             self._start_dest(cfg)
@@ -3121,7 +3122,9 @@ class MainWindow(QMainWindow):
     def _card_toggle(self, row):
         if not 0 <= row < len(self._dests()): return
         cfg=self._dests()[row]; d=self.engine.dests.get(cfg['id'])
-        if d and d.running: self.engine.stop_dest(cfg['id'])
+        if d and d.running:
+            self.engine.stop_dest(cfg['id'])
+            self._forget_resume_destination(cfg['id'])
         else: self._start_dest(cfg)
         self._update_table_cells()
 
@@ -3486,12 +3489,16 @@ class MainWindow(QMainWindow):
                 self._update_table_cells()
         elif not want and running:
             self.engine.stop_dest(c["id"])
-            ids = set(self.cfg.get("resume_destination_ids", []) or [])
-            ids.discard(c.get("id"))
-            self.cfg["resume_destination_ids"] = sorted(ids)
-            self.cfg["resume_on_launch"] = bool(ids)
-            self.s.save()
+            self._forget_resume_destination(c.get("id"))
         self._update_table_cells()
+
+    def _forget_resume_destination(self, station_id):
+        ids = set(self.cfg.get("resume_destination_ids", []) or [])
+        ids.discard(station_id)
+        self.cfg["resume_destination_ids"] = sorted(ids)
+        self.cfg["resume_on_launch"] = bool(ids)
+        if not self.s.save():
+            self._log_line("[Recuperação] Não foi possível gravar a parada manual: " + self._settings_save_error())
 
     def _resume_interrupted_destinations(self):
         """Retoma apenas as estações que estavam efetivamente no ar no checkpoint."""
