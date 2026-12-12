@@ -1481,6 +1481,11 @@ class Engine:
         """A cadeia global só roda para a interface visível ou para um editor VST aberto."""
         return bool(self.process_when_idle or self.chain.editor_open)
 
+    def _dispatch_station_audio(self, blk, streaming):
+        """Distribui áudio às estações sem depender da execução da cadeia global."""
+        if streaming:
+            self._write_all(blk)
+
     def _work(self):
         while not self._quit:
             try:
@@ -1545,8 +1550,7 @@ class Engine:
                 self.level = post_input_gain_peak
             # A distribuição para as estações é independente do DSP global.
             # Cada estação aplica sua própria cadeia antes de alimentar o encoder.
-            if streaming:
-                self._write_all(blk)
+            self._dispatch_station_audio(blk, streaming)
             self._auto_logic(max(post_input_gain_peak))
 
     def _idle(self):
