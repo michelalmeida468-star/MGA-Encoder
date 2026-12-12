@@ -4,7 +4,7 @@ import unittest
 
 import numpy as np
 
-from engine import Destination, Engine
+from engine import Destination, Engine, SHARED_AUDIO_QUEUE_BLOCKS
 
 
 class StationAudioIsolationTests(unittest.TestCase):
@@ -17,6 +17,7 @@ class StationAudioIsolationTests(unittest.TestCase):
         station._shared_audio_stop = None
         station._shared_audio_thread = None
         station._shared_audio_drops = 0
+        station._shared_audio_queue_peak = 0
         station._shared_audio_last_drop_log = 0.0
         station.logs = []
         station.outputs = []
@@ -59,7 +60,9 @@ class StationAudioIsolationTests(unittest.TestCase):
         try:
             for _ in range(12):
                 station.enqueue_shared_audio(block)
-            self.assertLessEqual(station._shared_audio_q.qsize(), 3)
+            self.assertLessEqual(station._shared_audio_q.qsize(), SHARED_AUDIO_QUEUE_BLOCKS)
+            self.assertEqual(station._shared_audio_q.maxsize, SHARED_AUDIO_QUEUE_BLOCKS)
+            self.assertLessEqual(station._shared_audio_queue_peak, SHARED_AUDIO_QUEUE_BLOCKS)
             self.assertGreater(station._shared_audio_drops, 0)
         finally:
             station._stop_shared_audio_worker()
