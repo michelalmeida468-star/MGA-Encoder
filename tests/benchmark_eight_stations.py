@@ -114,7 +114,7 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
         try:
             engine = Engine(ffmpeg_path=ffmpeg, event_log=str(Path(temp_dir) / "events.log"))
             engine.process_when_idle = False
-            engine.chain.editor_open = False
+            # editor_open é consultado pelo motor; não deve ser sobrescrito.
             if engine._should_process_global():
                 raise RuntimeError("A cadeia global não está suspensa no início do ensaio.")
 
