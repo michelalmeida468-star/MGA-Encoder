@@ -250,7 +250,7 @@ jobs:
           $installLog = Join-Path $env:RUNNER_TEMP 'MGAEncoderInstallTest.log'
           if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
           if (Test-Path $installLog) { Remove-Item $installLog -Force }
-          $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=\"$installLog\" /DIR=\"$installDir\""
+          $arguments = "/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /LOG=$installLog /DIR=$installDir"
           $installProcess = Start-Process -FilePath $installer -ArgumentList $arguments -Wait -PassThru
           if ($installProcess.ExitCode -ne 0) { throw "Instalação silenciosa falhou: código $($installProcess.ExitCode)" }
           Write-Host "Instalador finalizou com código $($installProcess.ExitCode)."
