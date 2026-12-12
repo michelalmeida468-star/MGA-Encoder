@@ -1534,9 +1534,6 @@ class Engine:
                     self._log(f"Erro no processamento de áudio — bypass ativado: {e}")
                     out = self.proc.apply_output_stage(blk)
                 safe_out = np.clip(out, -1.0, 1.0)
-                if streaming:
-                    # A etapa de saída de cada estação aplica seu DSP, ganho e limiter próprios.
-                    self._write_all(blk)
                 elapsed_ms = (time.perf_counter() - process_started) * 1000.0
                 with self._diag_lock:
                     self._diag["processed_blocks"] += 1
@@ -1546,6 +1543,10 @@ class Engine:
                 self.level = self._peaks(out)  # VU de saída: após DSP, plugins e fader final
             else:
                 self.level = post_input_gain_peak
+            # A distribuição para as estações é independente do DSP global.
+            # Cada estação aplica sua própria cadeia antes de alimentar o encoder.
+            if streaming:
+                self._write_all(blk)
             self._auto_logic(max(post_input_gain_peak))
 
     def _idle(self):
