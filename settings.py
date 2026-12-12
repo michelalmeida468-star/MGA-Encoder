@@ -106,8 +106,8 @@ DEFAULTS = {
     "auto_start_on_signal": False,
     "signal_threshold_db": -45,
     "signal_hold_ms": 500,
-    "start_with_windows": False,
-    "start_minimized": False,
+    "start_with_windows": True,
+    "start_minimized": True,
     "minimize_to_tray": True,
     "light_mode": None,            # None = automático (liga em computadores com 2 núcleos ou menos)
     "connect_on_open": False,
