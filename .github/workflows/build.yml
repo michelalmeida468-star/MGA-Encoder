@@ -235,6 +235,26 @@ jobs:
           & $iscc "/DAppVersion=1.0.${{ github.run_number }}" installer.iss
           if ($LASTEXITCODE -ne 0) { throw "Falha ao criar o instalador" }
 
+      - name: Instalar em diretório limpo e validar o pacote final
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $installer = (Resolve-Path 'installer_out/MGAEncoder-Setup.exe').Path
+          $installDir = Join-Path $env:RUNNER_TEMP 'MGA Encoder Install Test'
+          if (Test-Path $installDir) { Remove-Item $installDir -Recurse -Force }
+          & $installer /VERYSILENT /SUPPRESSMSGBOXES /NORESTART "/DIR=$installDir"
+          if ($LASTEXITCODE -ne 0) { throw "Instalação silenciosa falhou: código $LASTEXITCODE" }
+          $exe = Join-Path $installDir 'MGAEncoder.exe'
+          $dll = Join-Path $installDir 'plugins\MGA Processador.dll'
+          if (-not (Test-Path $exe)) { throw 'MGAEncoder.exe não foi instalado.' }
+          if (-not (Test-Path $dll)) { throw 'O instalador não incluiu plugins\MGA Processador.dll.' }
+          $hash = (Get-FileHash $dll -Algorithm SHA256).Hash.ToLowerInvariant()
+          $expected = '73aae55fa4279dbcfca1f612c4a6e715799cc9f4b60486fd2df9b44915b50a58'
+          if ($hash -ne $expected) { throw "A DLL instalada não corresponde ao pacote validado: $hash" }
+          Write-Host "Instalação limpa aprovada. MGAEncoder.exe e MGA Processador VST2 x64 presentes."
+          python tests/validate_mga_vst2_eight_hosts.py --plugin "$dll" --host "$exe"
+          if ($LASTEXITCODE -ne 0) { throw 'O programa instalado não conseguiu hospedar oito instâncias reais do MGA Processador.' }
+
       - name: Assinar o instalador (opcional)
         if: env.CERT_B64 != ''
         shell: pwsh
