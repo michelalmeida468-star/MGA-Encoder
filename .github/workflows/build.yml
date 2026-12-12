@@ -186,6 +186,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python tests/smoke_startup.py
 
+      - name: Testar persistência e recuperação após queda abrupta
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/test_crash_recovery.py
+
       - name: Gerar o programa (pasta)
         shell: pwsh
         run: |
