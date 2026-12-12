@@ -4206,7 +4206,9 @@ class MainWindow(QMainWindow):
                 dest = self.engine.dests.get(station_id)
                 chain = dest.station_vst if dest and dest.station_vst is not None else self._transient_station_vst_chains.get(station_id)
                 if chain is not None:
-                    cfg["station_vst_plugins"] = chain.to_config(refresh=False)
+                    # No encerramento do Windows, consultar o host agora para capturar
+                    # o último ajuste mesmo que o debounce ainda não tenha terminado.
+                    cfg["station_vst_plugins"] = chain.to_config(refresh=True)
         else:
             # Encerramento solicitado é limpo: não retomar no próximo boot.
             self.cfg["resume_destination_ids"] = []
