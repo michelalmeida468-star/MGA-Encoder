@@ -423,8 +423,8 @@ class Destination:
             os.path.join(app_dir, "plugins"),
             app_dir,
             os.path.join(getattr(sys, "_MEIPASS", app_dir), "plugins"),
-            os.path.join(os.environ.get("ProgramFiles", r"C:\\Program Files"), "VSTPlugins"),
-            os.path.join(os.environ.get("ProgramFiles", r"C:\\Program Files"), "Common Files", "VST2"),
+            os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "VSTPlugins"),
+            os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Common Files", "VST2"),
         ]
         for root in roots:
             candidate = os.path.join(root, "MGA Processador.dll")
@@ -498,7 +498,8 @@ class Destination:
             return False
         lock = getattr(self, "_station_vst_lock", None)
         if lock is None:
-            return bool(self.station_processor.active())
+            chain = getattr(self, "station_vst", None)
+            return bool(chain is not None and chain.active())
         # process_station_audio mantém este lock enquanto aguarda o VST responder.
         # A interface não pode ficar presa atrás de um plugin lento só para atualizar
         # um indicador. Se estiver ocupado, devolve o último estado conhecido.
