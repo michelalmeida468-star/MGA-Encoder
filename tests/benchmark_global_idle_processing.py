@@ -5,9 +5,12 @@ com o caminho ocioso que deveria ocorrer quando não há consumidor do áudio.
 Não mede captura física, VST comercial, FFmpeg nem rede.
 """
 import json
-import statistics
+import sys
 import time
 from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
 
 import numpy as np
 
