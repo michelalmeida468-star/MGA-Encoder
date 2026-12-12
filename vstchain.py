@@ -38,6 +38,7 @@ class VstChain:
         self._sock = None
         self._alive = False
         self._replies = {}
+        self._reply_lock = threading.Lock()
         self._rid = 0
         self._audio_q = queue.Queue(maxsize=8)
         self._audio_pending = {}
@@ -104,8 +105,13 @@ class VstChain:
         if p and p.poll() is None:
             try:
                 p.kill()
+                p.wait(timeout=2.0)
             except Exception:
-                pass
+                try:
+                    p.terminate()
+                    p.wait(timeout=1.0)
+                except Exception:
+                    pass
 
     def _stop_host(self):
         if self._alive:
@@ -139,17 +145,20 @@ class VstChain:
                         slot[0].set()
                 elif typ == b"R":
                     msg = json.loads(data)
-                    slot = self._replies.get(msg.get("rid"))
-                    if slot:
-                        slot[1] = msg
-                        slot[0].set()
+                    with self._reply_lock:
+                        slot = self._replies.get(msg.get("rid"))
+                        if slot:
+                            slot[1] = msg
+                            slot[0].set()
                 elif typ == b"E":
                     self._on_event(json.loads(data))
         except Exception:
             pass
         if conn is self._sock:
             self._alive = False
-            for slot in list(self._replies.values()):
+            with self._reply_lock:
+                pending = list(self._replies.values())
+            for slot in pending:
                 slot[0].set()
 
     def _on_event(self, ev):
@@ -174,7 +183,8 @@ class VstChain:
             self._rid += 1
             rid = self._rid
         slot = [threading.Event(), None]
-        self._replies[rid] = slot
+        with self._reply_lock:
+            self._replies[rid] = slot
         try:
             self._send(b"C", json.dumps(dict(cmd, rid=rid)).encode())
             if not slot[0].wait(timeout) or slot[1] is None:
@@ -184,7 +194,8 @@ class VstChain:
             self._alive = False
             raise RuntimeError(f"Conexão com o processo de plugins perdida: {e}") from e
         finally:
-            self._replies.pop(rid, None)
+            with self._reply_lock:
+                self._replies.pop(rid, None)
 
     def _sync(self):
         """Envia ordem e liga/desliga de cada plugin ao auxiliar."""
