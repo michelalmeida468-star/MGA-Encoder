@@ -1479,7 +1479,12 @@ class Engine:
 
     def _should_process_global(self):
         """A cadeia global só roda para a interface visível ou para um editor VST aberto."""
-        return bool(self.process_when_idle or self.chain.editor_open)
+        editor_open = self.chain.editor_open
+        # VstChain expõe editor_open() como método; aceitar bool também mantém
+        # compatibilidade com dublês de teste e implementações anteriores.
+        if callable(editor_open):
+            editor_open = editor_open()
+        return bool(self.process_when_idle or editor_open)
 
     def _dispatch_station_audio(self, blk, streaming):
         """Distribui áudio às estações sem depender da execução da cadeia global."""
