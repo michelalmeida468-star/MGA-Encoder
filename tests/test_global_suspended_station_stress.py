@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import numpy as np
 
+from dsp import StageProfiler
 from engine import Destination, Engine
 
 
@@ -20,6 +21,7 @@ class GlobalSuspendedStationStressTests(unittest.TestCase):
         station = Destination.__new__(Destination)
         station.id = f"stress-{station_index:02d}"
         station.cfg = {"audio_source_mode": "shared"}
+        station.performance_profiler = StageProfiler()
         station.running = True
         station._shared_audio_q = None
         station._shared_audio_stop = None
