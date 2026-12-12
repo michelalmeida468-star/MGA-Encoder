@@ -1,0 +1,115 @@
+"""Testes de persistência e retomada após encerramento abrupto do MGA Encoder."""
+import copy
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from app_gui import MainWindow
+from settings import DEST_DEFAULTS, Settings
+
+
+class CrashRecoveryTests(unittest.TestCase):
+    def _make_settings(self, path):
+        settings = Settings(path)
+        destinations = []
+        for index in range(8):
+            station = copy.deepcopy(DEST_DEFAULTS)
+            station.update({
+                "id": f"station-{index + 1}",
+                "name": f"Estação {index + 1}",
+                "host": "127.0.0.1",
+                "port": 8000 + index,
+                "station_vst_plugins": [{
+                    "path": "C:/MGA/plugins/MGA Processador.dll",
+                    "enabled": index != 3,
+                    "state": f"estado-serializado-{index + 1}",
+                }],
+            })
+            destinations.append(station)
+
+        settings.data.update({
+            "destinations": destinations,
+            "theme": "MGA Studio",
+            "input_source": "input",
+            "input_device": "Dispositivo de teste",
+            "input_gain_db": -3.5,
+            "vst_enabled": True,
+            "vst_plugins": [{
+                "path": "C:/MGA/plugins/MGA Processador.dll",
+                "enabled": True,
+                "state": "estado-global-serializado",
+            }],
+            "resume_on_launch": True,
+            "resume_destination_ids": ["station-1", "station-3", "station-6", "station-8"],
+        })
+        settings.profiles = {"Perfil de teste": copy.deepcopy(settings.data)}
+        settings.active_profile = "Perfil de teste"
+        self.assertTrue(settings.save(), settings.last_error)
+        return settings
+
+    def test_all_settings_stations_profiles_and_vst_states_survive_abrupt_process_exit(self):
+        with tempfile.TemporaryDirectory(prefix="mga-crash-recovery-") as folder:
+            path = Path(folder) / "config.json"
+            expected = self._make_settings(path).data
+
+            # O filho encerra sem executar finally, close ou rotina de limpeza.
+            child = (
+                "import os, sys; from settings import Settings; "
+                "s=Settings(sys.argv[1]); "
+                "assert len(s.data['destinations']) == 8; "
+                "assert s.data['resume_on_launch'] is True; "
+                "os._exit(73)"
+            )
+            result = subprocess.run([sys.executable, "-c", child, str(path)], cwd=str(ROOT))
+            self.assertEqual(result.returncode, 73, "O processo filho não simulou a queda abrupta.")
+
+            restored = Settings(path)
+            self.assertEqual(restored.data["destinations"], expected["destinations"])
+            self.assertEqual(restored.data["vst_plugins"], expected["vst_plugins"])
+            self.assertEqual(restored.data["resume_destination_ids"], expected["resume_destination_ids"])
+            self.assertTrue(restored.data["resume_on_launch"])
+            self.assertEqual(restored.profiles["Perfil de teste"]["destinations"], expected["destinations"])
+            self.assertEqual(restored.active_profile, "Perfil de teste")
+            self.assertEqual(restored.data["input_gain_db"], -3.5)
+
+    def test_corrupt_primary_configuration_recovers_from_backup(self):
+        with tempfile.TemporaryDirectory(prefix="mga-config-backup-") as folder:
+            path = Path(folder) / "config.json"
+            settings = Settings(path)
+            settings.data["theme"] = "Tema anterior"
+            self.assertTrue(settings.save(), settings.last_error)
+            settings.data["theme"] = "Tema mais recente"
+            self.assertTrue(settings.save(), settings.last_error)
+
+            path.write_text("{ arquivo interrompido", encoding="utf-8")
+            restored = Settings(path)
+            self.assertEqual(restored.data["theme"], "Tema anterior")
+            self.assertIn("recuperadas", restored.load_error.lower())
+
+    def test_startup_resume_targets_only_stations_saved_as_running(self):
+        stations = [{"id": f"station-{i}"} for i in range(1, 9)]
+        fake = SimpleNamespace(
+            cfg={"resume_on_launch": True,
+                 "resume_destination_ids": ["station-2", "station-5", "station-8"]},
+            engine=SimpleNamespace(dests={}),
+            _dests=lambda: stations,
+            _log_line=lambda message: None,
+        )
+        started = []
+        fake._start_dest = lambda station, auto=False: started.append(station["id"]) or True
+
+        MainWindow._resume_interrupted_destinations(fake)
+        self.assertEqual(started, ["station-2", "station-5", "station-8"])
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
