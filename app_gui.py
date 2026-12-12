@@ -384,7 +384,7 @@ class DestDialog(QDialog):
         self.chk_station_dsp.hide()
         self.cb_station_dsp_preset.hide()
         self.lb_station_dsp_description.hide()
-        processor_note = QLabel("O processamento interno foi desativado. Esta estação utiliza o MGA Processador VST2 como processador principal; ganho de saída e limiter final de segurança permanecem no Encoder.")
+        processor_note = QLabel("O processamento interno foi desativado. Quando a DLL está disponível, esta estação carrega sua própria instância do MGA Processador VST2; ganho de saída e limiter final de segurança permanecem no Encoder.")
         processor_note.setWordWrap(True)
         processor_note.setObjectName("hint")
         f.addRow(processor_note)
@@ -1939,7 +1939,7 @@ class MainWindow(QMainWindow):
         v.addWidget(g1)  # mantém os controles legados vivos para migração das configurações
         processor_info = QGroupBox("Processamento de áudio")
         processor_info_layout = QVBoxLayout(processor_info)
-        processor_info_note = QLabel("O MGA Encoder utiliza o MGA Processador VST2 em cada estação, com uma instância independente por transmissão. O DSP interno foi retirado do caminho de áudio. O ganho de entrada, o ganho de saída e o limiter final de segurança continuam disponíveis.")
+        processor_info_note = QLabel("O MGA Encoder carrega uma instância independente do MGA Processador VST2 em cada estação quando a DLL está disponível. O DSP interno foi retirado do caminho de áudio. O ganho de entrada, o ganho de saída e o limiter final de segurança continuam disponíveis.")
         processor_info_note.setWordWrap(True)
         processor_info_note.setObjectName("hint")
         processor_info_layout.addWidget(processor_info_note)
