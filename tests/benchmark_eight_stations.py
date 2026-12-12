@@ -56,11 +56,13 @@ class Listener:
         self.bytes_received = 0
         self.error = None
         self.stop = threading.Event()
+        self.conn = None
         self.thread = threading.Thread(target=self._run, daemon=True)
         self.thread.start()
 
     def _run(self):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=10)
+        self.conn = conn
         try:
             conn.request("GET", self.mount)
             response = conn.getresponse()
@@ -79,6 +81,11 @@ class Listener:
 
     def close(self):
         self.stop.set()
+        if self.conn is not None:
+            try:
+                self.conn.close()
+            except Exception:
+                pass
         self.thread.join(timeout=2.0)
 
 
@@ -184,6 +191,9 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
             while time.perf_counter() < end:
                 if engine._should_process_global():
                     raise RuntimeError("A cadeia global foi reativada durante o teste.")
+                # Mantém o relógio de captura atualizado para impedir que o worker
+                # de ociosidade injete blocos de silêncio sobre a fonte sintética.
+                engine._last_audio = engine._clock = time.time()
                 block_started = time.perf_counter()
                 Engine._dispatch_station_audio(engine, source, streaming=True)
                 dispatch_times.append((time.perf_counter() - block_started) * 1000.0)
