@@ -1,5 +1,7 @@
 """Teste real de oito hosts VST2 e restauração do estado salvo após reinício."""
 import argparse
+import base64
+import json
 import os
 import sys
 from pathlib import Path
@@ -65,6 +67,12 @@ def main():
         saved = [chain.to_config(refresh=True) for chain in first]
         if any(len(config) != 1 or config[0].get("path") != plugin for config in saved):
             raise RuntimeError("O checkpoint não preservou a configuração das oito instâncias.")
+        saved_states = []
+        for index, config in enumerate(saved, start=1):
+            state = config[0].get("state")
+            if not state:
+                raise RuntimeError(f"Estação {index}: o VST2 não forneceu estado para persistência.")
+            saved_states.append(json.loads(base64.b64decode(state).decode("utf-8")))
     finally:
         _close_all(first)
 
@@ -92,6 +100,12 @@ def main():
                 raise RuntimeError(f"Estação {index}: configuração VST divergente após reinício.")
             if current[0]["enabled"] != config[0]["enabled"]:
                 raise RuntimeError(f"Estação {index}: estado ligado/desligado não foi preservado.")
+            restored_state = json.loads(base64.b64decode(current[0]["state"]).decode("utf-8"))
+            expected_state = saved_states[index - 1]
+            if restored_state.get("program") != expected_state.get("program"):
+                raise RuntimeError(f"Estação {index}: preset/programa VST2 não foi restaurado.")
+            if not np.allclose(restored_state.get("params", []), expected_state.get("params", []), rtol=0.0, atol=1e-6):
+                raise RuntimeError(f"Estação {index}: parâmetros VST2 não foram restaurados integralmente.")
             output = chain.process(block, 48000)
             if not chain.last_process_ok or output.shape != block.shape or not np.isfinite(output).all():
                 raise RuntimeError(f"Estação {index}: áudio não foi processado após a restauração.")
