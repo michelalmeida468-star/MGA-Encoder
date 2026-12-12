@@ -95,6 +95,7 @@ class VstTransportTests(unittest.TestCase):
         self.assertEqual(chain.process_timeouts, 5)
         self.assertGreater(chain._bypass_until, __import__("time").time())
         self.assertFalse(chain.active())
+        self.assertFalse(chain._alive)
 
 if __name__ == "__main__":
     unittest.main()
