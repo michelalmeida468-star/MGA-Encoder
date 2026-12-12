@@ -1093,6 +1093,9 @@ class MainWindow(QMainWindow):
         self.setMinimumSize(700, 480)
         self._build_ui()
         self._build_tray()
+        self._recovery_save_timer = QTimer(self)
+        self._recovery_save_timer.setSingleShot(True)
+        self._recovery_save_timer.timeout.connect(self._save_recovery_ui_checkpoint)
         self.write_ui()
         self._load_plugins()
         self._refresh_profiles(select=self.s.active_profile)
@@ -2590,6 +2593,25 @@ class MainWindow(QMainWindow):
         if restart:
             self._apply_source()
 
+    def _schedule_recovery_save(self):
+        if getattr(self, "_loading", False) or not hasattr(self, "_recovery_save_timer"):
+            return
+        self._recovery_save_timer.start(650)
+
+    def _save_recovery_ui_checkpoint(self):
+        if self._quitting:
+            return
+        try:
+            self.read_ui()
+            if not self._plugins_loading:
+                self.cfg["vst_plugins"] = self.chain.to_config(refresh=False)
+            if self.s.active_profile and self.s.active_profile in self.s.profiles:
+                self.s.save_profile(self.s.active_profile)
+            if not self.s.save():
+                self._log_line("[Checkpoint] Falha ao gravar configuração: " + self._settings_save_error())
+        except Exception as exc:
+            self._log_line("[Checkpoint] Falha ao salvar alteração recente: " + str(exc))
+
     def _apply_source(self, *_):
         """Troca a fonte de áudio ao vivo, sem parar as transmissões."""
         if self._loading:
@@ -2603,12 +2625,15 @@ class MainWindow(QMainWindow):
         except Exception as e:
             self.engine.stop_capture()
             self.log.appendPlainText(f"Fonte de áudio indisponível: {e}")
+        self._schedule_recovery_save()
 
     def _apply_gain(self, *_):
         self.engine.proc.set_gain_db(self.sp_gain.value())
+        self._schedule_recovery_save()
 
     def _apply_output_gain(self, *_):
         self.engine.proc.set_output_gain_db(self.sp_output_gain.value())
+        self._schedule_recovery_save()
 
     def _apply_dsp(self, user=False):
         name = self.cb_dsp.currentText()
@@ -2622,6 +2647,7 @@ class MainWindow(QMainWindow):
         self.lb_dsp.setText(dsp.PRESETS.get(name, ("", []))[0])
         if user:
             self.log.appendPlainText(f"Predefinição de áudio: {name}")
+            self._schedule_recovery_save()
 
     def _apply_dsp_bypass(self, enabled=None):
         if getattr(self, "_loading", False) or not hasattr(self, "engine"):
@@ -2635,6 +2661,7 @@ class MainWindow(QMainWindow):
                 pass
         if hasattr(self, "lb_dsp_activity"):
             self.lb_dsp_activity.setText("Processamento desviado — limitador de segurança mantido" if bypass else "Processamento ligado · redução de ganho: 0,0 dB")
+        self._schedule_recovery_save()
 
     def _apply_auto(self, *_):
         enabled = self.chk_auto.isChecked()
