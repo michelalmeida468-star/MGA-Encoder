@@ -16,6 +16,7 @@ if str(ROOT) not in sys.path:
 from app_gui import MainWindow
 from settings import DEST_DEFAULTS, Settings
 from vstchain import VstChain
+from vst2host import Vst2Plugin, audioMasterAutomate
 
 
 class CrashRecoveryTests(unittest.TestCase):
@@ -98,9 +99,19 @@ class CrashRecoveryTests(unittest.TestCase):
 
 
     def test_windows_startup_is_enabled_by_default(self):
-        settings = Settings(os.path.join(tempfile.gettempdir(), "mga-startup-default-test.json"))
-        self.assertTrue(settings.data["start_with_windows"])
-        self.assertTrue(settings.data["start_minimized"])
+        with tempfile.TemporaryDirectory(prefix="mga-startup-default-") as folder:
+            settings = Settings(Path(folder) / "config.json")
+            self.assertTrue(settings.data["start_with_windows"])
+            self.assertTrue(settings.data["start_minimized"])
+
+    def test_vst2_native_automation_callback_notifies_state_change(self):
+        plugin = Vst2Plugin.__new__(Vst2Plugin)
+        calls = []
+        plugin.on_state_changed = lambda: calls.append("changed")
+        plugin._last_state_notify = 0.0
+        plugin._master(None, audioMasterAutomate, 4, 0, None, 0.75)
+        plugin._master(None, audioMasterAutomate, 4, 0, None, 0.80)
+        self.assertEqual(calls, ["changed"])
 
     def test_vst_parameter_change_event_requests_immediate_persistence(self):
         chain = VstChain()
