@@ -4,6 +4,7 @@ import unittest
 
 import numpy as np
 
+from dsp import StageProfiler
 from engine import Destination, Engine, SHARED_AUDIO_QUEUE_BLOCKS
 
 
@@ -13,6 +14,7 @@ class StationAudioIsolationTests(unittest.TestCase):
         station.id = station_id
         station.running = True
         station.cfg = {"audio_source_mode": "shared"}
+        station.performance_profiler = StageProfiler()
         station._shared_audio_q = None
         station._shared_audio_stop = None
         station._shared_audio_thread = None
