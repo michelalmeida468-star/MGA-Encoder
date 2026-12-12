@@ -1,4 +1,5 @@
 """Testes de persistência e retomada após encerramento abrupto do MGA Encoder."""
+# Abrange persistência por eventos VST2 e retomada seletiva após reboot do Windows.
 import copy
 import os
 import subprocess
