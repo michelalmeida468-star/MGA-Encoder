@@ -3371,6 +3371,7 @@ class MainWindow(QMainWindow):
         d = self.engine.dests.get(station_id)
         if d and getattr(d, "station_processor", None):
             d.station_processor.set_output_gain_db(float(gain_db))
+        self._schedule_recovery_save()
         if persist:
             self.s.save()
 
