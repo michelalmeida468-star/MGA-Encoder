@@ -1477,6 +1477,10 @@ class Engine:
             except Exception as exc:
                 d.log(f"Falha ao enfileirar áudio da estação: {exc}")
 
+    def _should_process_global(self):
+        """A cadeia global só roda para a interface visível ou para um editor VST aberto."""
+        return bool(self.process_when_idle or self.chain.editor_open)
+
     def _work(self):
         while not self._quit:
             try:
@@ -1510,7 +1514,7 @@ class Engine:
             post_input_gain_peak = self._peaks(blk)
             streaming = self.streaming
             process_started = time.perf_counter()
-            if streaming or self.chain.editor_open or self.process_when_idle:   # o VU de saída mostra o efeito do plugin
+            if self._should_process_global():   # não duplicar DSP global só porque há transmissão
                 out = blk
                 try:
                     if self.proc.active():
