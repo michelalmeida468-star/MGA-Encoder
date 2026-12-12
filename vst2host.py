@@ -23,7 +23,8 @@ effStartProcess, effStopProcess = 71, 72
 FLAG_HAS_EDITOR, FLAG_CAN_REPLACING, FLAG_PROGRAM_CHUNKS, FLAG_IS_SYNTH = 1, 1 << 4, 1 << 5, 1 << 8
 K_EFFECT_MAGIC = 0x56737450          # 'VstP'
 
-audioMasterVersion, audioMasterCurrentId, audioMasterIdle, audioMasterGetTime = 1, 2, 3, 7
+audioMasterAutomate, audioMasterVersion, audioMasterCurrentId, audioMasterIdle, audioMasterGetTime = 0, 1, 2, 3, 7
+audioMasterUpdateDisplay = 42
 audioMasterNeedIdle, audioMasterSizeWindow, audioMasterGetSampleRate, audioMasterGetBlockSize = 14, 15, 16, 17
 audioMasterGetVendorString, audioMasterGetProductString, audioMasterGetVendorVersion = 32, 33, 34
 audioMasterCanDo, audioMasterGetLanguage = 37, 38
@@ -146,8 +147,9 @@ looks_like_vst2 = is_vst2_candidate                 # nome antigo, mantido por c
 
 
 class Vst2Plugin:
-    def __init__(self, path, sr=48000, block=4096, on_resize=None):
+    def __init__(self, path, sr=48000, block=4096, on_resize=None, on_state_changed=None):
         self.path, self.sr, self.block, self.on_resize = path, float(sr), int(block), on_resize
+        self.on_state_changed = on_state_changed
         self.editor_open = False
         if sys.platform == "win32":
             mach = pe_machine(path)
@@ -222,6 +224,12 @@ class Vst2Plugin:
     def _master(self, eff, op, index, value, ptr, opt):
         """Chamadas que o plugin faz ao programa (host)."""
         try:
+            if op == audioMasterAutomate or op == audioMasterUpdateDisplay:
+                # O plugin sinaliza alterações de parâmetros/preset ao host. O host
+                # agenda a captura do estado fora desta callback nativa.
+                if self.on_state_changed:
+                    self.on_state_changed()
+                return 0
             if op == audioMasterVersion:
                 return 2400
             if op in (audioMasterCurrentId, audioMasterIdle, audioMasterNeedIdle):
