@@ -25,6 +25,15 @@ class GlobalProcessingGateTests(unittest.TestCase):
         engine = self._engine_stub(visible=False, editor_open=True, streaming=True)
         self.assertTrue(Engine._should_process_global(engine))
 
+    def test_vst_chain_editor_open_method_is_called(self):
+        engine = SimpleNamespace(
+            process_when_idle=False,
+            chain=SimpleNamespace(editor_open=lambda: False),
+        )
+        self.assertFalse(Engine._should_process_global(engine))
+        engine.chain.editor_open = lambda: True
+        self.assertTrue(Engine._should_process_global(engine))
+
     def test_hidden_interface_without_editor_skips_global_chain_when_idle(self):
         engine = self._engine_stub(visible=False, editor_open=False, streaming=False)
         self.assertFalse(Engine._should_process_global(engine))
