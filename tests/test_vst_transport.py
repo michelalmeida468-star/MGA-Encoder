@@ -77,5 +77,24 @@ class VstTransportTests(unittest.TestCase):
             chain.remove(0)
         self.assertEqual(len(chain.items), 1)
 
+
+    def test_repeated_timeouts_enter_temporary_safe_bypass(self):
+        chain = vstchain.VstChain()
+        chain._alive = True
+        chain.items = [dict(enabled=True, hid=1, error=None)]
+        chain._send = lambda typ, payload: None
+        old_timeout = vstchain.PROCESS_TIMEOUT
+        vstchain.PROCESS_TIMEOUT = 0.001
+        try:
+            source = np.zeros((32, 2), dtype=np.float32)
+            for _ in range(5):
+                output = chain.process(source)
+                np.testing.assert_array_equal(output, source)
+        finally:
+            vstchain.PROCESS_TIMEOUT = old_timeout
+        self.assertEqual(chain.process_timeouts, 5)
+        self.assertGreater(chain._bypass_until, __import__("time").time())
+        self.assertFalse(chain.active())
+
 if __name__ == "__main__":
     unittest.main()
