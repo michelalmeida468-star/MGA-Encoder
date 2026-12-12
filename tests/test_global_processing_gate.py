@@ -29,6 +29,24 @@ class GlobalProcessingGateTests(unittest.TestCase):
         engine = self._engine_stub(visible=False, editor_open=False, streaming=False)
         self.assertFalse(Engine._should_process_global(engine))
 
+    def test_station_audio_dispatch_is_independent_of_global_processing_gate(self):
+        calls = []
+        engine = SimpleNamespace(
+            process_when_idle=False,
+            chain=SimpleNamespace(editor_open=False),
+            _write_all=lambda block: calls.append(block),
+        )
+        block = object()
+        self.assertFalse(Engine._should_process_global(engine))
+        Engine._dispatch_station_audio(engine, block, streaming=True)
+        self.assertEqual(calls, [block])
+
+    def test_station_audio_is_not_dispatched_when_not_streaming(self):
+        calls = []
+        engine = SimpleNamespace(_write_all=lambda block: calls.append(block))
+        Engine._dispatch_station_audio(engine, object(), streaming=False)
+        self.assertEqual(calls, [])
+
 
 if __name__ == "__main__":
     unittest.main()
