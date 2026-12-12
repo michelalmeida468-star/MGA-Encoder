@@ -4034,6 +4034,9 @@ class MainWindow(QMainWindow):
         QApplication.quit()
 
     def _cleanup(self):
+        self._quitting = True
+        if hasattr(self, "_recovery_checkpoint_timer"):
+            self._recovery_checkpoint_timer.stop()
         # Encerramento solicitado é limpo: não retomar no próximo boot.
         self.cfg["resume_destination_ids"] = []
         self.cfg["resume_on_launch"] = False
