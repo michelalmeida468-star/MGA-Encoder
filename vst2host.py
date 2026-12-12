@@ -230,7 +230,7 @@ class Vst2Plugin:
                 # O plugin sinaliza alterações de parâmetros/preset ao host. O host
                 # agenda a captura do estado fora desta callback nativa.
                 now = time.monotonic()
-                if self.on_state_changed and now - self._last_state_notify >= 0.35:
+                if self.on_state_changed and now - self._last_state_notify >= 0.10:
                     self._last_state_notify = now
                     self.on_state_changed()
                 return 0
