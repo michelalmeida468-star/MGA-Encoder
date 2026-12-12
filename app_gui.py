@@ -3136,6 +3136,10 @@ class MainWindow(QMainWindow):
         # Atualiza a lista persistida primeiro. Se o disco impedir a gravação,
         # mantém a estação no painel e informa o motivo, sem remoção fantasma.
         previous = list(self._dests())
+        resume_ids = set(self.cfg.get("resume_destination_ids", []) or [])
+        resume_ids.discard(station_id)
+        self.cfg["resume_destination_ids"] = sorted(resume_ids)
+        self.cfg["resume_on_launch"] = bool(resume_ids)
         del self._dests()[row]
         if not self.s.save():
             self.cfg["destinations"] = previous
@@ -3497,8 +3501,13 @@ class MainWindow(QMainWindow):
         c = self._dests()[r]
         if QMessageBox.question(self, "Remover", f"Remover a transmissão “{c['name']}”?") != QMessageBox.Yes:
             return
-        self.engine.remove_dest(c["id"])
+        station_id = c["id"]
+        self.engine.remove_dest(station_id)
         del self._dests()[r]
+        resume_ids = set(self.cfg.get("resume_destination_ids", []) or [])
+        resume_ids.discard(station_id)
+        self.cfg["resume_destination_ids"] = sorted(resume_ids)
+        self.cfg["resume_on_launch"] = bool(resume_ids)
         self.s.save()
         self._refresh_table()
 
