@@ -159,7 +159,11 @@ class _Host:
         else:
             from vst2host import Vst2Plugin
             holder = {}
-            pl = Vst2Plugin(path, SR, 4096, on_resize=lambda w, h: self._resize(holder.get("id"), w, h))
+            pl = Vst2Plugin(
+                path, SR, 4096,
+                on_resize=lambda w, h: self._resize(holder.get("id"), w, h),
+                on_state_changed=lambda: self.event(ev="state_changed", id=holder.get("id")),
+            )
             if state:
                 pl.set_state(state)
             ent = dict(kind="VST2", name=pl.name, proc=pl.process, plugin=pl, has_editor=pl.has_editor, holder=holder)
