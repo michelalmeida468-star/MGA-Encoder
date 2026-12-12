@@ -4169,7 +4169,7 @@ class MainWindow(QMainWindow):
         return super().nativeEvent(eventType, message)
 
     def closeEvent(self, ev):
-        if not self._quitting and self.engine.streaming and self.tray.isVisible():
+        if not self._quitting and not self._system_shutdown and self.engine.streaming and self.tray.isVisible():
             ev.ignore()
             self.hide()
             if not self._tray_told:
