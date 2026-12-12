@@ -697,13 +697,17 @@ class Destination:
                     pcm_started = time.perf_counter_ns()
                     safe = np.clip(out, -1.0, 1.0)
                     pcm = (safe * 32767.0).astype("<i2").tobytes()
-                    self.performance_profiler.record_ns("pcm_conversion", time.perf_counter_ns() - pcm_started)
+                    profiler = getattr(self, "performance_profiler", None)
+                    if profiler is not None:
+                        profiler.record_ns("pcm_conversion", time.perf_counter_ns() - pcm_started)
                     self.write(pcm)
                 except Exception as exc:
                     if self.running:
                         self.log(f"Falha ao entregar áudio desta estação: {exc}")
                 finally:
-                    self.performance_profiler.record_ns("worker_block_total", time.perf_counter_ns() - worker_started)
+                    profiler = getattr(self, "performance_profiler", None)
+                    if profiler is not None:
+                        profiler.record_ns("worker_block_total", time.perf_counter_ns() - worker_started)
 
         thread = threading.Thread(target=worker, name=f"MGA-SharedAudio-{self.id}", daemon=True)
         self._shared_audio_thread = thread
