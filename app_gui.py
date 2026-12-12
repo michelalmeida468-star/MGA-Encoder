@@ -1934,6 +1934,7 @@ class MainWindow(QMainWindow):
         fm_note.setObjectName("hint")
         l1.addWidget(fm_note)
         g1.hide()
+        v.addWidget(g1)  # mantém os controles legados vivos para migração das configurações
         processor_info = QGroupBox("Processamento de áudio")
         processor_info_layout = QVBoxLayout(processor_info)
         processor_info_note = QLabel("O MGA Encoder utiliza o MGA Processador VST2 em cada estação, com uma instância independente por transmissão. O DSP interno foi retirado do caminho de áudio. O ganho de entrada, o ganho de saída e o limiter final de segurança continuam disponíveis.")
