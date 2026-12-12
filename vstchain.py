@@ -21,7 +21,7 @@ from vst2host import is_vst2_candidate, pe_machine
 
 AVAILABLE = True
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
-PROCESS_TIMEOUT = 0.12           # se o auxiliar demorar mais que isso num bloco, o bloco passa sem o plugin
+PROCESS_TIMEOUT = 0.03           # 3x o orçamento de bloco de 10 ms; evita prender uma estação por 120 ms
 
 
 class VstChain:
