@@ -681,7 +681,7 @@ class Destination:
         item = np.array(block, dtype=np.float32, copy=True, order="C")
         try:
             audio_q.put_nowait(item)
-            self._shared_audio_queue_peak = max(self._shared_audio_queue_peak, audio_q.qsize())
+            self._shared_audio_queue_peak = max(getattr(self, "_shared_audio_queue_peak", 0), audio_q.qsize())
             return True
         except queue.Full:
             try:
