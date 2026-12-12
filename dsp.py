@@ -7,8 +7,10 @@ Cadeia: ganho de entrada -> AGC com gate de ruído -> crossover complementar de 
 Implementação original baseada em técnicas gerais de processamento dinâmico. Não
 reproduz código, nomes ou parâmetros proprietários de processadores comerciais.
 """
+import collections
 import math
 import threading
+import time
 
 import numpy as np
 
@@ -16,6 +18,52 @@ try:
     from pedalboard import LowpassFilter, HighpassFilter, Pedalboard, PeakFilter, Compressor
 except Exception:
     LowpassFilter = HighpassFilter = Pedalboard = PeakFilter = Compressor = None
+
+
+class StageProfiler:
+    """Estatísticas de tempo por etapa; amostras limitadas para controlar RAM."""
+    def __init__(self, max_samples=8192):
+        self._lock = threading.Lock()
+        self._max_samples = int(max_samples)
+        self._samples = collections.defaultdict(
+            lambda: collections.deque(maxlen=self._max_samples)
+        )
+        self._counts = collections.Counter()
+        self._totals_ns = collections.Counter()
+        self._max_ns = collections.Counter()
+
+    def record_ns(self, stage, elapsed_ns):
+        value = max(0, int(elapsed_ns))
+        with self._lock:
+            self._samples[stage].append(value)
+            self._counts[stage] += 1
+            self._totals_ns[stage] += value
+            self._max_ns[stage] = max(self._max_ns[stage], value)
+
+    def snapshot(self):
+        with self._lock:
+            result = {}
+            for stage, samples in self._samples.items():
+                values = sorted(samples)
+                count = self._counts[stage]
+                def percentile(p):
+                    if not values:
+                        return 0.0
+                    index = min(len(values) - 1, int((len(values) - 1) * p))
+                    return values[index] / 1_000_000.0
+                result[stage] = {
+                    "count": count,
+                    "sample_count": len(values),
+                    "sample_window": self._max_samples,
+                    "total_ms": round(self._totals_ns[stage] / 1_000_000.0, 3),
+                    "mean_ms": round(self._totals_ns[stage] / max(count, 1) / 1_000_000.0, 4),
+                    "p50_ms": round(percentile(0.50), 4),
+                    "p95_ms": round(percentile(0.95), 4),
+                    "p99_ms": round(percentile(0.99), 4),
+                    "max_ms": round(self._max_ns[stage] / 1_000_000.0, 4),
+                }
+            return result
+
 
 NEUTRO = "Neutro (sem processamento)"
 
@@ -411,6 +459,12 @@ class Processor:
         self.last_error = None
         self.bypass = False
         self.last_gain_reduction_db = 0.0
+        self.performance_profiler = None
+
+    def _record_stage_time(self, stage, started_ns):
+        profiler = self.performance_profiler
+        if profiler is not None:
+            profiler.record_ns(stage, time.perf_counter_ns() - started_ns)
 
     def set_bypass(self, enabled):
         """Desvia a cadeia de efeitos, preservando o limitador final de segurança."""
@@ -466,7 +520,9 @@ class Processor:
             dynamics = self._dynamics
             if dynamics is not None and not self.faulted:
                 try:
+                    stage_started = time.perf_counter_ns()
                     out = dynamics.process(out, sr)
+                    self._record_stage_time("dynamics", stage_started)
                     self.last_gain_reduction_db = float(dynamics.last_gain_reduction_db)
                 except Exception as exc:
                     self.faulted = True
@@ -490,4 +546,7 @@ class Processor:
         return blk if self.output_gain_lin == 1.0 else blk * np.float32(self.output_gain_lin)
 
     def apply_limiter(self, blk):
-        return self._limiter.process(blk)
+        stage_started = time.perf_counter_ns()
+        out = self._limiter.process(blk)
+        self._record_stage_time("limiter", stage_started)
+        return out
