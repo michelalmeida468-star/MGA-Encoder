@@ -56,13 +56,14 @@ def tree_usage(proc):
     return cpu, rss
 
 
-def run_case(stations, plugin_path, duration, mode):
+def run_case(stations, plugin_path, duration, mode, plugins_per_station=1):
     chains = []
     errors = []
     for index in range(stations):
         chain = vstchain.VstChain()
         try:
-            chain.add(plugin_path)
+            for _ in range(plugins_per_station):
+                chain.add(plugin_path)
             if not chain.active():
                 raise RuntimeError("cadeia não ficou ativa após carregar plugin")
             chains.append(chain)
@@ -73,7 +74,8 @@ def run_case(stations, plugin_path, duration, mode):
     if errors:
         for chain in chains:
             chain.close()
-        return {"stations": stations, "mode": mode, "status": "falhou ao carregar",
+        return {"stations": stations, "plugins_per_station": plugins_per_station,
+                "mode": mode, "status": "falhou ao carregar",
                 "errors": errors}
 
     stop = threading.Event()
@@ -144,7 +146,9 @@ def run_case(stations, plugin_path, duration, mode):
     total_late = sum(late)
     total_failures = sum(failures)
     result = {
-        "stations": stations, "mode": mode, "status": "concluído",
+        "stations": stations, "plugins_per_station": plugins_per_station,
+        "total_plugin_instances": stations * plugins_per_station,
+        "mode": mode, "status": "concluído",
         "duration_seconds": round(elapsed_total, 2),
         "blocks_processed": total_blocks,
         "blocks_expected_approx": int(duration / BLOCK_SECONDS) * stations,
@@ -181,6 +185,8 @@ def main():
     parser.add_argument("--vst2", help="caminho de plugin VST2 DLL")
     parser.add_argument("--vst3", help="caminho de plugin VST3")
     parser.add_argument("--duration", type=float, default=20.0, help="segundos por quantidade de estações")
+    parser.add_argument("--plugins-per-station", type=int, default=1,
+                        help="instâncias de plugin encadeadas em cada estação (útil para estresse sintético)")
     parser.add_argument("--output", default="vst_load_results.json")
     parser.add_argument("--mode", choices=("all", "vst2", "vst3", "transport"), default="all")
     args = parser.parse_args()
@@ -192,6 +198,8 @@ def main():
         scenarios.append((args.vst2, "VST2_real"))
     if args.mode in ("all", "vst3") and args.vst3:
         scenarios.append((args.vst3, "VST3_real"))
+    if args.plugins_per_station < 1 or args.plugins_per_station > 16:
+        parser.error("--plugins-per-station deve ficar entre 1 e 16")
     if not scenarios:
         parser.error("informe --vst2/--vst3 ou use --mode transport")
 
@@ -199,12 +207,13 @@ def main():
     for plugin, mode in scenarios:
         for count in STATION_COUNTS:
             print("Iniciando {} com {} estação(ões)".format(mode, count), flush=True)
-            results.append(run_case(count, plugin, args.duration, mode))
+            results.append(run_case(count, plugin, args.duration, mode, args.plugins_per_station))
 
     report = {
         "sample_rate": SR, "block_frames": BLOCK,
         "block_budget_ms": round(BLOCK_SECONDS * 1000.0, 3),
-        "note": "O cenário transporte_sintetico valida o transporte IPC, não substitui plugins VST2/VST3 reais.",
+        "plugins_per_station": args.plugins_per_station,
+        "note": "O cenário transporte_sintetico valida o transporte IPC e o encadeamento de instâncias sintéticas; não substitui plugins VST2/VST3 reais.",
         "results": results,
     }
     Path(args.output).write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
