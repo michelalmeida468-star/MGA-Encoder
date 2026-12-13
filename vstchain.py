@@ -235,7 +235,7 @@ class VstChain:
         if os.path.basename(low) == "mga processador.dll":
             with self._lock:
                 duplicate = next((it for it in self.items
-                                  if os.path.basename(str(it.get("path", "")).replace("\\\\", "/")).lower() == "mga processador.dll"), None)
+                                  if os.path.basename(str(it.get("path", ""))).lower() == "mga processador.dll"), None)
             if duplicate is not None:
                 duplicate["enabled"] = bool(enabled)
                 self._sync()
