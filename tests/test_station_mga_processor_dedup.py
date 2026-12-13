@@ -39,8 +39,7 @@ class StationMgaProcessorDedupTests(unittest.TestCase):
                 chain.add(dll, True, "first-state")
                 chain.add(second_copy, True, "duplicate-state")
 
-            self.assertEqual(len(requests), 3)  # dois loads e remoção imediata do duplicado
-            self.assertEqual(requests[-1]["cmd"], "remove")
+            self.assertEqual([item["cmd"] for item in requests], ["load", "config", "load", "remove", "config"])
             self.assertEqual(len(chain.items), 1)
             self.assertEqual(chain.items[0]["name"], "MGA Processador")
 
