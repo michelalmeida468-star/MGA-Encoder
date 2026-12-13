@@ -228,18 +228,19 @@ class VstChain:
     # ---------------------------------------------------------------- gerenciamento da lista
     def add(self, path, enabled=True, state_b64=None):
         low = path.lower().rstrip("/\\")
-        # O MGA Processador é a unidade principal de processamento por estação:
-        # não deve aparecer duas vezes quando a DLL automática também foi salva
-        # manualmente nas configurações. Compara caminhos canônicos para cobrir
-        # diferenças de maiúsculas, caminhos relativos e junctions/symlinks.
-        if os.path.basename(low) == "mga processador.dll":
-            with self._lock:
-                duplicate = next((it for it in self.items
-                                  if os.path.basename(str(it.get("path", ""))).lower() == "mga processador.dll"), None)
-            if duplicate is not None:
-                duplicate["enabled"] = bool(enabled)
-                self._sync()
-                return
+        # O MGA Processador é único por cadeia. Além do nome do arquivo, também
+        # compara o nome informado pelo host, pois cópias renomeadas podem ser
+        # identificadas pelo mesmo plugin interno.
+        is_mga_file = os.path.basename(low) == "mga processador.dll"
+        with self._lock:
+            duplicate = next((it for it in self.items
+                              if (os.path.basename(str(it.get("path", "")).lower().rstrip("/\\\\"))
+                                  == "mga processador.dll")
+                              or str(it.get("name", "")).strip().casefold() == "mga processador"), None)
+        if is_mga_file and duplicate is not None:
+            duplicate["enabled"] = bool(enabled)
+            self._sync()
+            return
         if not (low.endswith((".vst3", ".dll")) or low.startswith("builtin:")
                 or (sys.platform != "win32" and low.endswith(".so"))):
             raise ValueError("Escolha um plugin VST3 (.vst3) ou VST2 (.dll).")
@@ -263,8 +264,15 @@ class VstChain:
 
     def add_failed(self, entry, error):
         path = entry.get("path", "?")
+        name = os.path.splitext(os.path.basename(path.rstrip("/\\")))[0]
         with self._lock:
-            self.items.append(dict(path=path, name=os.path.splitext(os.path.basename(path.rstrip("/\\")))[0],
+            if (os.path.basename(path.rstrip("/\\")).lower() == "mga processador.dll" or
+                    name.strip().casefold() == "mga processador") and any(
+                    os.path.basename(str(it.get("path", "")).lower().rstrip("/\\\\")) == "mga processador.dll"
+                    or str(it.get("name", "")).strip().casefold() == "mga processador"
+                    for it in self.items):
+                return
+            self.items.append(dict(path=path, name=name,
                                    kind="", has_editor=False, enabled=entry.get("enabled", True), hid=None,
                                    state=entry.get("state"), error=error, editor_open=False))
 
