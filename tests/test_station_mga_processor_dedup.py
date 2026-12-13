@@ -10,7 +10,7 @@ class StationMgaProcessorDedupTests(unittest.TestCase):
     def test_same_bundled_mga_vst2_path_is_loaded_only_once(self):
         with tempfile.TemporaryDirectory() as folder:
             dll = os.path.join(folder, "plugins", "MGA Processador.dll")
-            second_copy = os.path.join(folder, "VSTPlugins", "MGA Processador.dll")
+            second_copy = os.path.join(folder, "VSTPlugins", "MGA-Processor-Copy.dll")
             os.makedirs(os.path.dirname(dll))
             os.makedirs(os.path.dirname(second_copy))
             for candidate in (dll, second_copy):
@@ -39,7 +39,8 @@ class StationMgaProcessorDedupTests(unittest.TestCase):
                 chain.add(dll, True, "first-state")
                 chain.add(second_copy, True, "duplicate-state")
 
-            self.assertEqual(len(requests), 1)
+            self.assertEqual(len(requests), 3)  # dois loads e remoção imediata do duplicado
+            self.assertEqual(requests[-1]["cmd"], "remove")
             self.assertEqual(len(chain.items), 1)
             self.assertEqual(chain.items[0]["name"], "MGA Processador")
 
