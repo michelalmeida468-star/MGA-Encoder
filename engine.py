@@ -436,17 +436,26 @@ class Destination:
         """Carrega a cadeia VST exclusiva e troca sem interromper a cadeia anterior."""
         import vstchain
         wanted = list(cfg.get("station_vst_plugins", []) or [])
-        # O MGA Processador é o processador principal de cada estação. Se a DLL
-        # estiver instalada e ainda não estiver na cadeia, entra na primeira posição.
+        # Uma única instância do MGA Processador por estação, independentemente
+        # da pasta/caminho em que uma cópia da DLL esteja instalada.
+        def is_mga_processor(entry):
+            return os.path.basename(str(entry.get("path", "")).replace("\\\\", "/")).lower() == "mga processador.dll"
+        normalized = []
+        seen_mga = False
+        for entry in wanted:
+            if is_mga_processor(entry):
+                if seen_mga:
+                    continue
+                seen_mga = True
+            normalized.append(entry)
+        wanted = normalized
         default_plugin = self._bundled_mga_processor_path()
-        if default_plugin and not any(
-            os.path.normcase(os.path.abspath(x.get("path", ""))) == os.path.normcase(default_plugin)
-            for x in wanted if x.get("path")
-        ):
+        if default_plugin and not seen_mga:
             wanted.insert(0, {"path": default_plugin, "enabled": True, "state": None})
+        if wanted != list(cfg.get("station_vst_plugins", []) or []):
             cfg["station_vst_plugins"] = wanted
             self.cfg["station_vst_plugins"] = wanted
-        elif not default_plugin and not wanted:
+        if not default_plugin and not wanted:
             self.log("MGA Processador VST2 não encontrado. Coloque 'MGA Processador.dll' na pasta plugins do MGA Encoder.")
         with self._station_vst_lock:
             current_chain = self.station_vst
