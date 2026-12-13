@@ -58,17 +58,16 @@ installer_out\MGAEncoder-Setup.exe.
 O ícone do programa foi criado em make_icon.py (gera icon.png e icon.ico).
 Para testar sem instalar: run_dev.bat
 
-AVISO "APLICATIVO PERIGOSO" / SMARTSCREEN
-Programas sem assinatura digital de um certificado de confiança mostram o aviso do Windows SmartScreen e,
-às vezes, do navegador/antivírus. Isso não indica vírus: só que o arquivo é novo e não assinado. Para o aviso
-sumir de vez é preciso assinar o instalador com um certificado de assinatura de código (pago, vendido por
-autoridades certificadoras) e, depois, ganhar reputação. Para assinar automaticamente pelo GitHub Actions,
-cadastre em Settings > Secrets and variables > Actions os segredos:
-  WINDOWS_CERT_PFX_BASE64  (o arquivo .pfx do certificado convertido para Base64)
-  WINDOWS_CERT_PASSWORD    (a senha do .pfx)
-Sem eles o instalador é gerado normalmente, porém sem assinatura.
-No seu próprio computador: clique com o botão direito no instalador > Propriedades > marque "Desbloquear"
-> OK (ou, no aviso azul: Mais informações > Executar assim mesmo).
+AVISO DO WINDOWS SMARTSCREEN
+As versões atuais do instalador ainda não possuem assinatura Authenticode. Por isso, o Windows pode exibir
+"Windows protegeu o computador" / "Fornecedor desconhecido". Esse aviso informa que o editor e a reputação
+do arquivo não foram verificados pelo SmartScreen; isoladamente, não comprova que o arquivo seja malicioso.
+O projeto está preparando uma candidatura ao programa gratuito de assinatura de código para software livre
+da SignPath Foundation. A candidatura ainda não foi enviada nem aprovada; não há promessa de assinatura
+até que a Fundação aceite o projeto e a integração seja concluída.
+Obtenha instaladores somente pela página oficial de Releases do repositório MGA Encoder no GitHub.
+Enquanto o instalador permanecer sem assinatura, o usuário pode optar por não executá-lo ou, se tiver
+verificado a origem e decidir prosseguir, usar "Mais informações" > "Executar assim mesmo".
 
 JANELA, TEMAS E STATUS
 - TELA PRINCIPAL: mostra só o essencial — estatísticas, os medidores ENTRADA e SAÍDA, o FADER de entrada logo
