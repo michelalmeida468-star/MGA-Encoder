@@ -233,11 +233,9 @@ class VstChain:
         # manualmente nas configurações. Compara caminhos canônicos para cobrir
         # diferenças de maiúsculas, caminhos relativos e junctions/symlinks.
         if os.path.basename(low) == "mga processador.dll":
-            canonical = os.path.normcase(os.path.realpath(os.path.abspath(path)))
             with self._lock:
                 duplicate = next((it for it in self.items
-                                  if os.path.basename(str(it.get("path", "")).lower().rstrip("/\\")) == "mga processador.dll"
-                                  and os.path.normcase(os.path.realpath(os.path.abspath(it.get("path", "")))) == canonical), None)
+                                  if os.path.basename(str(it.get("path", "")).replace("\\\\", "/")).lower() == "mga processador.dll"), None)
             if duplicate is not None:
                 duplicate["enabled"] = bool(enabled)
                 self._sync()
