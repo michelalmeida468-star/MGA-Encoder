@@ -9,9 +9,13 @@ import vstchain
 class StationMgaProcessorDedupTests(unittest.TestCase):
     def test_same_bundled_mga_vst2_path_is_loaded_only_once(self):
         with tempfile.TemporaryDirectory() as folder:
-            dll = os.path.join(folder, "MGA Processador.dll")
-            with open(dll, "wb") as stream:
-                stream.write(b"test")
+            dll = os.path.join(folder, "plugins", "MGA Processador.dll")
+            second_copy = os.path.join(folder, "VSTPlugins", "MGA Processador.dll")
+            os.makedirs(os.path.dirname(dll))
+            os.makedirs(os.path.dirname(second_copy))
+            for candidate in (dll, second_copy):
+                with open(candidate, "wb") as stream:
+                    stream.write(b"test")
 
             chain = vstchain.VstChain()
             chain._alive = True
@@ -33,7 +37,7 @@ class StationMgaProcessorDedupTests(unittest.TestCase):
             chain._request = load_request
             with patch.object(vstchain, "pe_machine", return_value="x64"):
                 chain.add(dll, True, "first-state")
-                chain.add(os.path.join(folder, ".", "MGA Processador.dll"), True, "duplicate-state")
+                chain.add(second_copy, True, "duplicate-state")
 
             self.assertEqual(len(requests), 1)
             self.assertEqual(len(chain.items), 1)
