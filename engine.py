@@ -439,7 +439,7 @@ class Destination:
         # Uma única instância do MGA Processador por estação, independentemente
         # da pasta/caminho em que uma cópia da DLL esteja instalada.
         def is_mga_processor(entry):
-            return os.path.basename(str(entry.get("path", "")).replace("\\\\", "/")).lower() == "mga processador.dll"
+            return os.path.basename(str(entry.get("path", ""))).lower() == "mga processador.dll"
         normalized = []
         seen_mga = False
         for entry in wanted:
