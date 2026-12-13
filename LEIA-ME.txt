@@ -29,11 +29,17 @@ BASE DE DESENVOLVIMENTO MGA ENCODER 4.0
 - A versão 4.0 introduz ganho e processamento DSP nativo por estação: cada destino pode ter sua própria predefinição e de-esser, aplicados depois da cadeia geral e antes do encoder. O ganho individual permanece independente. A tela de configuração de cada transmissão oferece a aba “Processamento da estação”.
 - Janela "Sobre": versão 4.0.0, autor e componentes de terceiros.
 
-USO LIVRE
-- O MGA Encoder é de uso livre: pode ser instalado, usado, copiado e compartilhado gratuitamente. Não há licença, teste
-  limitado nem trava. A janela "Sobre" mostra a versão, o autor e os componentes de terceiros usados.
-- O programa usa a biblioteca pedalboard (GPL-3.0) e o FFmpeg (versão GPL). Ao distribuir o programa a outras pessoas,
-  mantenha o aviso desses componentes (a janela "Sobre" já os lista) e, se solicitado, forneça o código-fonte.
+LICENÇA E DISTRIBUIÇÃO
+- O código original do MGA Encoder é distribuído sob a GNU General Public License, versão 3 (GPL-3.0-only).
+  Consulte o arquivo LICENSE na raiz do repositório. O programa pode ser usado, copiado e distribuído gratuitamente;
+  a GPL também permite distribuição comercial, desde que suas condições sejam respeitadas.
+- Ao redistribuir o MGA Encoder ou uma versão modificada, preserve os avisos de direitos autorais e de licença e
+  forneça o código-fonte correspondente conforme a GPL. O instalador inclui componentes de terceiros que mantêm
+  suas próprias licenças; consulte a janela "Sobre" e os avisos de cada componente.
+- O projeto usa pedalboard (GPL-3.0) e uma compilação do FFmpeg com componentes GPL. PySide6/Qt, NumPy,
+  sounddevice, PyInstaller e demais dependências mantêm suas licenças originais.
+- O MGA Processador é um projeto separado, sob AGPL-3.0-only:
+  https://github.com/michelalmeida468-star/MGA-Processador
 
 INSTALADOR DO WINDOWS
 (O nome do autor da página "Sobre" do instalador está na linha 5 do installer.iss.)
