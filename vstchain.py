@@ -254,8 +254,23 @@ class VstChain:
             if not any(it.get("hid") for it in self.items):
                 self._stop_host()
             raise RuntimeError(r.get("error", "falha ao carregar o plugin"))
+        loaded_name = str(r.get("name", "")).strip()
+        if loaded_name.casefold() == "mga processador":
+            with self._lock:
+                duplicate = next((it for it in self.items
+                                  if str(it.get("name", "")).strip().casefold() == "mga processador"
+                                  or os.path.basename(str(it.get("path", "")).lower().rstrip("/\\\\")) == "mga processador.dll"), None)
+            if duplicate is not None:
+                # O host já carregou o candidato; descarrega-o imediatamente e
+                # conserva a instância original com seu estado/preset.
+                try:
+                    self._request({"cmd": "remove", "id": r["id"]}, timeout=10)
+                finally:
+                    duplicate["enabled"] = bool(enabled)
+                    self._sync()
+                return
         with self._lock:
-            self.items.append(dict(path=path, name=r["name"], kind=r["kind"], has_editor=r["has_editor"],
+            self.items.append(dict(path=path, name=loaded_name, kind=r["kind"], has_editor=r["has_editor"],
                                    enabled=enabled, hid=r["id"], state=r.get("state") or state_b64, error=None,
                                    editor_open=False))
         self.faulted = False
