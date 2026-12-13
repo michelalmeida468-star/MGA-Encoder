@@ -296,19 +296,46 @@ class LevelMeter(QWidget):
         self.bg = QColor(38, 42, 52)
         self.setToolTip("Medidor de pico digital por canal. A escala é dBFS: 0 dBFS é o teto digital; não é medidor VU analógico nem loudness LUFS.")
         self._key = None
+        self._target_levels = [-90.0, -90.0, -90.0, -90.0]
+        self._smooth_clock = time.monotonic()
+        self._smooth_timer = QTimer(self)
+        self._smooth_timer.setInterval(16)
+        self._smooth_timer.timeout.connect(self._advance_levels)
 
     def set_levels(self, out_l, out_r, in_l=None, in_r=None):
-        in_l = out_l if in_l is None else in_l
-        in_r = out_r if in_r is None else in_r
-        n = [max(in_l, self.il - 2.0), max(in_r, self.ir - 2.0), max(out_l, self.l - 2.0), max(out_r, self.r - 2.0)]
-        old = [self.il, self.ir, self.l, self.r]
-        now = time.time()
-        for i, v in enumerate((in_l, in_r, out_l, out_r)):          # marcador de pico: sobe na hora, desce depois de 1,5 s
-            hv, ht = self.hold[i]
-            if v >= hv or now - ht > 1.5:
-                self.hold[i] = (v, now) if v >= hv else (max(v, hv - 6.0), now - 1.4)
-        if any(abs(a - b) > 0.4 for a, b in zip(n, old)):
-            self.il, self.ir, self.l, self.r = n
+        values = (in_l if in_l is not None else out_l,
+                  in_r if in_r is not None else out_r, out_l, out_r)
+        self._target_levels = [max(-90.0, min(6.0, float(v))) for v in values]
+        now = time.monotonic()
+        wall = time.time()
+        for i, value in enumerate(self._target_levels):
+            hold_value, hold_time = self.hold[i]
+            if value >= hold_value or wall - hold_time > 1.5:
+                self.hold[i] = (value, wall) if value >= hold_value else (max(value, hold_value - 6.0), wall - 1.4)
+        if not self._smooth_timer.isActive():
+            self._smooth_clock = now
+            self._smooth_timer.start()
+
+    def _advance_levels(self):
+        now = time.monotonic()
+        dt = max(0.001, min(0.060, now - self._smooth_clock))
+        self._smooth_clock = now
+        attrs = ("il", "ir", "l", "r")
+        moving = False
+        for attr, target in zip(attrs, self._target_levels):
+            current = getattr(self, attr)
+            # Ataque de 18 ms e queda de 85 ms: leitura responsiva, sem degraus.
+            tau = 0.018 if target > current else 0.085
+            value = current + (target - current) * (1.0 - math.exp(-dt / tau))
+            if abs(value - current) > 0.005:
+                setattr(self, attr, value)
+                moving = True
+        if moving:
+            self.update()
+        if not moving or all(abs(getattr(self, a) - t) < 0.03 for a, t in zip(attrs, self._target_levels)):
+            for attr, target in zip(attrs, self._target_levels):
+                setattr(self, attr, target)
+            self._smooth_timer.stop()
             self.update()
 
     def _paint_station_meter(self):
@@ -525,10 +552,10 @@ class StationLedMeter(QWidget):
             current = getattr(self, attr)
             # Ataque rápido para acompanhar transientes; queda um pouco mais lenta
             # para que a barra não fique tremendo nem pareça atrasada.
-            tau = 0.045 if target > current else 0.180
+            tau = 0.020 if target > current else 0.095
             alpha = 1.0 - math.exp(-dt / tau)
             value = current + (target - current) * alpha
-            if abs(value - current) >= 0.035:
+            if abs(value - current) >= 0.005:
                 setattr(self, attr, value)
                 changed = True
         self.clip_left = now < self._clip_until[0]
