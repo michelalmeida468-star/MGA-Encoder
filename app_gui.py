@@ -975,7 +975,7 @@ class DestDialog(QDialog):
             self._pending_station_vst_entries = list(c.get("station_vst_plugins", []) or [])
             default_plugin = Destination._bundled_mga_processor_path()
             if default_plugin and not any(
-                os.path.basename(str(item.get("path", "")).replace("\\\\", "/")).lower() == "mga processador.dll"
+                os.path.basename(str(item.get("path", ""))).lower() == "mga processador.dll"
                 for item in self._pending_station_vst_entries
             ):
                 self._pending_station_vst_entries.insert(
