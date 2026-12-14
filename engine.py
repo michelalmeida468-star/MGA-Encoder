@@ -681,6 +681,9 @@ class Destination:
     def start(self):
         if self.running:
             return
+        # Cada transmissão começa uma nova janela de loudness integrado.
+        self.loudness_meter.reset()
+        self.lufs_momentary = self.lufs_short_term = self.lufs_integrated = None
         self._stop = threading.Event()
         self._reconnect.clear()
         self._respawn_ev.clear()
