@@ -212,6 +212,21 @@ jobs:
           python tests/validate_mga_vst2_eight_hosts.py
           if ($LASTEXITCODE -ne 0) { throw 'Falha no teste real de oito hosts VST2 independentes.' }
 
+      - name: Benchmark de RAM e estabilidade com oito estações simultâneas
+        shell: pwsh
+        run: |
+          python tests/benchmark_eight_stations.py --ffmpeg .\\ffmpeg.exe --duration 60 --output mga_eight_station_memory_report.json
+          if ($LASTEXITCODE -ne 0) { throw 'O benchmark de oito estações encontrou falha de estabilidade.' }
+
+      - name: Publicar relatório de RAM de oito estações
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MGA-Memoria-Oito-Estacoes
+          path: mga_eight_station_memory_report.json
+          if-no-files-found: warn
+          retention-days: 30
+
       - name: Relatório de tamanho dos arquivos instalados
         shell: pwsh
         run: |
