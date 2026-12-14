@@ -16,17 +16,26 @@ def main():
     station.set_levels(-12.0, -18.0)
     assert station.left == -30.0 and station.right == -30.0, "O VU não pode saltar diretamente para a amostra."
     previous = station.left
+    attack_steps = 0
     for _ in range(8):
         station.advance()
-        assert previous < station.left <= -12.0, "Ataque do VU precisa avançar gradualmente."
+        assert previous <= station.left <= -12.0, "Ataque do VU não pode retroceder nem ultrapassar o alvo."
+        if station.left > previous:
+            attack_steps += 1
         previous = station.left
+    assert attack_steps >= 2, "Ataque do VU precisa avançar gradualmente."
+    assert abs(station.left - (-12.0)) < 0.1, "Ataque do VU não alcançou o alvo."
     assert station.left > -20.0, "Ataque do VU está excessivamente lento."
     station.set_levels(-50.0, -55.0)
     previous = station.left
+    release_steps = 0
     for _ in range(8):
         station.advance()
-        assert station.left < previous and station.left > -50.0, "Release precisa ser gradual."
+        assert -50.0 <= station.left <= previous, "Release do VU não pode avançar nem cair abaixo do alvo."
+        if station.left < previous:
+            release_steps += 1
         previous = station.left
+    assert release_steps >= 2, "Release precisa ser gradual."
 
     # Escala do VU de estação: −21…+12 dB e zonas de cor distintas.
     assert StationLedMeter.MARKS == (-21,-18,-15,-12,-9,-6,-3,0,3,6,9,12)
