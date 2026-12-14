@@ -683,7 +683,7 @@ class StationLedMeter(QWidget):
         def xpos(db):
             return x0 + self.db_to_fraction(db) * (x1 - x0)
 
-        compact_marks = (-21, -9, 0, 9, 12)
+        compact_marks = (-21, 0, 12)
         for mark in self.MARKS:
             x = xpos(mark)
             if not self.compact or mark in compact_marks:
