@@ -8,6 +8,7 @@ if str(ROOT) not in sys.path:
 
 from PySide6.QtWidgets import QApplication
 from widgets import LevelMeter, StationLedMeter
+from engine import LoudnessMeter
 
 
 def main():
@@ -71,7 +72,25 @@ def main():
     assert x0 > 0 and x1 <= station.width() - 19.0, "A barra do VU deve reservar margem à direita."
     assert x1 + 13.0 <= station.width() - 5.0, "A legenda +12 deve caber inteira sem tocar a borda."
     assert row1_y < row2_y and row_h > 0, "Os canais LEFT/RIGHT devem permanecer em linhas separadas."
-    print("OK: VU horizontal segmentado (44 LEDs retangulares), escala -21 a +12 dB, ataque/release e cache grafico.")
+    # Medição de loudness BS.1770: silêncio, janelas e integridade do áudio.
+    loudness = LoudnessMeter()
+    silence = np.zeros((loudness.SEGMENT_SAMPLES * 4, 2), dtype=np.float32)
+    loudness.process(silence)
+    assert loudness.momentary_lufs is None and loudness.integrated_lufs is None, "Silêncio não deve gerar loudness válido."
+    loudness.reset()
+    phase = np.arange(loudness.SEGMENT_SAMPLES, dtype=np.float32) / 48000.0
+    tone = (0.1 * np.sin(2.0 * np.pi * 1000.0 * phase)).astype(np.float32)
+    stereo_tone = np.column_stack((tone, tone))
+    original = stereo_tone.copy()
+    for _ in range(30):
+        loudness.process(stereo_tone)
+    assert np.array_equal(stereo_tone, original), "A medição LUFS não pode alterar o áudio transmitido."
+    assert loudness.momentary_lufs is not None, "Momentary LUFS deve aparecer após 400 ms."
+    assert loudness.short_term_lufs is not None, "Short-term LUFS deve aparecer após 3 segundos."
+    assert loudness.integrated_lufs is not None, "Integrated LUFS deve aparecer após o gate de integração."
+    assert -23.0 < loudness.short_term_lufs < -18.0, "LUFS de referência do tom estéreo está fora da tolerância."
+    assert -23.0 < loudness.integrated_lufs < -18.0, "LUFS integrado de referência está fora da tolerância."
+    print("OK: VU horizontal, LEDs apagados coloridos, suavizacao, cache e LUFS BS.1770.")
 
 
 if __name__ == "__main__":
