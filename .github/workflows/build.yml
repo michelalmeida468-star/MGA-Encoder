@@ -164,6 +164,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python tests/test_vu_smoothing.py
 
+      - name: Medir precisão LUFS e carga de oito estações
+        env:
+          MGA_LUFS_BENCH_SECONDS: "6"
+        run: python tests/test_lufs_eight_stations.py
+
       - name: Validar inicialização da interface (headless)
         env:
           QT_QPA_PLATFORM: offscreen
