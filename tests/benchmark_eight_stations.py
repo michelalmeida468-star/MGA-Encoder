@@ -198,7 +198,8 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
             monitor_start = time.perf_counter()
 
             def monitor():
-                previous_cpu = process_tree_usage(root_proc)[0]\n                previous_time = time.perf_counter()
+                previous_cpu = process_tree_usage(root_proc)[0]
+                previous_time = time.perf_counter()
                 while not monitor_stop.wait(0.5):
                     now = time.perf_counter()
                     current_cpu, rss, private, details = process_tree_usage(root_proc)
