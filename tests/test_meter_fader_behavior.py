@@ -9,7 +9,7 @@ import numpy as np
 from PySide6.QtWidgets import QApplication
 
 from engine import Destination, Engine
-from widgets import Fader, LevelMeter
+from widgets import Fader, LevelMeter, StationLedMeter
 
 
 _APP = QApplication.instance() or QApplication([])
@@ -77,6 +77,17 @@ class MeterCalibrationTests(unittest.TestCase):
         meter.set_levels(-8.0, -9.0, -24.0, -25.0)
         self.assertEqual(meter._target_levels, [-24.0, -25.0, -8.0, -9.0])
         self.assertEqual(meter._smooth_timer.interval(), 20)
+
+    def test_unchanged_levels_do_not_wake_meter_animation_timers(self):
+        meter = LevelMeter()
+        meter.il = meter.ir = meter.l = meter.r = -18.0
+        meter.set_levels(-18.0, -18.0, -18.0, -18.0)
+        self.assertFalse(meter._smooth_timer.isActive())
+
+        station_meter = StationLedMeter()
+        station_meter.left = station_meter.right = -18.0
+        station_meter.set_levels(-18.0, -18.0)
+        self.assertFalse(station_meter._smooth_timer.isActive())
 
     def test_fader_snaps_to_integer_db_and_leaves_fractional_values_available(self):
         fader = Fader(compact=True)
