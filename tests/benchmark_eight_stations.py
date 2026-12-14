@@ -205,7 +205,11 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
                     current_cpu, rss, private, details = process_tree_usage(root_proc)
                     elapsed = max(now - previous_time, 1e-6)
                     cpu_samples.append(max(0.0, (current_cpu - previous_cpu) / elapsed * 100.0))
-                    rss_samples.append(rss / (1024.0 * 1024.0))\n                    private_mb = private / (1024.0 * 1024.0)\n                    private_samples.append(private_mb)\n                    if private_mb >= max(private_samples):\n                        peak_private_processes[:] = details
+                    rss_samples.append(rss / (1024.0 * 1024.0))
+                    private_mb = private / (1024.0 * 1024.0)
+                    private_samples.append(private_mb)
+                    if private_mb >= max(private_samples):
+                        peak_private_processes[:] = details
                     previous_cpu, previous_time = current_cpu, now
 
             monitor_thread = threading.Thread(target=monitor, name="MGA-Stress-Monitor", daemon=True)
