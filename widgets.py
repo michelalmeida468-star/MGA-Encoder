@@ -614,7 +614,7 @@ class LevelMeter(QWidget):
 
 class StationLedMeter(QWidget):
     """VU estéreo horizontal segmentado, com escala numérica dBFS e alerta de clipping."""
-    MARKS = (-60, -40, -30, -20, -12, -6, 0)
+    MARKS = (-21, -18, -15, -12, -9, -6, -3, 0, 3, 6, 9, 12)
     SEGMENTS = 48
 
     def __init__(self, parent=None, compact=False):
@@ -627,7 +627,7 @@ class StationLedMeter(QWidget):
         self._vu_base = self._vu_lit = None
         self.setMinimumSize(128 if self.compact else 300, 38 if self.compact else 66)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setToolTip("VU estéreo horizontal compacto · escala dBFS · verde: normal; amarelo: elevado; vermelho: próximo do clipping.")
+        self.setToolTip("VU estéreo compacto · escala dBFS de −21 a +12; verde até −3, amarelo/laranja de 0 a +6 e vermelho de +9 a +12.")
 
     def set_levels(self, left, right):
         self.target_left, self.target_right = float(left), float(right)
@@ -674,10 +674,10 @@ class StationLedMeter(QWidget):
                                font.pointSizeF() - (2.0 if self.compact else 1.0)))
         font.setBold(True); p.setFont(font); p.setPen(dim)
         def xpos(db):
-            return x0 + ((db + 60.0) / 60.0) * (x1 - x0)
-        for mark in (-60, -40, -30, -20, -12, -6, 0):
+            return x0 + ((db + 21.0) / 33.0) * (x1 - x0)
+        for mark in (-21, -12, -3, 0, 6, 12):
             x = xpos(mark)
-            if not self.compact or mark in (-60, -30, 0):
+            if not self.compact or mark in (-21, 0, 12):
                 label = "0" if mark == 0 else str(mark).replace("-", "−")
                 p.drawText(QRectF(x - 13.0, ruler_y, 26.0, 12.0), Qt.AlignCenter, label)
             p.drawLine(QPointF(x, 12.0 if self.compact else 16.0),
@@ -696,7 +696,7 @@ class StationLedMeter(QWidget):
         seg_w = max(1.0, ((x1 - x0) - 47 * gap) / 48)
         for i in range(48):
             sx = i * (seg_w + gap)
-            center_db = -60.0 + ((i + 0.5) / 48) * 60.0
+            center_db = -21.0 + ((i + 0.5) / 48) * 33.0
             lp.setPen(Qt.NoPen); lp.setBrush(self._zone_color(center_db))
             lp.drawRoundedRect(QRectF(sx, 0, seg_w, row_h), 1.5, 1.5)
         lp.end()
@@ -706,10 +706,10 @@ class StationLedMeter(QWidget):
 
     @staticmethod
     def _zone_color(db):
-        if db >= -3.0:
+        if db >= 9.0:
             return QColor("#ff3038")
-        if db >= -12.0:
-            return QColor("#ffe600")
+        if db >= 0.0:
+            return QColor("#ffb52e")
         return QColor("#00e676")
 
     def paintEvent(self, event):
@@ -720,7 +720,7 @@ class StationLedMeter(QWidget):
         gap = 1.0 if self.compact else 2.0
         seg_w = max(1.0, ((x1 - x0) - 47 * gap) / 48)
         for value, yy in ((self.left, row1_y), (self.right, row2_y)):
-            lit_count = int(round((max(0.0, min(60.0, value + 60.0)) / 60.0) * 48))
+            lit_count = int(round((max(0.0, min(33.0, value + 21.0)) / 33.0) * 48))
             if lit_count > 0:
                 clip_right = x0 + lit_count * seg_w + max(0, lit_count - 1) * gap
                 p.save()
