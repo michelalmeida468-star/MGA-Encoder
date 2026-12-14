@@ -2827,8 +2827,8 @@ class MainWindow(QMainWindow):
             head.addWidget(toggle)
             mini_vu = StationLedMeter(compact=True)
             mini_vu.setObjectName("stationMiniVu")
-            mini_vu.setMinimumWidth(96)
-            mini_vu.setMaximumWidth(150)
+            mini_vu.setMinimumWidth(132)
+            mini_vu.setMaximumWidth(190)
             mini_vu.setFixedHeight(39)
             mini_vu.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             head.addWidget(mini_vu, 1)
@@ -3316,7 +3316,7 @@ class MainWindow(QMainWindow):
                         if fader.value() != desired:
                             fader.blockSignals(True); fader.setValue(desired); fader.blockSignals(False)
                             visual["fader_value"].setText(f"{desired / 10.0:+.1f} dB")
-                    levels = list(getattr(d, "level_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
+                    levels = list(getattr(d, "level_meter_db", [-90.0, -90.0])) if d else [-90.0, -90.0]
                     rms_levels = list(getattr(d, "level_rms_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
                     meter_widget = visual.get("vu_meter")
                     if meter_widget is not None:
