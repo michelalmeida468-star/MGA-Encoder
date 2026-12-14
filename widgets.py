@@ -69,6 +69,12 @@ class Fader(QWidget):
         self._level = -90.0
         self._clip_until = 0.0
         self._clip_drawn = False
+        self._snap_flash_active = False
+        self._last_snap_value = None
+        self._snap_flash_timer = QTimer(self)
+        self._snap_flash_timer.setSingleShot(True)
+        self._snap_flash_timer.setInterval(380)
+        self._snap_flash_timer.timeout.connect(self._end_snap_flash)
         self.setMinimumHeight(84 if compact else 118)
         self.setMinimumWidth(360)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -93,13 +99,24 @@ class Fader(QWidget):
 
     def setValue(self, db, emit=False):
         db = round(max(FADER_MIN_DB, min(FADER_MAX_DB, float(db))) * 10) / 10
-        if abs(db) < 0.4:
-            db = 0.0                                    # "ímã" no 0 dB (ganho unitário)
+        nearest_integer = round(db)
+        if abs(db - nearest_integer) <= 0.18:
+            db = float(nearest_integer)
+            if emit and self._last_snap_value != nearest_integer:
+                self._snap_flash_active = True
+                self._last_snap_value = nearest_integer
+                self._snap_flash_timer.start()
+        else:
+            self._last_snap_value = None
         if db != self._db:
             self._db = db
             self.update()
             if emit:
                 self.valueChanged.emit(db)
+
+    def _end_snap_flash(self):
+        self._snap_flash_active = False
+        self.update()
 
     def set_level(self, db):
         """Pico digital bruto da entrada (dBFS), antes do fader; alerta ao atingir escala cheia."""
@@ -240,7 +257,8 @@ class Fader(QWidget):
         g.setColorAt(0.0, QColor("#8f93a3"))
         g.setColorAt(0.45, QColor("#eef0f6"))
         g.setColorAt(1.0, QColor("#9a9eae"))
-        p.setPen(QPen(hl if self.hasFocus() else QColor("#4a4f5e"), 1.6))
+        outline = QColor("#ffffff") if self._snap_flash_active else (hl if self.hasFocus() else QColor("#4a4f5e"))
+        p.setPen(QPen(outline, 2.8 if self._snap_flash_active else 1.6))
         p.setBrush(g)
         p.drawRoundedRect(kr, 5, 5)
         p.setPen(QPen(QColor("#3b3f4c"), 1))
@@ -267,7 +285,7 @@ class Fader(QWidget):
         f.setPointSizeF(self.font().pointSizeF() + 4)
         f.setBold(True)
         p.setFont(f)
-        p.setPen(hl if self._db == 0 else txt)
+        p.setPen(QColor("#ffffff") if self._snap_flash_active else (hl if self._db == 0 else txt))
         val = "−∞" if self._db <= FADER_MIN_DB else f"{self._db:+.1f}".replace("-", "−")
         p.drawText(box, Qt.AlignCenter, f"{val} dB")
         clip_on = time.time() < self._clip_until
@@ -299,7 +317,7 @@ class LevelMeter(QWidget):
         self._target_levels = [-90.0, -90.0, -90.0, -90.0]
         self._smooth_clock = time.monotonic()
         self._smooth_timer = QTimer(self)
-        self._smooth_timer.setInterval(16)
+        self._smooth_timer.setInterval(20)
         self._smooth_timer.timeout.connect(self._advance_levels)
 
     def set_levels(self, out_l, out_r, in_l=None, in_r=None):
@@ -325,7 +343,7 @@ class LevelMeter(QWidget):
         for attr, target in zip(attrs, self._target_levels):
             current = getattr(self, attr)
             # Ataque de 18 ms e queda de 85 ms: leitura responsiva, sem degraus.
-            tau = 0.018 if target > current else 0.085
+            tau = 0.012 if target > current else 0.065
             value = current + (target - current) * (1.0 - math.exp(-dt / tau))
             if abs(value - current) > 0.005:
                 setattr(self, attr, value)
@@ -523,7 +541,7 @@ class StationLedMeter(QWidget):
         self._clip_until = [0.0, 0.0]
         self._last_smooth = time.monotonic()
         self._smooth_timer = QTimer(self)
-        self._smooth_timer.setInterval(16)  # animação visual a 60 Hz, independente da leitura do áudio
+        self._smooth_timer.setInterval(20)  # animação visual a 50 Hz, independente da leitura do áudio
         self._smooth_timer.timeout.connect(self._smooth_levels)
         self.setMinimumSize(128 if self.compact else 300, 38 if self.compact else 66)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -552,7 +570,7 @@ class StationLedMeter(QWidget):
             current = getattr(self, attr)
             # Ataque rápido para acompanhar transientes; queda um pouco mais lenta
             # para que a barra não fique tremendo nem pareça atrasada.
-            tau = 0.020 if target > current else 0.095
+            tau = 0.012 if target > current else 0.065
             alpha = 1.0 - math.exp(-dt / tau)
             value = current + (target - current) * alpha
             if abs(value - current) >= 0.005:
