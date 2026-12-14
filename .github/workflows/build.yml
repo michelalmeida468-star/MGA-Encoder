@@ -181,6 +181,11 @@ jobs:
         continue-on-error: true
         run: pip install PyAudioWPatch
 
+      - name: Testar calibração dos medidores e encaixe dos faders
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/test_meter_fader_behavior.py
+
       - name: Validar inicialização da interface (headless)
         env:
           QT_QPA_PLATFORM: offscreen
