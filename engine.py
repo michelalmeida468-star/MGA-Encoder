@@ -334,6 +334,95 @@ class FFmpegProc:
                 pass
 
 
+
+class LoudnessMeter:
+    """Medidor de loudness BS.1770: K-weighting, janelas 400 ms/3 s e gating integrado."""
+    SHELF = (1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585)
+    RLB = (1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621)
+    SEGMENT_SAMPLES = 4800
+    BIN_MIN, BIN_MAX, BIN_STEP = -100.0, 20.0, 0.1
+
+    def __init__(self, sample_rate=INT_SR):
+        if int(sample_rate) != 48000:
+            raise ValueError("LoudnessMeter requer áudio interno a 48 kHz.")
+        self.reset()
+
+    def reset(self):
+        self._shelf_x1 = [0.0, 0.0]; self._shelf_x2 = [0.0, 0.0]
+        self._shelf_y1 = [0.0, 0.0]; self._shelf_y2 = [0.0, 0.0]
+        self._rlb_x1 = [0.0, 0.0]; self._rlb_x2 = [0.0, 0.0]
+        self._rlb_y1 = [0.0, 0.0]; self._rlb_y2 = [0.0, 0.0]
+        self._segment_energy = 0.0; self._segment_count = 0
+        self._recent_100ms = collections.deque(maxlen=30)
+        bins = int(round((self.BIN_MAX - self.BIN_MIN) / self.BIN_STEP)) + 1
+        self._hist_count = [0] * bins
+        self._hist_energy = [0.0] * bins
+        self.momentary_lufs = None
+        self.short_term_lufs = None
+        self.integrated_lufs = None
+
+    @staticmethod
+    def _to_lufs(energy):
+        import math
+        return -0.691 + 10.0 * math.log10(energy) if energy > 1e-14 else None
+
+    def _add_integrated_block(self, energy):
+        loudness = self._to_lufs(energy)
+        if loudness is None or loudness < self.BIN_MIN:
+            return
+        index = int(round((min(self.BIN_MAX, loudness) - self.BIN_MIN) / self.BIN_STEP))
+        self._hist_count[index] += 1
+        self._hist_energy[index] += energy
+        absolute_gate_index = int(round((-70.0 - self.BIN_MIN) / self.BIN_STEP))
+        absolute_count = sum(self._hist_count[absolute_gate_index:])
+        if not absolute_count:
+            self.integrated_lufs = None
+            return
+        absolute_energy = sum(self._hist_energy[absolute_gate_index:])
+        preliminary = self._to_lufs(absolute_energy / absolute_count)
+        relative_gate = max(-70.0, (preliminary if preliminary is not None else -70.0) - 10.0)
+        gate_index = max(absolute_gate_index, int(round((relative_gate - self.BIN_MIN) / self.BIN_STEP)))
+        gated_count = sum(self._hist_count[gate_index:])
+        gated_energy = sum(self._hist_energy[gate_index:])
+        self.integrated_lufs = self._to_lufs(gated_energy / gated_count) if gated_count else None
+
+    def process(self, audio):
+        """Processa o áudio final sem alterar o sinal enviado ao encoder."""
+        samples = np.asarray(audio, dtype=np.float32)
+        if samples.ndim != 2 or samples.shape[0] == 0:
+            return
+        channels = min(2, samples.shape[1])
+        if channels < 1:
+            return
+        sb0, sb1, sb2, sa1, sa2 = self.SHELF
+        hb0, hb1, hb2, ha1, ha2 = self.RLB
+        sx1, sx2, sy1, sy2 = self._shelf_x1, self._shelf_x2, self._shelf_y1, self._shelf_y2
+        hx1, hx2, hy1, hy2 = self._rlb_x1, self._rlb_x2, self._rlb_y1, self._rlb_y2
+        recent = self._recent_100ms
+        for i in range(samples.shape[0]):
+            energy = 0.0
+            for ch in range(channels):
+                x = float(samples[i, ch])
+                shelf = sb0*x + sb1*sx1[ch] + sb2*sx2[ch] - sa1*sy1[ch] - sa2*sy2[ch]
+                sx2[ch], sx1[ch] = sx1[ch], x
+                sy2[ch], sy1[ch] = sy1[ch], shelf
+                weighted = hb0*shelf + hb1*hx1[ch] + hb2*hx2[ch] - ha1*hy1[ch] - ha2*hy2[ch]
+                hx2[ch], hx1[ch] = hx1[ch], shelf
+                hy2[ch], hy1[ch] = hy1[ch], weighted
+                energy += weighted * weighted
+            self._segment_energy += energy
+            self._segment_count += 1
+            if self._segment_count == self.SEGMENT_SAMPLES:
+                recent.append(self._segment_energy / self._segment_count)
+                self._segment_energy = 0.0
+                self._segment_count = 0
+                if len(recent) >= 4:
+                    momentary_energy = sum(list(recent)[-4:]) / 4.0
+                    self.momentary_lufs = self._to_lufs(momentary_energy)
+                    self._add_integrated_block(momentary_energy)
+                if len(recent) == 30:
+                    self.short_term_lufs = self._to_lufs(sum(recent) / 30.0)
+
 class Destination:
     """Uma transmissão: seu próprio encoder (FFmpeg), conexão com o servidor, estatísticas e reconexão."""
     CONN_KEYS = ("server_type", "host", "port", "username", "password", "mount", "sid", "bind_host", "max_listeners", "auto_reconnect", "reconnect_interval")
@@ -389,6 +478,11 @@ class Destination:
         self.level_dbfs = [-90.0, -90.0]
         self.level_meter_db = [-90.0, -90.0]  # pico pré-limiter: escala visual −21…+12 dB
         self.level_rms_dbfs = [-90.0, -90.0]
+        # Loudness do sinal final, depois do DSP, ganho de saída e limiter.
+        self.loudness_meter = LoudnessMeter(INT_SR)
+        self.lufs_momentary = None
+        self.lufs_short_term = None
+        self.lufs_integrated = None
         # Saúde de áudio individual: contadores acumulados e silêncio sustentado.
         self.output_clip_samples = 0
         self.input_clip_samples = 0
@@ -532,6 +626,11 @@ class Destination:
             ]
             self.output_clip_samples += int(np.count_nonzero(np.abs(pre_limiter) > 1.0))
         out = self.station_processor.apply_limiter(pre_limiter)
+        if getattr(out, "ndim", 0) == 2 and out.shape[0]:
+            self.loudness_meter.process(out)
+            self.lufs_momentary = self.loudness_meter.momentary_lufs
+            self.lufs_short_term = self.loudness_meter.short_term_lufs
+            self.lufs_integrated = self.loudness_meter.integrated_lufs
         if getattr(out, "ndim", 0) == 2 and out.shape[0]:
             out_abs = np.abs(out)
             peak = np.max(out_abs, axis=0)
