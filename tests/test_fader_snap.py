@@ -10,7 +10,7 @@ if str(ROOT) not in sys.path:
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
 
-from widgets import Fader
+from widgets import Fader, SnapSlider
 
 app = QApplication.instance() or QApplication([])
 
@@ -50,7 +50,31 @@ def main():
     check(not fader._hovered, "Destaque de mouse não foi desativado.")
     check(fader.value() == before, "Saída do mouse alterou o ganho.")
 
-    print("OK: encaixe inteiro, frações preservadas, destaque de encaixe e hover validados.")
+
+    # Fader real das estações: usa a mesma escala em décimos de dB.
+    station = SnapSlider(Qt.Horizontal)
+    station.setRange(-240, 120)
+    station.setValue(198)
+    station.setSliderDown(True)
+    station._snap_from_interaction()
+    check(station.value() == 200, "Fader da estação não encaixou em +20 dB.")
+    check(station._snap_flash_active, "Fader da estação não ativou o brilho ao encaixar.")
+    station.setValue(-121)
+    station._snap_from_interaction()
+    check(station.value() == -120, "Fader da estação não encaixou em -12 dB.")
+    station.setValue(127)
+    station._snap_from_interaction()
+    check(station.value() == 127, "Fader da estação não preservou o valor fracionário +12,7 dB.")
+    station.setSliderDown(False)
+    station.setValue(0)
+    before_station = station.value()
+    QApplication.sendEvent(station, QEvent(QEvent.Enter))
+    check(station._hovered, "Hover do fader da estação não foi ativado.")
+    check(station.value() == before_station, "Hover alterou o nível de saída da estação.")
+    QApplication.sendEvent(station, QEvent(QEvent.Leave))
+    check(not station._hovered, "Hover do fader da estação não foi desativado.")
+
+    print("OK: Fader principal e fader real das estações; encaixe, frações, brilho e hover validados.")
 
 
 if __name__ == "__main__":
