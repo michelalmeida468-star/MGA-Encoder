@@ -24,7 +24,7 @@ import dsp
 import rds
 import themes
 from version import AUTHOR, __version__
-from widgets import Fader, LevelMeter, SnapSlider, StationLedMeter, WheelGuard
+from widgets import Fader, LevelMeter, SnapSlider, StationLedMeter, VerticalLevelMeter, WheelGuard
 import vstchain
 from engine import list_input_devices, list_output_devices, loopback_available, recover_interrupted_recordings, diagnose_recording_history
 from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
@@ -2854,9 +2854,9 @@ class MainWindow(QMainWindow):
             source.setMinimumWidth(0); source.setWordWrap(True); source_row.addWidget(source, 1)
             detail_layout.addLayout(source_row)
 
-            station_vu = StationLedMeter()
-            station_vu.setMinimumWidth(0)
-            station_vu.setFixedHeight(60)
+            station_vu = VerticalLevelMeter()
+            station_vu.setMinimumWidth(210)
+            station_vu.setFixedHeight(190)
             station_vu.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
             detail_layout.addWidget(station_vu)
             # Linha inferior: telemetria à esquerda e fader de saída à direita.
