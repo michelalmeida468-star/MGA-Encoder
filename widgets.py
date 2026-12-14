@@ -326,11 +326,21 @@ class LevelMeter(QWidget):
         self._target_levels = [max(-90.0, min(6.0, float(v))) for v in values]
         now = time.monotonic()
         wall = time.time()
+        hold_changed = False
         for i, value in enumerate(self._target_levels):
             hold_value, hold_time = self.hold[i]
             if value >= hold_value or wall - hold_time > 1.5:
-                self.hold[i] = (value, wall) if value >= hold_value else (max(value, hold_value - 6.0), wall - 1.4)
-        if not self._smooth_timer.isActive():
+                next_hold = ((value, wall) if value >= hold_value
+                             else (max(value, hold_value - 6.0), wall - 1.4))
+                if next_hold != self.hold[i]:
+                    self.hold[i] = next_hold
+                    hold_changed = True
+        if hold_changed:
+            self.update()
+        attrs = ("il", "ir", "l", "r")
+        needs_motion = any(abs(getattr(self, attr) - target) >= 0.03
+                           for attr, target in zip(attrs, self._target_levels))
+        if needs_motion and not self._smooth_timer.isActive():
             self._smooth_clock = now
             self._smooth_timer.start()
 
@@ -342,7 +352,7 @@ class LevelMeter(QWidget):
         moving = False
         for attr, target in zip(attrs, self._target_levels):
             current = getattr(self, attr)
-            # Ataque de 18 ms e queda de 85 ms: leitura responsiva, sem degraus.
+            # Ataque curto e release moderado: suaviza sem esconder transientes.
             tau = 0.012 if target > current else 0.065
             value = current + (target - current) * (1.0 - math.exp(-dt / tau))
             if abs(value - current) > 0.005:
@@ -555,11 +565,17 @@ class StationLedMeter(QWidget):
             self._clip_until[0] = now + 0.8
         if self.target_right >= 0.0:
             self._clip_until[1] = now + 0.8
+        old_clip = (self.clip_left, self.clip_right)
         self.clip_left = now < self._clip_until[0]
         self.clip_right = now < self._clip_until[1]
-        if not self._smooth_timer.isActive():
+        clip_changed = old_clip != (self.clip_left, self.clip_right)
+        needs_motion = (abs(self.left - self.target_left) >= 0.03 or
+                        abs(self.right - self.target_right) >= 0.03)
+        if (needs_motion or self.clip_left or self.clip_right) and not self._smooth_timer.isActive():
             self._last_smooth = now
             self._smooth_timer.start()
+        elif clip_changed:
+            self.update()
 
     def _smooth_levels(self):
         now = time.monotonic()
