@@ -118,7 +118,7 @@ def percentile(values, p):
     return float(np.percentile(np.asarray(values, dtype=np.float64), p)) if values else 0.0
 
 
-def run_benchmark(ffmpeg, duration, base_port, output_path):
+def run_benchmark(ffmpeg, duration, base_port, output_path, require_vst2=False):
     engine = None
     destinations = []
     listeners = []
@@ -172,6 +172,12 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
                 destination = Destination(engine, cfg)
                 engine.dests[destination.id] = destination
                 destination.start()
+                if require_vst2:
+                    chain = destination.station_vst
+                    if chain is None or not chain.active():
+                        raise RuntimeError("{} não carregou o MGA Processador VST2.".format(destination.id))
+                    if len(chain.items) != 1 or chain.items[0].get("name", "").casefold() != "mga processador":
+                        raise RuntimeError("{} não está usando exatamente uma instância do MGA Processador.".format(destination.id))
                 destinations.append(destination)
 
             for destination in destinations:
@@ -275,10 +281,11 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
             cpu_machine_avg = cpu_core_avg / max(psutil.cpu_count(logical=True) or 1, 1)
             report = {
                 "status": "completed",
-                "scenario": "8 destinos MGA + 8 FFmpeg MP3 + 8 servidores HTTP internos + 8 clientes ouvintes",
+                "scenario": "8 destinos MGA + 8 FFmpeg MP3 + 8 servidores HTTP internos + 8 ouvintes" + (" + 8 hosts MGA Processador VST2" if require_vst2 else ""),
                 "global_chain_suspended": not engine._should_process_global(),
                 "station_dsp_enabled": True,
                 "external_vst_tested": False,
+                "mga_processador_vst2_tested": bool(require_vst2),
                 "external_icecast_tested": False,
                 "duration_seconds": round(elapsed, 2),
                 "sample_rate_hz": INT_SR,
@@ -368,12 +375,13 @@ def main():
     parser.add_argument("--duration", type=float, default=60.0)
     parser.add_argument("--base-port", type=int, default=18760)
     parser.add_argument("--output", default="mga_eight_station_suspended_report.json")
+    parser.add_argument("--require-vst2", action="store_true", help="Exige uma instância ativa do MGA Processador VST2 em cada estação.")
     args = parser.parse_args()
     if args.duration < 10 or args.duration > 600:
         parser.error("--duration deve ficar entre 10 e 600 segundos")
     if args.base_port < 1024 or args.base_port > 65000:
         parser.error("--base-port inválida")
-    run_benchmark(args.ffmpeg, args.duration, args.base_port, args.output)
+    run_benchmark(args.ffmpeg, args.duration, args.base_port, args.output, require_vst2=args.require_vst2)
 
 
 if __name__ == "__main__":
