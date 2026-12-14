@@ -1,7 +1,7 @@
 """Componentes visuais: fader de mesa de som e proteção contra a roda do mouse mudar valores sem querer."""
 import time
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal, QTimer
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QSizePolicy, QWidget
 
@@ -68,6 +68,14 @@ class Fader(QWidget):
         self._level = -90.0
         self._clip_until = 0.0
         self._clip_drawn = False
+        self._snap_flash_active = False
+        self._last_snap_value = None
+        self._hovered = False
+        self._snap_flash_timer = QTimer(self)
+        self._snap_flash_timer.setSingleShot(True)
+        self._snap_flash_timer.setInterval(380)
+        self._snap_flash_timer.timeout.connect(self._end_snap_flash)
+        self.setMouseTracking(True)
         self.setMinimumHeight(84 if compact else 118)
         self.setMinimumWidth(360)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -92,13 +100,34 @@ class Fader(QWidget):
 
     def setValue(self, db, emit=False):
         db = round(max(FADER_MIN_DB, min(FADER_MAX_DB, float(db))) * 10) / 10
-        if abs(db) < 0.4:
-            db = 0.0                                    # "ímã" no 0 dB (ganho unitário)
+        nearest_integer = round(db)
+        if emit and abs(db - nearest_integer) <= 0.18:
+            db = float(nearest_integer)                 # encaixe magnético em qualquer inteiro
+            if self._last_snap_value != nearest_integer:
+                self._snap_flash_active = True
+                self._last_snap_value = nearest_integer
+                self._snap_flash_timer.start()
+        else:
+            self._last_snap_value = None                # mantém valores fracionários livres
         if db != self._db:
             self._db = db
             self.update()
             if emit:
                 self.valueChanged.emit(db)
+
+    def _end_snap_flash(self):
+        self._snap_flash_active = False
+        self.update()
+
+    def enterEvent(self, ev):
+        self._hovered = True
+        self.update()
+        super().enterEvent(ev)
+
+    def leaveEvent(self, ev):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(ev)
 
     def set_level(self, db):
         """Pico digital bruto da entrada (dBFS), antes do fader; alerta ao atingir escala cheia."""
@@ -239,7 +268,8 @@ class Fader(QWidget):
         g.setColorAt(0.0, QColor("#8f93a3"))
         g.setColorAt(0.45, QColor("#eef0f6"))
         g.setColorAt(1.0, QColor("#9a9eae"))
-        p.setPen(QPen(hl if self.hasFocus() else QColor("#4a4f5e"), 1.6))
+        knob_outline = QColor("#ffffff") if self._snap_flash_active else (hl if (self._hovered or self.hasFocus()) else QColor("#4a4f5e"))
+        p.setPen(QPen(knob_outline, 2.8 if self._snap_flash_active else (2.2 if self._hovered else 1.6)))
         p.setBrush(g)
         p.drawRoundedRect(kr, 5, 5)
         p.setPen(QPen(QColor("#3b3f4c"), 1))
