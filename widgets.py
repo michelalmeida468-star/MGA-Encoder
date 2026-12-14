@@ -100,9 +100,9 @@ class Fader(QWidget):
     def setValue(self, db, emit=False):
         db = round(max(FADER_MIN_DB, min(FADER_MAX_DB, float(db))) * 10) / 10
         nearest_integer = round(db)
-        if abs(db - nearest_integer) <= 0.18:
+        if emit and abs(db - nearest_integer) <= 0.18:
             db = float(nearest_integer)
-            if emit and self._last_snap_value != nearest_integer:
+            if self._last_snap_value != nearest_integer:
                 self._snap_flash_active = True
                 self._last_snap_value = nearest_integer
                 self._snap_flash_timer.start()
