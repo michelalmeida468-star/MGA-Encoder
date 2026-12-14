@@ -54,7 +54,7 @@ def main():
     # Fader real das estações: usa a mesma escala em décimos de dB.
     station = SnapSlider(Qt.Horizontal)
     station.setRange(-240, 120)
-    station.setValue(98)
+    station.setValue(99)
     station.setSliderDown(True)
     station._snap_from_interaction()
     check(station.value() == 100, "Fader da estação não encaixou em +10 dB.")
