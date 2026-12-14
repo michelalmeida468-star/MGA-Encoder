@@ -215,7 +215,7 @@ jobs:
       - name: Benchmark de RAM e estabilidade com oito estações simultâneas
         shell: pwsh
         run: |
-          python tests/benchmark_eight_stations.py --ffmpeg .\\ffmpeg.exe --duration 60 --output mga_eight_station_memory_report.json
+          python tests/benchmark_eight_stations.py --ffmpeg .\\ffmpeg.exe --duration 60 --output mga_eight_station_memory_report.json --require-vst2
           if ($LASTEXITCODE -ne 0) { throw 'O benchmark de oito estações encontrou falha de estabilidade.' }
 
       - name: Publicar relatório de RAM de oito estações
