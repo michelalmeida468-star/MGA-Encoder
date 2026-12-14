@@ -35,8 +35,8 @@ from settings import data_dir
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 INT_SR = 48000          # formato interno: 48 kHz estéreo (tudo é convertido para ele)
 FRAME_BYTES = 4         # int16 x 2 canais
-SHARED_AUDIO_QUEUE_BLOCKS = 4  # 40 ms de tolerância a jitter, sem fila ilimitada
-ENCODED_QUEUE_CHUNKS = 64  # 64 x 4 KiB por estação; reduz a reserva máxima por encoder
+SHARED_AUDIO_QUEUE_BLOCKS = 8  # 80 ms de tolerância a jitter, sem fila ilimitada
+ENCODED_QUEUE_CHUNKS = 128  # até 512 KiB por estação, sem acumular dezenas de segundos de áudio
 
 _RECORDING_JOURNAL_LOCK = threading.Lock()
 
@@ -784,7 +784,7 @@ class Destination:
             if self._station_cap.get("kind") == mode and self._station_cap.get("label") == expected:
                 return
             self._stop_station_capture()
-        station_q = queue.Queue(maxsize=16)
+        station_q = queue.Queue(maxsize=40)
         station_stop = threading.Event()
         label = self.cfg.get("audio_input_device" if mode == "input" else "audio_output_device", "")
         if mode == "input":
@@ -1283,7 +1283,7 @@ class Engine:
         self.process_when_idle = True      # a interface liga/desliga: com a janela visível o áudio passa pela predefinição e pelos plugins mesmo sem transmitir
         self._cap = None
         self._gen = 0
-        self._aq = queue.Queue(maxsize=32)
+        self._aq = queue.Queue(maxsize=100)
         self._quit = False
         self._meta_quit = False
         self._meta_wake = threading.Event()
