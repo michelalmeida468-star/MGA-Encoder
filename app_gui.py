@@ -2735,7 +2735,7 @@ class MainWindow(QMainWindow):
             bypass.setCheckable(True)
             bypass.setChecked(bool(cfg.get("processing_bypass", False)))
             bypass.setMinimumWidth(66)
-            bypass.setToolTip("Desvia todo o processamento desta estação (predefinições internas e plugins VST2/VST3), mantendo o áudio, o ganho de saída e o limitador de segurança.")
+            bypass.setToolTip("Desvia os plugins VST2/VST3 desta estação, mantendo o áudio, o ganho de saída e o limitador de segurança.")
             bypass.setStyleSheet("QPushButton:checked{background:#b45309;color:#ffffff;border:1px solid #d97706;font-weight:800;}")
             bypass.clicked.connect(lambda checked=False, sid=station_id: self._station_processing_bypass(sid, checked))
 
@@ -3248,7 +3248,7 @@ class MainWindow(QMainWindow):
                     bypass_button.blockSignals(True)
                     bypass_button.setChecked(bypass_on)
                     bypass_button.setText("BYPASS ATIVO" if bypass_on else "BYPASS")
-                    bypass_button.setToolTip("Processamento totalmente desviado nesta estação. Clique para restaurar DSP interno e plugins VST." if bypass_on else "Desvia todo o processamento desta estação: predefinições internas e plugins VST2/VST3. Ganho de saída e limiter de segurança permanecem.")
+                    bypass_button.setToolTip("Plugins VST desta estação desviados. Clique para reativá-los." if bypass_on else "Desvia os plugins VST2/VST3 desta estação. Ganho de saída e limiter de segurança permanecem.")
                     bypass_button.blockSignals(False)
                 processing_label.setText("■ BYPASS GERAL ATIVO" if bypass_on else ("● Processamento ativo" if active_processing else "○ Processamento inativo"))
                 processing_label.setStyleSheet(
