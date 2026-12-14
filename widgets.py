@@ -619,7 +619,7 @@ class StationLedMeter(QWidget):
     def __init__(self, parent=None, compact=False):
         super().__init__(parent)
         self.compact=bool(compact)
-        self.left=self.right=self.target_left=self.target_right=-90.0
+        self.left=self.right=self.target_left=self.target_right=-30.0
         self.clip_left=self.clip_right=False
         self._vu_cache_key=None; self._vu_base=None; self._led_positions=[]
         self.setMinimumSize(148 if self.compact else 300,42 if self.compact else 66)
