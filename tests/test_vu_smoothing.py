@@ -68,7 +68,8 @@ def main():
     station._build_vu_cache()
     assert station._vu_base is not None and station._vu_lit is not None
     x0, x1, row1_y, row2_y, row_h = station._vu_geometry
-    assert x0 > 0 and x1 < station.width(), "A barra do VU deve caber na largura disponível."
+    assert x0 > 0 and x1 <= station.width() - 19.0, "A barra do VU deve reservar margem à direita."
+    assert x1 + 13.0 <= station.width() - 5.0, "A legenda +12 deve caber inteira sem tocar a borda."
     assert row1_y < row2_y and row_h > 0, "Os canais LEFT/RIGHT devem permanecer em linhas separadas."
     print("OK: VU horizontal segmentado (44 LEDs retangulares), escala -21 a +12 dB, ataque/release e cache grafico.")
 
