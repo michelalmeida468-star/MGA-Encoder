@@ -97,6 +97,8 @@ class MeterCalibrationTests(unittest.TestCase):
 
     def test_fader_snaps_to_integer_db_and_leaves_fractional_values_available(self):
         fader = Fader(compact=True)
+        fader.setValue(1.1, emit=False)
+        self.assertEqual(fader.value(), 1.1)  # Restaurar configurações não deve arredondar o ganho.
         fader.setValue(1.12, emit=True)
         self.assertEqual(fader.value(), 1.0)
         self.assertTrue(fader._snap_flash_active)
