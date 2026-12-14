@@ -271,6 +271,7 @@ class FFmpegProc:
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error",
                "-f", "s16le", "-ar", str(INT_SR), "-ac", "2", "-i", "pipe:0",
                "-vn", "-ar", str(cfg["samplerate"]), "-ac", str(cfg["channels"]),
+               "-threads", "1", "-filter_threads", "1",
                "-b:a", f'{cfg["bitrate"]}k', "-flush_packets", "1"]
         cmd += CODEC_ARGS[cfg["format"]] + ["pipe:1"]
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
