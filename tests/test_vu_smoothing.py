@@ -71,7 +71,7 @@ def main():
     assert station._led_positions[-1] < station.width()-8, "LED +12 não pode ser cortado."
     assert station._vu_base is not None, "LEDs apagados devem estar desenhados ao abrir."
     station._build_vu_cache()
-    assert station._vu_base is not None and station._vu_lit is not None
+    assert station._vu_base is not None and len(station._led_positions) == 12
     print("OK: ataque/release interpolados, cache gráfico e VUs prontos para animação a 30 FPS.")
 
 
