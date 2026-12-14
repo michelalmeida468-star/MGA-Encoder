@@ -14,7 +14,8 @@ if str(ROOT) not in sys.path:
 import numpy as np
 from PySide6.QtWidgets import QApplication
 
-from engine import Destination, Engine
+from engine import Destination, Engine, ENCODED_QUEUE_CHUNKS, SHARED_AUDIO_QUEUE_BLOCKS
+from dsp import StageProfiler
 from widgets import Fader, LevelMeter, StationLedMeter
 
 
@@ -94,6 +95,15 @@ class MeterCalibrationTests(unittest.TestCase):
         station_meter.left = station_meter.right = -18.0
         station_meter.set_levels(-18.0, -18.0)
         self.assertFalse(station_meter._smooth_timer.isActive())
+
+    def test_memory_optimizations_keep_audio_jitter_headroom_and_bound_diagnostics(self):
+        profiler = StageProfiler()
+        self.assertEqual(profiler._max_samples, 2048)
+        for value in range(4096):
+            profiler.record_ns("audio", value)
+        self.assertEqual(len(profiler._samples["audio"]), 2048)
+        self.assertEqual(SHARED_AUDIO_QUEUE_BLOCKS, 8)  # mantém 80 ms de tolerância de áudio
+        self.assertEqual(ENCODED_QUEUE_CHUNKS, 128)  # fila codificada limitada a 512 KiB/estação
 
     def test_fader_snaps_to_integer_db_and_leaves_fractional_values_available(self):
         fader = Fader(compact=True)
