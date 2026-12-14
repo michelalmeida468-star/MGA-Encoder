@@ -773,9 +773,9 @@ class VerticalLevelMeter(QWidget):
         self.setMaximumWidth(420)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setToolTip(
-            "Medidor estéreo de pico da saída processada da estação. "
+            "Medidor estéreo de pico após DSP e ganho de saída, antes do limitador de segurança. "
             "Escala em dBFS: -21 a +12; verde até -3, amarelo/laranja em 0/+3/+6 "
-            "e vermelho em +9/+12. Valores positivos indicam sobrecarga acima de 0 dBFS."
+            "e vermelho em +9/+12. Valores positivos indicam nível acima de 0 dBFS antes da proteção."
         )
 
     def set_levels(self, left, right):
