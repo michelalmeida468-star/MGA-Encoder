@@ -1,5 +1,6 @@
 """Regressão dos medidores: envelope suave e pintura cacheada."""
 import sys
+import numpy as np
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
