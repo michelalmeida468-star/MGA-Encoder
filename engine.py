@@ -35,7 +35,8 @@ from settings import data_dir
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 INT_SR = 48000          # formato interno: 48 kHz estéreo (tudo é convertido para ele)
 FRAME_BYTES = 4         # int16 x 2 canais
-SHARED_AUDIO_QUEUE_BLOCKS = 8  # 80 ms de tolerância a jitter, sem fila ilimitada
+SHARED_AUDIO_QUEUE_BLOCKS = 4  # 40 ms de tolerância a jitter, sem fila ilimitada
+ENCODED_QUEUE_CHUNKS = 64  # 64 x 4 KiB por estação; reduz a reserva máxima por encoder
 
 _RECORDING_JOURNAL_LOCK = threading.Lock()
 
