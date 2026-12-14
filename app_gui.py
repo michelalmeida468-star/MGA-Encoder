@@ -2858,7 +2858,7 @@ class MainWindow(QMainWindow):
             station_vu.setMinimumWidth(210)
             station_vu.setFixedHeight(190)
             station_vu.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            detail_layout.addWidget(station_vu)
+            detail_layout.addWidget(station_vu, 0, Qt.AlignHCenter)
             # Linha inferior: telemetria à esquerda e fader de saída à direita.
             bottom = QHBoxLayout(); bottom.setSpacing(14)
             telemetry = QWidget(); telemetry_layout = QVBoxLayout(telemetry)
