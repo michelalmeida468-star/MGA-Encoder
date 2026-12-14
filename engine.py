@@ -386,7 +386,8 @@ class Destination:
         self.processing_bypass = bool(cfg.get("processing_bypass", False))
         # Medição própria desta transmissão: entrada pré-DSP e saída pós-DSP/ganho/limitador.
         self.input_level_dbfs = [-90.0, -90.0]
-        self.level_dbfs = [-90.0, -90.0]
+        self.level_dbfs = [-90.0, -90.0]  # pico pós-limitador, efetivamente entregue ao encoder
+        self.meter_level_dbfs = [-90.0, -90.0]  # pico pós-DSP/ganho, antes do limitador (escala com headroom)
         self.level_rms_dbfs = [-90.0, -90.0]
         # Saúde de áudio individual: contadores acumulados e silêncio sustentado.
         self.output_clip_samples = 0
@@ -525,6 +526,11 @@ class Destination:
         pre_limiter = self.station_processor.apply_output_gain(processed)
         if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
             self.output_clip_samples += int(np.count_nonzero(np.abs(pre_limiter) > 1.0))
+            pre_peak = np.max(np.abs(pre_limiter), axis=0)
+            self.meter_level_dbfs = [
+                to_db(float(pre_peak[0])),
+                to_db(float(pre_peak[1] if len(pre_peak) > 1 else pre_peak[0]))
+            ]
         out = self.station_processor.apply_limiter(pre_limiter)
         if getattr(out, "ndim", 0) == 2 and out.shape[0]:
             out_abs = np.abs(out)
