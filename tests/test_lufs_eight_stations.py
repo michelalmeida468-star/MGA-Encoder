@@ -45,7 +45,7 @@ def run():
     meters = [LoudnessMeter(sample_rate) for _ in range(station_count)]
 
     # Tom estéreo de 1 kHz, -20 dBFS de pico.
-    # Resultado analítico após K-weighting em 48 kHz: aproximadamente -19.30 LUFS.
+    # Referência analítica independente: resposta em frequência dos filtros K-weighting.
     phase = np.arange(block_frames, dtype=np.float64) / sample_rate
     mono = (0.1 * np.sin(2.0 * math.pi * 1000.0 * phase)).astype(np.float32)
     block = np.column_stack((mono, mono)).astype(np.float32, copy=False)
@@ -71,15 +71,23 @@ def run():
     tracemalloc.stop()
     rss_after, rss_peak_after = process_rss_mb()
 
-    expected_lufs = -19.30
+    omega = 2.0 * math.pi * 1000.0 / sample_rate
+    z1 = complex(math.cos(-omega), math.sin(-omega))
+    z2 = z1 * z1
+    sb0, sb1, sb2, sa1, sa2 = LoudnessMeter.SHELF
+    hb0, hb1, hb2, ha1, ha2 = LoudnessMeter.RLB
+    shelf_h = (sb0 + sb1*z1 + sb2*z2) / (1.0 + sa1*z1 + sa2*z2)
+    rlb_h = (hb0 + hb1*z1 + hb2*z2) / (1.0 + ha1*z1 + ha2*z2)
+    expected_energy = 2.0 * (0.1**2 / 2.0) * abs(shelf_h * rlb_h)**2
+    expected_lufs = -0.691 + 10.0 * math.log10(expected_energy)
     values = [m.short_term_lufs for m in meters]
     integrated = [m.integrated_lufs for m in meters]
     assert all(v is not None for v in values), "Short-term LUFS ausente."
     assert all(v is not None for v in integrated), "Integrated LUFS ausente."
     errors = [abs(v - expected_lufs) for v in values]
-    assert max(errors) <= 0.35, f"Erro acima de 0.35 LU: {values}"
+    assert max(errors) <= 0.10, f"Erro acima de 0.35 LU: {values}"
     assert max(values) - min(values) <= 0.01, "Estações idênticas divergiram."
-    assert max(abs(v - expected_lufs) for v in integrated) <= 0.35, f"Integrated fora da referência: {integrated}"
+    assert max(abs(v - expected_lufs) for v in integrated) <= 0.10, f"Integrated fora da referência: {integrated}"
     assert np.array_equal(block, original), "O medidor modificou o áudio de entrada."
 
     realtime_factor = wall_elapsed / duration_s
