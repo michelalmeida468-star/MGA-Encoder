@@ -7,7 +7,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from PySide6.QtWidgets import QApplication
-from widgets import LevelMeter, StationLedMeter
+from widgets import LevelMeter, StationLedMeter, VerticalLevelMeter
 
 
 def main():
@@ -35,6 +35,28 @@ def main():
     assert -90.0 < main_meter.l < -6.0 and -90.0 < main_meter.il < -12.0
     main_meter.advance()
     assert main_meter.l > -90.0
+
+
+    console_meter = VerticalLevelMeter()
+    assert console_meter.lit_segment_count(-24.0) == 0
+    assert console_meter.lit_segment_count(-21.0) == 1
+    assert console_meter.lit_segment_count(-3.0) == 7
+    assert console_meter.lit_segment_count(0.0) == 8
+    assert console_meter.lit_segment_count(6.0) == 10
+    assert console_meter.lit_segment_count(9.0) == 11
+    assert console_meter.lit_segment_count(12.0) == 12
+    assert console_meter.segment_color(-3).name() == "#00e676"
+    assert console_meter.segment_color(0).name() == "#ffb52e"
+    assert console_meter.segment_color(6).name() == "#ffb52e"
+    assert console_meter.segment_color(9).name() == "#ff3038"
+    console_meter.set_levels(-3.0, 6.0)
+    assert console_meter.left == -90.0 and console_meter.right == -90.0
+    console_meter.advance()
+    assert console_meter.left > -90.0 and console_meter.right > -90.0
+    console_meter.resize(280, 190)
+    console_meter.show()
+    app.processEvents()
+    console_meter.grab()  # exercita a pintura real em ambiente headless
 
     station.resize(600, 66)
     station.show()
