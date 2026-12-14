@@ -759,62 +759,135 @@ class WheelGuard(QObject):
 
 
 class VerticalLevelMeter(QWidget):
-    """VU de pico estéreo compacto, com duas colunas verticais independentes."""
+    """Medidor estéreo vertical estilo console, com escala real em dBFS de -21 a +12."""
+    TICKS = (-21, -18, -15, -12, -9, -6, -3, 0, 3, 6, 9, 12)
+    GREEN = QColor("#00e676")
+    AMBER = QColor("#ffb52e")
+    RED = QColor("#ff3038")
+
     def __init__(self, parent=None):
         super().__init__(parent)
         self.left = self.right = -90.0
-        self.hold = [-90.0, -90.0]
-        self.hold_at = [0.0, 0.0]
-        self.setMinimumSize(42, 150)
-        self.setMaximumWidth(52)
-        self.setToolTip("VU estéreo individual da estação · pico digital dBFS")
+        self.target_left = self.target_right = -90.0
+        self.setMinimumSize(210, 184)
+        self.setMaximumWidth(420)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setToolTip(
+            "Medidor estéreo de pico da saída processada da estação. "
+            "Escala em dBFS: -21 a +12; verde até -3, amarelo/laranja em 0/+3/+6 "
+            "e vermelho em +9/+12. Valores positivos indicam sobrecarga acima de 0 dBFS."
+        )
 
     def set_levels(self, left, right):
-        now = time.monotonic()
-        values = [float(left), float(right)]
+        """Recebe os picos L/R medidos no áudio real da estação, sem salto visual."""
+        self.target_left = float(left)
+        self.target_right = float(right)
+
+    def advance(self):
+        """Envelope leve a ~30 FPS: ataque rápido e soltura suave."""
         changed = False
-        for i, value in enumerate(values):
-            current = self.left if i == 0 else self.right
-            if value > self.hold[i] or now - self.hold_at[i] > 1.2:
-                self.hold[i] = value if value > self.hold[i] else max(value, self.hold[i] - 5.0)
-                self.hold_at[i] = now
-            if abs(value - current) > 0.25:
-                changed = True
-        self.left, self.right = values
+        values = []
+        for current, target in ((self.left, self.target_left), (self.right, self.target_right)):
+            alpha = 0.62 if target > current else 0.20
+            updated = current + (target - current) * alpha
+            if abs(updated - target) < 0.035:
+                updated = target
+            values.append(updated)
+            changed = changed or abs(updated - current) >= 0.035
         if changed:
+            self.left, self.right = values
             self.update()
+        return changed
+
+    @classmethod
+    def lit_segment_count(cls, db):
+        """Quantidade de LEDs acesos: cada marca representa exatamente seu limiar dBFS."""
+        value = float(db)
+        return sum(1 for tick in cls.TICKS if value >= tick)
+
+    @classmethod
+    def segment_color(cls, tick):
+        if tick >= 9:
+            return QColor(cls.RED)
+        if tick >= 0:
+            return QColor(cls.AMBER)
+        return QColor(cls.GREEN)
 
     def paintEvent(self, event):
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
         r = self.rect().adjusted(2, 2, -2, -2)
-        p.setPen(Qt.NoPen)
-        p.setBrush(QColor(35, 40, 50, 35))
-        p.drawRoundedRect(QRectF(r), 5, 5)
-        top, bottom = r.top() + 17, r.bottom() - 17
-        bar_h = max(20.0, bottom - top)
-        gap, bar_w = 5.0, max(8.0, (r.width() - 13.0) / 2.0)
-        x0 = r.left() + (r.width() - (bar_w * 2 + gap)) / 2.0
-        font = QFont(self.font()); font.setPointSize(max(7, font.pointSize() - 1)); font.setBold(True)
-        p.setFont(font)
-        p.setPen(self.palette().windowText().color())
-        p.drawText(QRectF(r.left(), r.top(), r.width(), 13), Qt.AlignCenter, "VU · dBFS")
-        for i, (name, value) in enumerate((("L", self.left), ("R", self.right))):
-            x = x0 + i * (bar_w + gap)
-            p.setPen(Qt.NoPen); p.setBrush(QColor(100, 108, 120, 55))
-            p.drawRoundedRect(QRectF(x, top, bar_w, bar_h), 3, 3)
-            frac = max(0.0, min(1.0, (value + 60.0) / 60.0))
-            filled = bar_h * frac
-            if filled > 0:
-                y = bottom - filled
-                p.save(); p.setClipRect(QRectF(x, y, bar_w, filled))
-                p.setBrush(QColor("#20c56a")); p.drawRect(QRectF(x, bottom - bar_h * 0.80, bar_w, bar_h * 0.80))
-                p.setBrush(QColor("#f0c43a")); p.drawRect(QRectF(x, bottom - bar_h * 0.90, bar_w, bar_h * 0.10))
-                p.setBrush(QColor("#e34b4b")); p.drawRect(QRectF(x, top, bar_w, bar_h * 0.10))
-                p.restore()
-            hold_y = bottom - bar_h * max(0.0, min(1.0, (self.hold[i] + 60.0) / 60.0))
-            if self.hold[i] > -59.5:
-                p.setPen(QPen(QColor("#ffffff"), 2)); p.drawLine(QPointF(x - 1, hold_y), QPointF(x + bar_w + 1, hold_y))
-            p.setPen(self.palette().windowText().color())
-            p.drawText(QRectF(x - 2, bottom + 2, bar_w + 4, 13), Qt.AlignCenter, name)
+        text = self.palette().windowText().color()
+        dim = QColor(text)
+        dim.setAlpha(185)
+
+        # Duas colunas simétricas, com a escala numérica do lado externo de cada canal.
+        center = r.center().x()
+        col_w = 17.0
+        col_gap = 58.0
+        left_x = center - col_gap / 2.0 - col_w
+        right_x = center + col_gap / 2.0
+        top = r.top() + 24.0
+        bottom = r.bottom() - 34.0
+        total_h = max(70.0, bottom - top)
+        gap = 2.0
+        seg_h = max(4.0, (total_h - gap * (len(self.TICKS) - 1)) / len(self.TICKS))
+
+        title_font = QFont(self.font())
+        title_font.setBold(True)
+        title_font.setPointSizeF(max(8.0, self.font().pointSizeF()))
+        p.setFont(title_font)
+        p.setPen(dim)
+        p.drawText(QRectF(r.left(), r.top(), r.width(), 17.0), Qt.AlignCenter,
+                   "VU ESTÉREO  ·  dBFS")
+
+        small = QFont(self.font())
+        small.setBold(True)
+        small.setPointSizeF(max(7.0, small.pointSizeF() - 1.0))
+        p.setFont(small)
+
+        for channel_index, (name, value, x) in enumerate((
+            ("LEFT", self.left, left_x), ("RIGHT", self.right, right_x)
+        )):
+            labels_left = channel_index == 0
+            label_x = x - 34.0 if labels_left else x + col_w + 3.0
+            label_w = 29.0
+            for index, tick in enumerate(self.TICKS):
+                y = bottom - seg_h - index * (seg_h + gap)
+                color = self.segment_color(tick)
+                lit = value >= tick
+                inactive = QColor(color)
+                inactive.setAlpha(24)
+                p.setPen(Qt.NoPen)
+                p.setBrush(inactive)
+                p.drawRoundedRect(QRectF(x, y, col_w, seg_h), 3.0, 3.0)
+                if lit:
+                    glow = QColor(color)
+                    glow.setAlpha(65)
+                    p.setBrush(glow)
+                    p.drawRoundedRect(QRectF(x - 2.0, y - 1.0, col_w + 4.0, seg_h + 2.0), 4.0, 4.0)
+                    bright = QLinearGradient(x, y, x + col_w, y + seg_h)
+                    bright.setColorAt(0.0, color.lighter(145))
+                    bright.setColorAt(0.5, color)
+                    bright.setColorAt(1.0, color.darker(115))
+                    p.setBrush(bright)
+                    p.drawRoundedRect(QRectF(x, y, col_w, seg_h), 3.0, 3.0)
+
+                p.setPen(QPen(dim if not lit else color.lighter(125), 1.0))
+                p.drawLine(QPointF(x - 3.0, y + seg_h / 2.0),
+                           QPointF(x if labels_left else x + col_w, y + seg_h / 2.0))
+                label = f"+{tick}" if tick > 0 else ("0" if tick == 0 else str(tick).replace("-", "−"))
+                p.setPen(dim)
+                p.drawText(QRectF(label_x, y - 1.0, label_w, seg_h + 2.0),
+                           (Qt.AlignRight if labels_left else Qt.AlignLeft) | Qt.AlignVCenter, label)
+
+            # Leitura numérica exata do pico interpolado, além dos degraus de 3 dB.
+            p.setPen(self.segment_color(value) if value >= -21.0 else dim)
+            number = "−∞" if value <= -90.0 else f"{value:+.1f}".replace("-", "−")
+            p.drawText(QRectF(x - 22.0, bottom + 3.0, col_w + 44.0, 13.0),
+                       Qt.AlignCenter, number)
+            p.setPen(text)
+            p.drawText(QRectF(x - 22.0, bottom + 16.0, col_w + 44.0, 13.0),
+                       Qt.AlignCenter, name)
+
         p.end()
