@@ -1159,7 +1159,7 @@ class MainWindow(QMainWindow):
         self.meter_timer = QTimer(self)
         self.meter_timer.setInterval(33)
         self.meter_timer.timeout.connect(self._refresh_meters)
-        self.meter_timer.start()
+        # Só será iniciado quando a janela estiver visível (showEvent).
         # Checkpoint periódico: consulta estados VST fora da thread gráfica.
         self._recovery_checkpoint_busy = False
         self._recovery_checkpoint_timer = QTimer(self)
