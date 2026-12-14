@@ -7,7 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from PySide6.QtCore import QEvent
+from PySide6.QtCore import QEvent, Qt
 from PySide6.QtWidgets import QApplication
 
 from widgets import Fader, SnapSlider
@@ -54,17 +54,17 @@ def main():
     # Fader real das estações: usa a mesma escala em décimos de dB.
     station = SnapSlider(Qt.Horizontal)
     station.setRange(-240, 120)
-    station.setValue(198)
+    station.setValue(98)
     station.setSliderDown(True)
     station._snap_from_interaction()
-    check(station.value() == 200, "Fader da estação não encaixou em +20 dB.")
+    check(station.value() == 100, "Fader da estação não encaixou em +10 dB.")
     check(station._snap_flash_active, "Fader da estação não ativou o brilho ao encaixar.")
     station.setValue(-121)
     station._snap_from_interaction()
     check(station.value() == -120, "Fader da estação não encaixou em -12 dB.")
     station.setValue(114)
     station._snap_from_interaction()
-    check(station.value() == 114, "Fader da estação não preservou o valor fracionário +12,7 dB.")
+    check(station.value() == 114, "Fader da estação não preservou o valor fracionário +11,4 dB.")
     station.setSliderDown(False)
     station.resize(220, 36)
     station.show()
