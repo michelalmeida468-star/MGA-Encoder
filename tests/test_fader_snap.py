@@ -54,11 +54,15 @@ def main():
     # Fader real das estações: usa a mesma escala em décimos de dB.
     station = SnapSlider(Qt.Horizontal)
     station.setRange(-240, 120)
+    station.resize(220, 36)
+    station.show()
+    app.processEvents()
     station.setValue(99)
     station.setSliderDown(True)
     station._snap_from_interaction()
     check(station.value() == 100, "Fader da estação não encaixou em +10 dB.")
     check(station._snap_flash_active, "Fader da estação não ativou o brilho ao encaixar.")
+    station.repaint()  # executa paintEvent com o contorno luminoso ativo
     station.setValue(-121)
     station._snap_from_interaction()
     check(station.value() == -120, "Fader da estação não encaixou em -12 dB.")
@@ -66,10 +70,6 @@ def main():
     station._snap_from_interaction()
     check(station.value() == 114, "Fader da estação não preservou o valor fracionário +11,4 dB.")
     station.setSliderDown(False)
-    station.resize(220, 36)
-    station.show()
-    app.processEvents()
-    station.repaint()  # executa o paintEvent com o contorno luminoso
     station.setValue(0)
     before_station = station.value()
     QApplication.sendEvent(station, QEvent(QEvent.Enter))
