@@ -32,8 +32,15 @@ STATION_COUNT = 8
 
 
 def process_tree_usage(root):
+    """Retorna CPU, RSS, memória privada (USS) e detalhamento por processo.
+
+    No Windows, somar RSS pode contar páginas compartilhadas repetidamente.
+    USS aproxima a memória que seria liberada se cada processo fosse encerrado.
+    """
     cpu_seconds = 0.0
     rss_bytes = 0
+    private_bytes = 0
+    details = []
     processes = [root]
     try:
         processes.extend(root.children(recursive=True))
@@ -43,10 +50,28 @@ def process_tree_usage(root):
         try:
             times = proc.cpu_times()
             cpu_seconds += times.user + times.system
-            rss_bytes += proc.memory_info().rss
+            mem = proc.memory_info()
+            rss = int(mem.rss)
+            try:
+                full = proc.memory_full_info()
+                private = int(getattr(full, "uss", 0) or getattr(full, "private", 0) or rss)
+            except (psutil.Error, OSError, AttributeError):
+                private = rss
+            rss_bytes += rss
+            private_bytes += private
+            try:
+                name = proc.name()
+            except (psutil.Error, OSError):
+                name = "processo"
+            details.append({
+                "pid": proc.pid,
+                "name": name,
+                "rss_mb": round(rss / 1048576, 2),
+                "private_mb": round(private / 1048576, 2),
+            })
         except (psutil.Error, OSError):
             continue
-    return cpu_seconds, rss_bytes
+    return cpu_seconds, rss_bytes, private_bytes, details
 
 
 class Listener:
@@ -169,17 +194,17 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
             base_wave = (np.sin(phase) * 0.12).astype(np.float32)
             source = np.column_stack((base_wave, base_wave)).astype(np.float32)
 
-            cpu_start, rss_start = process_tree_usage(root_proc)
+            cpu_start, rss_start, private_start, _ = process_tree_usage(root_proc)
             monitor_start = time.perf_counter()
 
             def monitor():
-                previous_cpu, previous_time = process_tree_usage(root_proc)[0], time.perf_counter()
+                previous_cpu = process_tree_usage(root_proc)[0]\n                previous_time = time.perf_counter()
                 while not monitor_stop.wait(0.5):
                     now = time.perf_counter()
-                    current_cpu, rss = process_tree_usage(root_proc)
+                    current_cpu, rss, private, details = process_tree_usage(root_proc)
                     elapsed = max(now - previous_time, 1e-6)
                     cpu_samples.append(max(0.0, (current_cpu - previous_cpu) / elapsed * 100.0))
-                    rss_samples.append(rss / (1024.0 * 1024.0))
+                    rss_samples.append(rss / (1024.0 * 1024.0))\n                    private_mb = private / (1024.0 * 1024.0)\n                    private_samples.append(private_mb)\n                    if private_mb >= max(private_samples):\n                        peak_private_processes[:] = details
                     previous_cpu, previous_time = current_cpu, now
 
             monitor_thread = threading.Thread(target=monitor, name="MGA-Stress-Monitor", daemon=True)
@@ -210,7 +235,7 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
             elapsed = time.perf_counter() - started
             monitor_stop.set()
             monitor_thread.join(timeout=3.0)
-            cpu_end, rss_end = process_tree_usage(root_proc)
+            cpu_end, rss_end, private_end, end_processes = process_tree_usage(root_proc)
 
             # Dá tempo para FFmpeg esvaziar o último bloco e para os ouvintes lerem os dados.
             time.sleep(1.0)
@@ -289,7 +314,8 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
                     "Tempos por etapa coletados no worker: dinâmica, limitador, métricas de entrada/saída, conversão PCM, escrita no stdin do FFmpeg e bloco total.",
                     "A escrita FFmpeg mede a chamada p.write(), incluindo flush e espera pelo lock do encoder; não mede codificação interna nem envio de rede.",
                     "A instrumentação usa perf_counter_ns e amostras limitadas; não altera amostras, parâmetros, ordem nem algoritmos do áudio.",
-                    "RSS da árvore de processos é uma aproximação e pode contabilizar páginas compartilhadas mais de uma vez no Windows.",
+                    "RSS da árvore pode contar páginas compartilhadas mais de uma vez; use process_tree_private_peak_sample_mb (USS) como referência principal quando disponível.",
+                    "O detalhamento por processo identifica se a memória está no programa principal ou nos processos FFmpeg.",
                 ],
             }
 
