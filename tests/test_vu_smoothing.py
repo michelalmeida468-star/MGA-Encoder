@@ -70,7 +70,7 @@ def main():
     x0, x1, row1_y, row2_y, row_h = station._vu_geometry
     assert x0 > 0 and x1 < station.width(), "A barra do VU deve caber na largura disponível."
     assert row1_y < row2_y and row_h > 0, "Os canais LEFT/RIGHT devem permanecer em linhas separadas."
-    print("OK: VU horizontal segmentado (44 LEDs retangulares), escala −21…+12 dB, ataque/release e cache gráfico.")
+    print("OK: VU horizontal segmentado (44 LEDs retangulares), escala -21 a +12 dB, ataque/release e cache grafico.")
 
 
 if __name__ == "__main__":
