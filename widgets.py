@@ -701,6 +701,23 @@ class StationLedMeter(QWidget):
                        Qt.AlignLeft | Qt.AlignVCenter, channel)
             p.setPen(Qt.NoPen); p.setBrush(QColor(95, 100, 110, 55))
             p.drawRoundedRect(QRectF(x0, yy, x1 - x0, row_h), 3.0, 3.0)
+        # LEDs apagados continuam visíveis em toda a escala, com a cor de cada zona.
+        idle_gap = 1.5 if self.compact else 3.0
+        idle_seg_w = max(1.0, ((x1 - x0) - (self.SEGMENTS - 1) * idle_gap) / self.SEGMENTS)
+        for yy in (row1_y, row2_y):
+            for i in range(self.SEGMENTS):
+                sx = x0 + i * (idle_seg_w + idle_gap)
+                center_db = self.MIN_DB + ((i + 0.5) / self.SEGMENTS) * (self.MAX_DB - self.MIN_DB)
+                zone = self._zone_color(center_db)
+                idle = QColor(zone.darker(245))
+                idle.setAlpha(230)
+                edge = QColor(zone.darker(175))
+                edge.setAlpha(125)
+                p.setPen(QPen(edge, 0.45))
+                p.setBrush(idle)
+                p.drawRoundedRect(QRectF(sx, yy + 0.4, idle_seg_w, max(1.0, row_h - 0.8)),
+                                  2.0 if not self.compact else 1.3,
+                                  2.0 if not self.compact else 1.3)
         p.end()
 
         lit = QPixmap(max(1, int((x1 - x0) * dpr)), max(1, int(row_h * dpr)))
