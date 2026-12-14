@@ -1155,6 +1155,11 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(100)
+        # Atualização exclusiva dos medidores: não depende do ciclo geral da interface.
+        self.meter_timer = QTimer(self)
+        self.meter_timer.setInterval(33)
+        self.meter_timer.timeout.connect(self._refresh_meters)
+        self.meter_timer.start()
         # Checkpoint periódico: consulta estados VST fora da thread gráfica.
         self._recovery_checkpoint_busy = False
         self._recovery_checkpoint_timer = QTimer(self)
@@ -3364,14 +3369,6 @@ class MainWindow(QMainWindow):
                         if fader.value() != desired:
                             fader.blockSignals(True); fader.setValue(desired); fader.blockSignals(False)
                             visual["fader_value"].setText(f"{desired / 10.0:+.1f} dB")
-                    levels = list(getattr(d, "level_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
-                    rms_levels = list(getattr(d, "level_rms_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
-                    meter_widget = visual.get("vu_meter")
-                    if meter_widget is not None:
-                        meter_widget.set_levels(levels[0] if levels else -90.0, levels[1] if len(levels) > 1 else -90.0)
-                    mini_widget = visual.get("mini_vu")
-                    if mini_widget is not None:
-                        mini_widget.set_levels(levels[0] if levels else -90.0, levels[1] if len(levels) > 1 else -90.0)
                     elapsed = int(d.connected_seconds()) if d else 0
                     listeners = d.listeners if d and d.running and d.listeners is not None else "—"
                     peak_listeners = max(int(c.get("peak",0) or 0), int(d.server_peak or 0) if d else 0)
@@ -3734,14 +3731,38 @@ class MainWindow(QMainWindow):
     def _apply_timer_interval(self):
         if not hasattr(self, "timer"):
             return
-        """Janela visível: atualiza rápido; escondida na bandeja: quase nada (deixa o computador livre)."""
-        if not self._ui_visible():
-            ms = 1000
-        else:
-            ms = 300 if self.cfg.get("light_mode") else 150
+        """Janela visível: medidores rápidos; janela oculta: suspende desenho para poupar CPU."""
+        visible = self._ui_visible()
+        ms = 1000 if not visible else (300 if self.cfg.get("light_mode") else 150)
         if self.timer.interval() != ms:
             self.timer.setInterval(ms)
-        self.engine.process_when_idle = self._ui_visible()      # escondida na bandeja e sem transmitir: não gasta CPU à toa
+        if hasattr(self, "meter_timer"):
+            if visible and not self.meter_timer.isActive():
+                self.meter_timer.start(33)
+            elif not visible and self.meter_timer.isActive():
+                self.meter_timer.stop()
+        self.engine.process_when_idle = visible
+
+    def _refresh_meters(self):
+        """Atualiza somente os VUs com os picos calculados pelos workers de áudio."""
+        if not self._ui_visible():
+            return
+        e = self.engine
+        if hasattr(self, "meter"):
+            self.meter.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
+        if hasattr(self, "sp_gain"):
+            self.sp_gain.set_level(max(e.in_level))
+        if hasattr(self, "sp_output_gain"):
+            self.sp_output_gain.set_level(max(e.level))
+        for station_id, visual in getattr(self, "_station_visual_refs", {}).items():
+            d = e.dests.get(station_id)
+            levels = list(getattr(d, "level_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
+            left = levels[0] if levels else -90.0
+            right = levels[1] if len(levels) > 1 else left
+            for key in ("vu_meter", "mini_vu"):
+                widget = visual.get(key)
+                if widget is not None:
+                    widget.set_levels(left, right)
 
     def showEvent(self, ev):
         super().showEvent(ev)
@@ -3848,9 +3869,6 @@ class MainWindow(QMainWindow):
             except queue.Empty:
                 break
         self._update_table_cells()
-        self.meter.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
-        self.sp_gain.set_level(max(e.in_level))
-        self.sp_output_gain.set_level(max(e.level))
         if run:
             self.lb_state.setText("● AO VIVO" if live else "● CONECTANDO")
             self.lb_state.setStyleSheet(f"color:{self.theme['bad'] if live else self.theme['warn']}")
