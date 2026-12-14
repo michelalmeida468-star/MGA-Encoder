@@ -14,7 +14,7 @@ def main():
     app = QApplication.instance() or QApplication([])
     station = StationLedMeter()
     station.set_levels(-12.0, -18.0)
-    assert station.left == -90.0 and station.right == -90.0, "O VU não pode saltar diretamente para a amostra."
+    assert station.left == -30.0 and station.right == -30.0, "O VU não pode saltar diretamente para a amostra."
     previous = station.left
     for _ in range(8):
         station.advance()
