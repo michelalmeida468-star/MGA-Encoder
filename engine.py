@@ -783,7 +783,7 @@ class Destination:
             if self._station_cap.get("kind") == mode and self._station_cap.get("label") == expected:
                 return
             self._stop_station_capture()
-        station_q = queue.Queue(maxsize=40)
+        station_q = queue.Queue(maxsize=16)
         station_stop = threading.Event()
         label = self.cfg.get("audio_input_device" if mode == "input" else "audio_output_device", "")
         if mode == "input":
