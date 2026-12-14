@@ -3316,7 +3316,9 @@ class MainWindow(QMainWindow):
                         if fader.value() != desired:
                             fader.blockSignals(True); fader.setValue(desired); fader.blockSignals(False)
                             visual["fader_value"].setText(f"{desired / 10.0:+.1f} dB")
-                    levels = list(getattr(d, "level_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
+                    # O VU da estação mede o sinal real pós-DSP/ganho e pré-limitador,
+                    # preservando a escala positiva de headroom sem alterar o áudio transmitido.
+                    levels = list(getattr(d, "meter_level_dbfs", getattr(d, "level_dbfs", [-90.0, -90.0]))) if d else [-90.0, -90.0]
                     rms_levels = list(getattr(d, "level_rms_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
                     meter_widget = visual.get("vu_meter")
                     if meter_widget is not None:
