@@ -613,31 +613,35 @@ class LevelMeter(QWidget):
 
 
 class StationLedMeter(QWidget):
-    """VU estéreo horizontal segmentado, com escala numérica dBFS e alerta de clipping."""
-    MARKS = (-60, -40, -30, -20, -12, -6, 0)
-    SEGMENTS = 48
+    """VU estéreo horizontal segmentado, escala em dB no sinal pré-limiter."""
+    MIN_DB, MAX_DB = -21.0, 12.0
+    MARKS = tuple(range(-21, 13, 3))
+    SEGMENTS = 44
 
     def __init__(self, parent=None, compact=False):
         super().__init__(parent)
         self.compact = bool(compact)
-        self.left = self.right = -90.0
-        self.target_left = self.target_right = -90.0
+        self.left = self.right = self.target_left = self.target_right = self.MIN_DB - 9.0
         self.clip_left = self.clip_right = False
         self._vu_cache_key = None
         self._vu_base = self._vu_lit = None
-        self.setMinimumSize(128 if self.compact else 300, 38 if self.compact else 66)
+        self.setMinimumSize(132 if self.compact else 300, 39 if self.compact else 66)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setToolTip("VU estéreo horizontal compacto · escala dBFS · verde: normal; amarelo: elevado; vermelho: próximo do clipping.")
+        self.setToolTip("VU estéreo horizontal · LEFT/RIGHT · escala −21 a +12 dB. Pico do sinal processado e ganho de saída antes do limitador; valores positivos indicam margem consumida pelo limitador.")
+
+    @classmethod
+    def db_to_fraction(cls, db):
+        return max(0.0, min(1.0, (float(db) - cls.MIN_DB) / (cls.MAX_DB - cls.MIN_DB)))
 
     def set_levels(self, left, right):
         self.target_left, self.target_right = float(left), float(right)
-        clip_left, clip_right = self.target_left >= 0.0, self.target_right >= 0.0
+        clip_left, clip_right = self.target_left >= 12.0, self.target_right >= 12.0
         if clip_left != self.clip_left or clip_right != self.clip_right:
             self.clip_left, self.clip_right = clip_left, clip_right
             self.update()
 
     def advance(self):
-        """Interpolação por frame: ataque ágil e release progressivo, sem saltos de 100 ms."""
+        """Ataque ágil e release progressivo, com interpolação a ~30 FPS."""
         changed = False
         values = []
         for current, target in ((self.left, self.target_left), (self.right, self.target_right)):
@@ -653,50 +657,57 @@ class StationLedMeter(QWidget):
         return changed
 
     def _build_vu_cache(self):
-        """Pré-renderiza régua e segmentos: cada frame redesenha só o trecho aceso."""
+        """Pré-renderiza escala e LEDs; cada frame redesenha somente o trecho aceso."""
         w, h = self.width(), self.height()
         dpr = self.devicePixelRatioF()
         key = (w, h, dpr, self.palette().cacheKey(), self.font().key(), self.compact)
         if self._vu_cache_key == key:
             return
-        x0 = 13.0 if self.compact else 24.0
-        x1 = max(x0 + (60.0 if self.compact else 100.0), float(w) - (5.0 if self.compact else 48.0))
+        label_w = 31.0 if self.compact else 42.0
+        x0 = label_w + (2.0 if self.compact else 4.0)
+        x1 = max(x0 + 45.0, float(w) - (5.0 if self.compact else 8.0))
         ruler_y, row1_y, row2_y, row_h = ((0.0, 15.0, 26.0, 6.0) if self.compact
-                                           else (3.0, 27.0, 47.0, 11.0))
+                                           else (2.0, 25.0, 45.0, 11.0))
         base = QPixmap(max(1, int(w * dpr)), max(1, int(h * dpr)))
         base.setDevicePixelRatio(dpr)
         base.fill(Qt.transparent)
         p = QPainter(base)
+        p.setRenderHint(QPainter.Antialiasing)
         fg = self.palette().windowText().color()
-        dim = QColor(fg); dim.setAlpha(175)
+        dim = QColor(fg); dim.setAlpha(185)
         font = QFont(self.font())
-        font.setPointSizeF(max(6.0 if self.compact else 7.0,
+        font.setPointSizeF(max(5.5 if self.compact else 7.0,
                                font.pointSizeF() - (2.0 if self.compact else 1.0)))
         font.setBold(True); p.setFont(font); p.setPen(dim)
+
         def xpos(db):
-            return x0 + ((db + 60.0) / 60.0) * (x1 - x0)
-        for mark in (-60, -40, -30, -20, -12, -6, 0):
+            return x0 + self.db_to_fraction(db) * (x1 - x0)
+
+        compact_marks = (-21, -9, 0, 9, 12)
+        for mark in self.MARKS:
             x = xpos(mark)
-            if not self.compact or mark in (-60, -30, 0):
-                label = "0" if mark == 0 else str(mark).replace("-", "−")
+            if not self.compact or mark in compact_marks:
+                label = "0" if mark == 0 else (f"+{mark}" if mark > 0 else str(mark).replace("-", "−"))
                 p.drawText(QRectF(x - 13.0, ruler_y, 26.0, 12.0), Qt.AlignCenter, label)
-            p.drawLine(QPointF(x, 12.0 if self.compact else 16.0),
-                       QPointF(x, 14.0 if self.compact else 20.0))
-        for channel, yy in (("L", row1_y), ("R", row2_y)):
+            p.setPen(QPen(dim, 1))
+            p.drawLine(QPointF(x, 12.0 if self.compact else 15.0),
+                       QPointF(x, 14.0 if self.compact else 19.0))
+        for channel, yy in (("LEFT", row1_y), ("RIGHT", row2_y)):
             p.setPen(dim)
-            p.drawText(QRectF(0.0, yy - 1.0, 11.0 if self.compact else 18.0,
-                              row_h + 2.0), Qt.AlignCenter, channel)
+            p.drawText(QRectF(0.0, yy - 1.0, label_w, row_h + 2.0),
+                       Qt.AlignLeft | Qt.AlignVCenter, channel)
             p.setPen(Qt.NoPen); p.setBrush(QColor(95, 100, 110, 55))
             p.drawRoundedRect(QRectF(x0, yy, x1 - x0, row_h), 3.0, 3.0)
         p.end()
+
         lit = QPixmap(max(1, int((x1 - x0) * dpr)), max(1, int(row_h * dpr)))
         lit.setDevicePixelRatio(dpr); lit.fill(Qt.transparent)
         lp = QPainter(lit); lp.setRenderHint(QPainter.Antialiasing)
         gap = 1.0 if self.compact else 2.0
-        seg_w = max(1.0, ((x1 - x0) - 47 * gap) / 48)
-        for i in range(48):
+        seg_w = max(1.0, ((x1 - x0) - (self.SEGMENTS - 1) * gap) / self.SEGMENTS)
+        for i in range(self.SEGMENTS):
             sx = i * (seg_w + gap)
-            center_db = -60.0 + ((i + 0.5) / 48) * 60.0
+            center_db = self.MIN_DB + ((i + 0.5) / self.SEGMENTS) * (self.MAX_DB - self.MIN_DB)
             lp.setPen(Qt.NoPen); lp.setBrush(self._zone_color(center_db))
             lp.drawRoundedRect(QRectF(sx, 0, seg_w, row_h), 1.5, 1.5)
         lp.end()
@@ -706,11 +717,13 @@ class StationLedMeter(QWidget):
 
     @staticmethod
     def _zone_color(db):
-        if db >= -3.0:
-            return QColor("#ff3038")
-        if db >= -12.0:
-            return QColor("#ffe600")
-        return QColor("#00e676")
+        if db >= 9.0:
+            return QColor("#f04438")
+        if db >= 6.0:
+            return QColor("#ff8c24")
+        if db >= 0.0:
+            return QColor("#ffd43b")
+        return QColor("#35d06f")
 
     def paintEvent(self, event):
         self._build_vu_cache()
@@ -718,9 +731,9 @@ class StationLedMeter(QWidget):
         p.drawPixmap(0, 0, self._vu_base)
         x0, x1, row1_y, row2_y, row_h = self._vu_geometry
         gap = 1.0 if self.compact else 2.0
-        seg_w = max(1.0, ((x1 - x0) - 47 * gap) / 48)
+        seg_w = max(1.0, ((x1 - x0) - (self.SEGMENTS - 1) * gap) / self.SEGMENTS)
         for value, yy in ((self.left, row1_y), (self.right, row2_y)):
-            lit_count = int(round((max(0.0, min(60.0, value + 60.0)) / 60.0) * 48))
+            lit_count = int(round(self.db_to_fraction(value) * self.SEGMENTS))
             if lit_count > 0:
                 clip_right = x0 + lit_count * seg_w + max(0, lit_count - 1) * gap
                 p.save()
@@ -728,7 +741,7 @@ class StationLedMeter(QWidget):
                 p.drawPixmap(QPointF(x0, yy), self._vu_lit)
                 p.restore()
         if self.clip_left or self.clip_right:
-            p.setPen(QColor("#ff3038"))
+            p.setPen(QColor("#f04438"))
             p.drawText(QRectF(self.width() - 39.0, 0.0, 38.0, 12.0),
                        Qt.AlignRight | Qt.AlignVCenter, "CLIP")
         p.end()
