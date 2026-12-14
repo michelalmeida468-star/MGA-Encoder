@@ -1868,32 +1868,6 @@ class MainWindow(QMainWindow):
     def _build_proc_tab(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        g1 = QGroupBox("Predefinições de áudio (processamento interno)")
-        l1 = QVBoxLayout(g1)
-        self.cb_dsp = QComboBox()
-        for name in dsp.PRESETS:
-            self.cb_dsp.addItem(name)
-        self.cb_dsp.activated.connect(lambda _: self._apply_dsp(user=True))
-        l1.addWidget(self.cb_dsp)
-        self.chk_dsp_bypass = QCheckBox("Desviar processamento (bypass)")
-        self.chk_dsp_bypass.toggled.connect(self._apply_dsp_bypass)
-        l1.addWidget(self.chk_dsp_bypass)
-        self.lb_dsp_activity = QLabel("Redução de ganho: 0,0 dB")
-        self.lb_dsp_activity.setObjectName("hint")
-        l1.addWidget(self.lb_dsp_activity)
-        self.lb_dsp = QLabel("")
-        self.lb_dsp.setWordWrap(True)
-        self.lb_dsp.setObjectName("hint")
-        l1.addWidget(self.lb_dsp)
-        fm_note = QLabel("Os perfis MGA usam AGC com congelamento em silêncio, crossover complementar de cinco bandas, "
-                         "compressão independente com acoplamento entre bandas e limitador final lookahead. São perfis originais "
-                         "para processamento digital/streaming. Para transmissão FM no ar, ainda são necessários alinhamento, "
-                         "pré-ênfase, codificação estéreo/MPX e validação regulatória próprios da cadeia de FM.")
-        fm_note.setWordWrap(True)
-        fm_note.setObjectName("hint")
-        l1.addWidget(fm_note)
-        v.addWidget(g1)
-
         g2 = QGroupBox("PLUGINS DE ÁUDIO — VST2 (.dll) E VST3")
         l2 = QVBoxLayout(g2)
         t = QLabel("Equalizador, compressor, limiter, de-esser, exciter… Os plugins rodam num processo separado: a "
@@ -2419,9 +2393,6 @@ class MainWindow(QMainWindow):
         self._refresh_devices(restart=False)
         self.sp_gain.setValue(float(c["input_gain_db"]))
         self.sp_output_gain.setValue(float(c.get("output_gain_db", 0)))
-        i = self.cb_dsp.findText(c["dsp_preset"])
-        self.cb_dsp.setCurrentIndex(max(0, i))
-        self.chk_dsp_bypass.setChecked(bool(c.get("dsp_bypass", False)))
         self.chk_auto.setChecked(bool(c["auto_start_on_signal"]))
         self.sp_thr.setValue(int(c["signal_threshold_db"]))
         self.sp_hold.setValue(int(c["signal_hold_ms"]))
@@ -2444,8 +2415,7 @@ class MainWindow(QMainWindow):
             theme=self.cb_theme.currentText(),
             input_source="output" if self.rb_out.isChecked() else "input",
             input_device=self.cb_device.currentText(), output_device=self.cb_outdev.currentText(),
-            input_gain_db=self.sp_gain.value(), output_gain_db=self.sp_output_gain.value(), dsp_preset=self.cb_dsp.currentText(),
-            dsp_bypass=self.chk_dsp_bypass.isChecked(),
+            input_gain_db=self.sp_gain.value(), output_gain_db=self.sp_output_gain.value(),
             auto_start_on_signal=self.chk_auto.isChecked(), signal_threshold_db=self.sp_thr.value(),
             signal_hold_ms=self.sp_hold.value(), start_with_windows=self.chk_win.isChecked(),
             start_minimized=self.chk_min.isChecked(), minimize_to_tray=self.chk_tray.isChecked(),
@@ -3324,13 +3294,6 @@ class MainWindow(QMainWindow):
                     visual["program"].setText(f"Programa  ·  {now_title}  ·  Fonte: {self._station_source_text(c)}")
                     gr = float(getattr(d, "last_gain_reduction_db", 0.0) or 0.0) if d else 0.0
                     visual["processing"].setText(("● Processamento ativo" if active_processing else "○ Processamento inativo") + (f" · redução {gr:.1f} dB" if active_processing else ""))
-        if hasattr(self, "lb_dsp_activity"):
-            if self.chk_dsp_bypass.isChecked():
-                self.lb_dsp_activity.setText("Processamento desviado — limitador de segurança mantido")
-            else:
-                reductions = [float(getattr(item, "last_gain_reduction_db", 0.0) or 0.0) for item in self.engine.dests.values()]
-                gr = max(reductions, default=float(getattr(self.engine.proc, "last_gain_reduction_db", 0.0) or 0.0))
-                self.lb_dsp_activity.setText(f"Processamento ligado · maior redução nas estações: {gr:.1f} dB")
         self._tbl_loading = False
 
     def _start_station_previews(self):
