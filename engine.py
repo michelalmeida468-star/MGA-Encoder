@@ -336,7 +336,7 @@ class FFmpegProc:
 
 
 class LoudnessMeter:
-    """Medidor de loudness BS.1770: K-weighting, janelas 400 ms/3 s e gating integrado."""
+    """Medidor BS.1770 com filtros K-weighting vetorizados e estado contínuo."""
     SHELF = (1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585)
     RLB = (1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621)
     SEGMENT_SAMPLES = 4800
@@ -348,11 +348,13 @@ class LoudnessMeter:
         self.reset()
 
     def reset(self):
-        self._shelf_x1 = [0.0, 0.0]; self._shelf_x2 = [0.0, 0.0]
-        self._shelf_y1 = [0.0, 0.0]; self._shelf_y2 = [0.0, 0.0]
-        self._rlb_x1 = [0.0, 0.0]; self._rlb_x2 = [0.0, 0.0]
-        self._rlb_y1 = [0.0, 0.0]; self._rlb_y2 = [0.0, 0.0]
-        self._segment_energy = 0.0; self._segment_count = 0
+        self._shelf_b = self.SHELF[:3]
+        self._shelf_a = (1.0, self.SHELF[3], self.SHELF[4])
+        self._rlb_b = self.RLB[:3]
+        self._rlb_a = (1.0, self.RLB[3], self.RLB[4])
+        self._shelf_zi = [np.zeros(2, dtype=np.float64) for _ in range(2)]
+        self._rlb_zi = [np.zeros(2, dtype=np.float64) for _ in range(2)]
+        self._pending_energy = np.empty(0, dtype=np.float64)
         self._recent_100ms = collections.deque(maxlen=30)
         bins = int(round((self.BIN_MAX - self.BIN_MIN) / self.BIN_STEP)) + 1
         self._hist_count = [0] * bins
@@ -387,41 +389,38 @@ class LoudnessMeter:
         self.integrated_lufs = self._to_lufs(gated_energy / gated_count) if gated_count else None
 
     def process(self, audio):
-        """Processa o áudio final sem alterar o sinal enviado ao encoder."""
-        samples = np.asarray(audio, dtype=np.float32)
+        """Mede o áudio final sem modificar o buffer recebido."""
+        from scipy.signal import lfilter
+        samples = np.asarray(audio, dtype=np.float64)
         if samples.ndim != 2 or samples.shape[0] == 0:
             return
         channels = min(2, samples.shape[1])
         if channels < 1:
             return
-        sb0, sb1, sb2, sa1, sa2 = self.SHELF
-        hb0, hb1, hb2, ha1, ha2 = self.RLB
-        sx1, sx2, sy1, sy2 = self._shelf_x1, self._shelf_x2, self._shelf_y1, self._shelf_y2
-        hx1, hx2, hy1, hy2 = self._rlb_x1, self._rlb_x2, self._rlb_y1, self._rlb_y2
-        recent = self._recent_100ms
-        for i in range(samples.shape[0]):
-            energy = 0.0
-            for ch in range(channels):
-                x = float(samples[i, ch])
-                shelf = sb0*x + sb1*sx1[ch] + sb2*sx2[ch] - sa1*sy1[ch] - sa2*sy2[ch]
-                sx2[ch], sx1[ch] = sx1[ch], x
-                sy2[ch], sy1[ch] = sy1[ch], shelf
-                weighted = hb0*shelf + hb1*hx1[ch] + hb2*hx2[ch] - ha1*hy1[ch] - ha2*hy2[ch]
-                hx2[ch], hx1[ch] = hx1[ch], shelf
-                hy2[ch], hy1[ch] = hy1[ch], weighted
-                energy += weighted * weighted
-            self._segment_energy += energy
-            self._segment_count += 1
-            if self._segment_count == self.SEGMENT_SAMPLES:
-                recent.append(self._segment_energy / self._segment_count)
-                self._segment_energy = 0.0
-                self._segment_count = 0
-                if len(recent) >= 4:
-                    momentary_energy = sum(list(recent)[-4:]) / 4.0
-                    self.momentary_lufs = self._to_lufs(momentary_energy)
-                    self._add_integrated_block(momentary_energy)
-                if len(recent) == 30:
-                    self.short_term_lufs = self._to_lufs(sum(recent) / 30.0)
+        channel_energy = np.zeros(samples.shape[0], dtype=np.float64)
+        for ch in range(channels):
+            shelf, self._shelf_zi[ch] = lfilter(
+                self._shelf_b, self._shelf_a, samples[:, ch], zi=self._shelf_zi[ch]
+            )
+            weighted, self._rlb_zi[ch] = lfilter(
+                self._rlb_b, self._rlb_a, shelf, zi=self._rlb_zi[ch]
+            )
+            channel_energy += weighted * weighted
+        if self._pending_energy.size:
+            channel_energy = np.concatenate((self._pending_energy, channel_energy))
+        complete = (channel_energy.size // self.SEGMENT_SAMPLES) * self.SEGMENT_SAMPLES
+        for offset in range(0, complete, self.SEGMENT_SAMPLES):
+            energy = float(np.mean(channel_energy[offset:offset + self.SEGMENT_SAMPLES]))
+            self._recent_100ms.append(energy)
+            recent = self._recent_100ms
+            if len(recent) >= 4:
+                momentary_energy = sum(tuple(recent)[-4:]) / 4.0
+                self.momentary_lufs = self._to_lufs(momentary_energy)
+                self._add_integrated_block(momentary_energy)
+            if len(recent) == 30:
+                self.short_term_lufs = self._to_lufs(sum(recent) / 30.0)
+        self._pending_energy = channel_energy[complete:].copy()
+
 
 class Destination:
     """Uma transmissão: seu próprio encoder (FFmpeg), conexão com o servidor, estatísticas e reconexão."""
