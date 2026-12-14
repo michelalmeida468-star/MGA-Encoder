@@ -22,7 +22,7 @@ except Exception:
 
 class StageProfiler:
     """Estatísticas de tempo por etapa; amostras limitadas para controlar RAM."""
-    def __init__(self, max_samples=8192):
+    def __init__(self, max_samples=1024):
         self._lock = threading.Lock()
         self._max_samples = int(max_samples)
         self._samples = collections.defaultdict(
