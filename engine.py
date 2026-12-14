@@ -538,19 +538,9 @@ class Destination:
 
     def _configure_station_dsp(self, cfg):
         """Configura exclusivamente o DSP desta estação, sem herdar o processador global."""
-        enabled = bool(cfg.get("station_dsp_enabled", True))
-        preset = cfg.get("station_dsp_preset", "MGA | Equilíbrio") if enabled else DSP_NEUTRO
-        if preset not in DSP_PRESETS:
-            preset = DSP_NEUTRO
-        try:
-            self.station_processor.set_preset(preset)
-        except Exception as exc:
-            # Falha de backend DSP não deve impedir a estação de abrir; usa bypass seguro.
-            self.station_processor.set_preset(DSP_NEUTRO)
-            self.log(f"Processamento individual indisponível; bypass seguro ativado: {exc}")
-        # O DSP exclusivo da estação não pode herdar o bypass do processador global.
-        # O bypass desta cadeia é controlado somente por processing_bypass, em
-        # process_station_audio(), para que VST e DSP interno tenham estados independentes.
+        # Perfis internos removidos: estação usa somente plugins VST.
+        # Mantém Processor em neutro para ganho de saída e limiter de segurança.
+        self.station_processor.set_preset(DSP_NEUTRO)
         self.station_processor.set_bypass(False)
         self.station_processor.set_output_gain_db(float(cfg.get("output_gain_db", 0.0) or 0.0))
 
@@ -576,7 +566,7 @@ class Destination:
             return bool(getattr(self, "_last_processing_active", False))
         try:
             chain = self.station_vst
-            active = bool(self.station_processor.active() or (chain is not None and chain.active()))
+            active = bool(chain is not None and chain.active())
             self._last_processing_active = active
             return active
         finally:
@@ -602,15 +592,14 @@ class Destination:
             else:
                 self.silence_since = None
                 self.silence_active = False
-        # Todas as fontes passam pelo processador próprio desta estação.
-        # Nenhum bloco pré-processado globalmente é reutilizado na transmissão.
+        # O timbre é processado exclusivamente pela cadeia VST desta estação.
         source = np.asarray(block, dtype=np.float32)
         if self.processing_bypass:
-            # Bypass total: não executa DSP interno nem VST2/VST3.
+            # Bypass dos plugins VST; ganho e limiter de segurança permanecem ativos.
             processed = source
             self.last_gain_reduction_db = 0.0
         else:
-            processed = self.station_processor.process(source, INT_SR)
+            processed = source
             with self._station_vst_lock:
                 chain = self.station_vst
                 if chain is not None and chain.active():
