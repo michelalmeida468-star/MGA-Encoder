@@ -73,7 +73,7 @@ class SnapSlider(QSlider):
             return
         value = self.value()                 # unidade: décimos de dB
         integer_value = int(round(value / 10.0)) * 10
-        if abs(value - integer_value) <= 2:  # zona magnética de ±0,2 dB
+        if abs(value - integer_value) <= 1:  # zona magnética de ±0,1 dB
             if value != integer_value:
                 self.setValue(integer_value)
             if self._last_snap_value != integer_value:
