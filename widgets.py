@@ -613,81 +613,137 @@ class LevelMeter(QWidget):
 
 
 class StationLedMeter(QWidget):
-    """VU estéreo horizontal com 12 LEDs circulares por canal."""
+    """VU estéreo horizontal segmentado, escala em dB no sinal pré-limiter."""
     MIN_DB, MAX_DB = -21.0, 12.0
     MARKS = tuple(range(-21, 13, 3))
+    SEGMENTS = 44
+
     def __init__(self, parent=None, compact=False):
         super().__init__(parent)
-        self.compact=bool(compact)
-        self.left=self.right=self.target_left=self.target_right=-30.0
-        self.clip_left=self.clip_right=False
-        self._vu_cache_key=None; self._vu_base=None; self._led_positions=[]
-        self.setMinimumSize(148 if self.compact else 300,42 if self.compact else 66)
-        self.setSizePolicy(QSizePolicy.Expanding,QSizePolicy.Fixed)
-        self.setToolTip("VU estéreo horizontal · 12 LEDs circulares por canal · −21 a +12 dB.")
-    @staticmethod
-    def led_color(db):
-        if db>=9.0: return QColor("#f04438")
-        if db>=0.0: return QColor("#ffd43b")
-        return QColor("#35d06f")
+        self.compact = bool(compact)
+        self.left = self.right = self.target_left = self.target_right = self.MIN_DB - 9.0
+        self.clip_left = self.clip_right = False
+        self._vu_cache_key = None
+        self._vu_base = self._vu_lit = None
+        self.setMinimumSize(132 if self.compact else 300, 39 if self.compact else 66)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setToolTip("VU estéreo horizontal · LEFT/RIGHT · escala −21 a +12 dB. Pico do sinal processado e ganho de saída antes do limitador; valores positivos indicam margem consumida pelo limitador.")
+
     @classmethod
-    def lit_led_count(cls,db):
-        return sum(1 for mark in cls.MARKS if float(db)>=mark)
-    def set_levels(self,left,right):
-        self.target_left,self.target_right=float(left),float(right)
-        cl,cr=self.target_left>=0.0,self.target_right>=0.0
-        if (cl,cr)!=(self.clip_left,self.clip_right):
-            self.clip_left,self.clip_right=cl,cr; self.update()
+    def db_to_fraction(cls, db):
+        return max(0.0, min(1.0, (float(db) - cls.MIN_DB) / (cls.MAX_DB - cls.MIN_DB)))
+
+    def set_levels(self, left, right):
+        self.target_left, self.target_right = float(left), float(right)
+        clip_left, clip_right = self.target_left >= 12.0, self.target_right >= 12.0
+        if clip_left != self.clip_left or clip_right != self.clip_right:
+            self.clip_left, self.clip_right = clip_left, clip_right
+            self.update()
+
     def advance(self):
-        changed=False; vals=[]
-        for cur,target in ((self.left,self.target_left),(self.right,self.target_right)):
-            alpha=0.82 if target>cur else 0.12
-            nxt=cur+(target-cur)*alpha
-            if abs(nxt-target)<0.025: nxt=target
-            vals.append(nxt); changed=changed or abs(nxt-cur)>=0.025
+        """Ataque ágil e release progressivo, com interpolação a ~30 FPS."""
+        changed = False
+        values = []
+        for current, target in ((self.left, self.target_left), (self.right, self.target_right)):
+            alpha = 0.56 if target > current else 0.16
+            updated = current + (target - current) * alpha
+            if abs(updated - target) < 0.035:
+                updated = target
+            values.append(updated)
+            changed = changed or abs(updated - current) >= 0.035
         if changed:
-            self.left,self.right=vals; self.update()
+            self.left, self.right = values
+            self.update()
         return changed
+
     def _build_vu_cache(self):
-        w,h=self.width(),self.height(); dpr=self.devicePixelRatioF()
-        key=(w,h,dpr,self.palette().cacheKey(),self.font().key(),self.compact)
-        if key==self._vu_cache_key: return
-        label_w=34.0 if self.compact else 43.0
-        right_margin=13.0 if self.compact else 17.0
-        x0,x1=label_w+2.0,max(label_w+80.0,float(w)-right_margin)
-        dia=6.0 if self.compact else 10.0
-        rows=(17.0,30.0) if self.compact else (27.0,49.0)
-        f=QFont(self.font()); f.setPointSizeF(5.8 if self.compact else 7.0); f.setBold(True)
-        pm=QPixmap(max(1,int(w*dpr)),max(1,int(h*dpr))); pm.setDevicePixelRatio(dpr); pm.fill(Qt.transparent)
-        p=QPainter(pm); p.setRenderHint(QPainter.Antialiasing); p.setFont(f)
-        dim=QColor(self.palette().windowText().color()); dim.setAlpha(190); p.setPen(dim)
-        xs=[]; step=(x1-x0)/11.0
-        for i,mark in enumerate(self.MARKS):
-            x=x0+i*step; xs.append(x)
-            label="0" if mark==0 else (f"+{mark}" if mark>0 else str(mark).replace("-","−"))
-            if not self.compact or mark in (-21,-9,0,9,12):
-                p.drawText(QRectF(x-12,0,24,11),Qt.AlignCenter,label)
-            p.setPen(QPen(dim,1)); p.drawLine(QPointF(x,12 if self.compact else 15),QPointF(x,14 if self.compact else 18))
-        for name,y in (("LEFT",rows[0]),("RIGHT",rows[1])):
-            p.setPen(dim); p.drawText(QRectF(0,y-dia/2-2,label_w,dia+4),Qt.AlignLeft|Qt.AlignVCenter,name)
-        p.end(); self._vu_base=pm; self._led_positions=xs; self._vu_geometry=(rows,dia); self._vu_cache_key=key
-    def paintEvent(self,event):
-        self._build_vu_cache(); p=QPainter(self); p.setRenderHint(QPainter.Antialiasing); p.drawPixmap(0,0,self._vu_base)
-        rows,dia=self._vu_geometry; rad=dia/2
-        for value,y in ((self.left,rows[0]),(self.right,rows[1])):
-            for mark,x in zip(self.MARKS,self._led_positions):
-                color=self.led_color(mark); lit=value>=mark
-                if lit:
-                    p.setPen(QPen(color.lighter(145),0.8)); p.setBrush(color)
-                else:
-                    off=QColor(color); off.setAlpha(38); edge=QColor(color); edge.setAlpha(90)
-                    p.setPen(QPen(edge,0.8)); p.setBrush(off)
-                p.drawEllipse(QPointF(x,y),rad,rad)
-                if lit:
-                    glow=QColor(color); glow.setAlpha(48); p.setPen(Qt.NoPen); p.setBrush(glow)
-                    p.drawEllipse(QPointF(x,y),rad+1.2,rad+1.2)
+        """Pré-renderiza escala e LEDs; cada frame redesenha somente o trecho aceso."""
+        w, h = self.width(), self.height()
+        dpr = self.devicePixelRatioF()
+        key = (w, h, dpr, self.palette().cacheKey(), self.font().key(), self.compact)
+        if self._vu_cache_key == key:
+            return
+        label_w = 31.0 if self.compact else 42.0
+        x0 = label_w + (2.0 if self.compact else 4.0)
+        x1 = max(x0 + 45.0, float(w) - (5.0 if self.compact else 8.0))
+        ruler_y, row1_y, row2_y, row_h = ((0.0, 15.0, 26.0, 6.0) if self.compact
+                                           else (2.0, 25.0, 45.0, 11.0))
+        base = QPixmap(max(1, int(w * dpr)), max(1, int(h * dpr)))
+        base.setDevicePixelRatio(dpr)
+        base.fill(Qt.transparent)
+        p = QPainter(base)
+        p.setRenderHint(QPainter.Antialiasing)
+        fg = self.palette().windowText().color()
+        dim = QColor(fg); dim.setAlpha(185)
+        font = QFont(self.font())
+        font.setPointSizeF(max(5.5 if self.compact else 7.0,
+                               font.pointSizeF() - (2.0 if self.compact else 1.0)))
+        font.setBold(True); p.setFont(font); p.setPen(dim)
+
+        def xpos(db):
+            return x0 + self.db_to_fraction(db) * (x1 - x0)
+
+        compact_marks = (-21, 0, 12)
+        for mark in self.MARKS:
+            x = xpos(mark)
+            if not self.compact or mark in compact_marks:
+                label = "0" if mark == 0 else (f"+{mark}" if mark > 0 else str(mark).replace("-", "−"))
+                p.drawText(QRectF(x - 13.0, ruler_y, 26.0, 12.0), Qt.AlignCenter, label)
+            p.setPen(QPen(dim, 1))
+            p.drawLine(QPointF(x, 12.0 if self.compact else 15.0),
+                       QPointF(x, 14.0 if self.compact else 19.0))
+        for channel, yy in (("LEFT", row1_y), ("RIGHT", row2_y)):
+            p.setPen(dim)
+            p.drawText(QRectF(0.0, yy - 1.0, label_w, row_h + 2.0),
+                       Qt.AlignLeft | Qt.AlignVCenter, channel)
+            p.setPen(Qt.NoPen); p.setBrush(QColor(95, 100, 110, 55))
+            p.drawRoundedRect(QRectF(x0, yy, x1 - x0, row_h), 3.0, 3.0)
+        p.end()
+
+        lit = QPixmap(max(1, int((x1 - x0) * dpr)), max(1, int(row_h * dpr)))
+        lit.setDevicePixelRatio(dpr); lit.fill(Qt.transparent)
+        lp = QPainter(lit); lp.setRenderHint(QPainter.Antialiasing)
+        gap = 1.0 if self.compact else 2.0
+        seg_w = max(1.0, ((x1 - x0) - (self.SEGMENTS - 1) * gap) / self.SEGMENTS)
+        for i in range(self.SEGMENTS):
+            sx = i * (seg_w + gap)
+            center_db = self.MIN_DB + ((i + 0.5) / self.SEGMENTS) * (self.MAX_DB - self.MIN_DB)
+            lp.setPen(Qt.NoPen); lp.setBrush(self._zone_color(center_db))
+            lp.drawRoundedRect(QRectF(sx, 0, seg_w, row_h), 1.5, 1.5)
+        lp.end()
+        self._vu_base, self._vu_lit = base, lit
+        self._vu_geometry = (x0, x1, row1_y, row2_y, row_h)
+        self._vu_cache_key = key
+
+    @staticmethod
+    def _zone_color(db):
+        if db >= 9.0:
+            return QColor("#f04438")
+        if db >= 6.0:
+            return QColor("#ff8c24")
+        if db >= 0.0:
+            return QColor("#ffd43b")
+        return QColor("#35d06f")
+
+    def paintEvent(self, event):
+        self._build_vu_cache()
+        p = QPainter(self)
+        p.drawPixmap(0, 0, self._vu_base)
+        x0, x1, row1_y, row2_y, row_h = self._vu_geometry
+        gap = 1.0 if self.compact else 2.0
+        seg_w = max(1.0, ((x1 - x0) - (self.SEGMENTS - 1) * gap) / self.SEGMENTS)
+        for value, yy in ((self.left, row1_y), (self.right, row2_y)):
+            lit_count = int(round(self.db_to_fraction(value) * self.SEGMENTS))
+            if lit_count > 0:
+                clip_right = x0 + lit_count * seg_w + max(0, lit_count - 1) * gap
+                p.save()
+                p.setClipRect(QRectF(x0, yy, min(x1 - x0, clip_right - x0), row_h))
+                p.drawPixmap(QPointF(x0, yy), self._vu_lit)
+                p.restore()
         if self.clip_left or self.clip_right:
-            p.setPen(QColor("#f04438")); p.drawText(QRectF(self.width()-42,0,40,11),Qt.AlignRight|Qt.AlignVCenter,"CLIP")
+            p.setPen(QColor("#f04438"))
+            p.drawText(QRectF(self.width() - 39.0, 0.0, 38.0, 12.0),
+                       Qt.AlignRight | Qt.AlignVCenter, "CLIP")
         p.end()
 
 
