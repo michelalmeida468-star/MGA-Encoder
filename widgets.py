@@ -332,9 +332,9 @@ class LevelMeter(QWidget):
             if value >= hold_value or wall - hold_time > 1.5:
                 next_hold = ((value, wall) if value >= hold_value
                              else (max(value, hold_value - 6.0), wall - 1.4))
-                if next_hold != self.hold[i]:
-                    self.hold[i] = next_hold
+                if next_hold[0] != hold_value:
                     hold_changed = True
+                self.hold[i] = next_hold
         if hold_changed:
             self.update()
         attrs = ("il", "ir", "l", "r")
