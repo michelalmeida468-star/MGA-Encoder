@@ -541,7 +541,7 @@ class StationLedMeter(QWidget):
         self._clip_until = [0.0, 0.0]
         self._last_smooth = time.monotonic()
         self._smooth_timer = QTimer(self)
-        self._smooth_timer.setInterval(20)  # animação visual a 60 Hz, independente da leitura do áudio
+        self._smooth_timer.setInterval(20)  # animação visual a 50 Hz, independente da leitura do áudio
         self._smooth_timer.timeout.connect(self._smooth_levels)
         self.setMinimumSize(128 if self.compact else 300, 38 if self.compact else 66)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -570,7 +570,7 @@ class StationLedMeter(QWidget):
             current = getattr(self, attr)
             # Ataque rápido para acompanhar transientes; queda um pouco mais lenta
             # para que a barra não fique tremendo nem pareça atrasada.
-            tau = 0.020 if target > current else 0.095
+            tau = 0.012 if target > current else 0.065
             alpha = 1.0 - math.exp(-dt / tau)
             value = current + (target - current) * alpha
             if abs(value - current) >= 0.005:
