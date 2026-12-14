@@ -28,6 +28,15 @@ def main():
         assert station.left < previous and station.left > -50.0, "Release precisa ser gradual."
         previous = station.left
 
+    # Escala do VU de estação: −21…+12 dB e zonas de cor distintas.
+    assert StationLedMeter.db_to_fraction(-21.0) == 0.0
+    assert StationLedMeter.db_to_fraction(12.0) == 1.0
+    assert abs(StationLedMeter.db_to_fraction(-3.0) - (18.0 / 33.0)) < 1e-9
+    assert StationLedMeter._zone_color(-3.0).name() == "#35d06f"
+    assert StationLedMeter._zone_color(0.0).name() == "#ffd43b"
+    assert StationLedMeter._zone_color(6.0).name() == "#ff8c24"
+    assert StationLedMeter._zone_color(9.0).name() == "#f04438"
+
     main_meter = LevelMeter()
     main_meter.set_levels(-6.0, -9.0, -12.0, -15.0)
     assert main_meter.l == -90.0 and main_meter.il == -90.0, "Medidor principal não pode saltar diretamente."
@@ -36,6 +45,10 @@ def main():
     main_meter.advance()
     assert main_meter.l > -90.0
 
+    station.set_levels(-3.0, 9.0)
+    for _ in range(20):
+        station.advance()
+    assert abs(station.left - (-3.0)) < 0.1 and abs(station.right - 9.0) < 0.1
     station.resize(600, 66)
     station.show()
     app.processEvents()
