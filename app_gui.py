@@ -2858,7 +2858,38 @@ class MainWindow(QMainWindow):
             station_vu.setMinimumWidth(0)
             station_vu.setFixedHeight(60)
             station_vu.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-            detail_layout.addWidget(station_vu)
+            vu_row = QWidget()
+            vu_row_layout = QHBoxLayout(vu_row)
+            vu_row_layout.setContentsMargins(0, 0, 0, 0)
+            vu_row_layout.setSpacing(9)
+            vu_row_layout.addWidget(station_vu, 1)
+
+            # Loudness exibido ao lado do VU: short-term em destaque, M e I auxiliares.
+            lufs_panel = QFrame()
+            lufs_panel.setObjectName("stationLufsPanel")
+            lufs_panel.setFixedWidth(126)
+            lufs_layout = QVBoxLayout(lufs_panel)
+            lufs_layout.setContentsMargins(6, 2, 6, 2)
+            lufs_layout.setSpacing(0)
+            lufs_caption = QLabel("SHORT-TERM LUFS")
+            lufs_caption.setObjectName("stationMeta")
+            lufs_caption.setAlignment(Qt.AlignCenter)
+            lufs_caption.setStyleSheet("font-size:8px;font-weight:800;letter-spacing:.35px;")
+            lufs_value = QLabel("—.-")
+            lufs_value.setObjectName("stationDb")
+            lufs_value.setAlignment(Qt.AlignCenter)
+            lufs_value.setStyleSheet("font-size:20px;font-weight:800;color:#54b6ff;")
+            lufs_detail = QLabel("M —.-  ·  I —.-")
+            lufs_detail.setObjectName("stationMeta")
+            lufs_detail.setAlignment(Qt.AlignCenter)
+            lufs_detail.setStyleSheet("font-size:8px;")
+            lufs_value.setToolTip("Loudness Short-term (3 segundos), medido no áudio final enviado ao encoder conforme ITU-R BS.1770.")
+            lufs_detail.setToolTip("M = Momentary (400 ms) · I = Integrated com gating absoluto e relativo.")
+            lufs_layout.addWidget(lufs_caption)
+            lufs_layout.addWidget(lufs_value, 1)
+            lufs_layout.addWidget(lufs_detail)
+            vu_row_layout.addWidget(lufs_panel, 0)
+            detail_layout.addWidget(vu_row)
             # Linha inferior: telemetria à esquerda e fader de saída à direita.
             bottom = QHBoxLayout(); bottom.setSpacing(14)
             telemetry = QWidget(); telemetry_layout = QVBoxLayout(telemetry)
@@ -2919,7 +2950,7 @@ class MainWindow(QMainWindow):
             self.station_cards_layout.addWidget(card)
             self._station_card_refs[station_id] = (state, toggle, source, processing, summary)
             self._station_expand_refs[station_id] = (details, expand)
-            self._station_visual_refs[station_id] = {"card":card,"color_button":color_btn,"vu_meter":station_vu,"mini_vu":mini_vu,"metrics":metrics,"program":program,"processing":processing_detail,"bypass":bypass,"fader":station_fader,"fader_value":fader_value}
+            self._station_visual_refs[station_id] = {"card":card,"color_button":color_btn,"vu_meter":station_vu,"mini_vu":mini_vu,"lufs_value":lufs_value,"lufs_detail":lufs_detail,"metrics":metrics,"program":program,"processing":processing_detail,"bypass":bypass,"fader":station_fader,"fader_value":fader_value}
         self.station_cards_layout.addStretch(1)
 
     def _toggle_station_details(self, station_id):
@@ -3324,6 +3355,15 @@ class MainWindow(QMainWindow):
                     mini_widget = visual.get("mini_vu")
                     if mini_widget is not None:
                         mini_widget.set_levels(levels[0] if levels else -90.0, levels[1] if len(levels) > 1 else -90.0)
+                    lufs_value_widget = visual.get("lufs_value")
+                    lufs_detail_widget = visual.get("lufs_detail")
+                    if lufs_value_widget is not None and lufs_detail_widget is not None:
+                        short_lufs = getattr(d, "lufs_short_term", None) if d else None
+                        momentary_lufs = getattr(d, "lufs_momentary", None) if d else None
+                        integrated_lufs = getattr(d, "lufs_integrated", None) if d else None
+                        fmt_lufs = lambda value: f"{float(value):.1f}" if value is not None else "—.-"
+                        lufs_value_widget.setText(fmt_lufs(short_lufs))
+                        lufs_detail_widget.setText(f"M {fmt_lufs(momentary_lufs)}  ·  I {fmt_lufs(integrated_lufs)}")
                     elapsed = int(d.connected_seconds()) if d else 0
                     listeners = d.listeners if d and d.running and d.listeners is not None else "—"
                     peak_listeners = max(int(c.get("peak",0) or 0), int(d.server_peak or 0) if d else 0)
