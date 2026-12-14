@@ -4,6 +4,7 @@ import shutil
 import collections
 import copy
 import csv
+import ctypes
 import queue
 import sys
 import threading
@@ -26,7 +27,8 @@ import themes
 from version import AUTHOR, __version__
 from widgets import Fader, LevelMeter, StationLedMeter, WheelGuard
 import vstchain
-from engine import list_input_devices, list_output_devices, loopback_available, recover_interrupted_recordings, diagnose_recording_history
+from engine import (Destination, list_input_devices, list_output_devices, loopback_available,
+                    recover_interrupted_recordings, diagnose_recording_history)
 from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
                       set_windows_startup)
 
@@ -68,6 +70,10 @@ def resource(name):
 
 class _PluginJobSignals(QObject):
     finished = Signal(object, object)
+
+
+class _VstStateSignals(QObject):
+    changed = Signal()
 
 
 class _PluginJob(QRunnable):
@@ -148,6 +154,11 @@ class DestDialog(QDialog):
             live_destination.station_vst.log = live_destination.log
         self.station_vst_chain = live_destination.station_vst if self._station_vst_chain_shared else vstchain.VstChain()
         self.station_vst_chain.log = live_destination.log if self._station_vst_chain_shared else (lambda msg: None)
+        if parent is not None and hasattr(parent, "_vst_state_signals"):
+            self.station_vst_chain.on_state_changed = parent._vst_state_signals.changed.emit
+            if not self._station_vst_chain_shared:
+                parent._transient_station_vst_chains[self.cfg.get("id")] = self.station_vst_chain
+                self.finished.connect(lambda *_: parent._transient_station_vst_chains.pop(self.cfg.get("id"), None))
         # A aparência vem da paleta global ativa; o diálogo não fixa cores próprias.
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 12)
@@ -379,6 +390,14 @@ class DestDialog(QDialog):
         f.addRow(self.chk_station_dsp)
         f.addRow("Perfil próprio da estação:", self.cb_station_dsp_preset)
         f.addRow(self.lb_station_dsp_description)
+        # A cadeia DSP nativa foi substituída pelo MGA Processador VST2.
+        self.chk_station_dsp.hide()
+        self.cb_station_dsp_preset.hide()
+        self.lb_station_dsp_description.hide()
+        processor_note = QLabel("O processamento interno foi desativado. Quando a DLL está disponível, esta estação carrega sua própria instância do MGA Processador VST2; ganho de saída e limiter final de segurança permanecem no Encoder.")
+        processor_note.setWordWrap(True)
+        processor_note.setObjectName("hint")
+        f.addRow(processor_note)
         self.station_vst_list = QListWidget()
         self.station_vst_list.setMinimumHeight(130)
         self.station_vst_list.itemChanged.connect(self._station_vst_toggled)
@@ -954,6 +973,14 @@ class DestDialog(QDialog):
             # Não carrega DLLs VST dentro do construtor da janela: alguns plugins
             # demoram para inicializar e deixavam o diálogo branco/bloqueado.
             self._pending_station_vst_entries = list(c.get("station_vst_plugins", []) or [])
+            default_plugin = Destination._bundled_mga_processor_path()
+            if default_plugin and not any(
+                os.path.basename(str(item.get("path", ""))).lower() == "mga processador.dll"
+                for item in self._pending_station_vst_entries
+            ):
+                self._pending_station_vst_entries.insert(
+                    0, {"path": default_plugin, "enabled": True, "state": None}
+                )
             if self._pending_station_vst_entries:
                 QTimer.singleShot(0, self._load_initial_station_vst)
         self._station_vst_refresh()
@@ -1071,6 +1098,17 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.s, self.cfg, self.engine = settings, settings.data, engine
         self.chain = engine.chain
+        self._transient_station_vst_chains = {}
+        self._system_shutdown = False
+        self._startup_sync_error = None
+        self._vst_state_signals = _VstStateSignals(self)
+        self._vst_state_signals.changed.connect(self._schedule_vst_recovery_checkpoint)
+        self.chain.on_state_changed = self._vst_state_signals.changed.emit
+        self.engine.vst_state_changed = self._vst_state_signals.changed.emit
+        if sys.platform == "win32":
+            ok, err = set_windows_startup(True, bool(self.cfg.get("start_minimized", True)))
+            self.cfg["start_with_windows"] = True
+            self._startup_sync_error = err if not ok else None
         self._migrate_station_sources()
         self._loading = False
         self._plugins_loading = False
@@ -1097,6 +1135,9 @@ class MainWindow(QMainWindow):
         self._recovery_save_timer = QTimer(self)
         self._recovery_save_timer.setSingleShot(True)
         self._recovery_save_timer.timeout.connect(self._save_recovery_ui_checkpoint)
+        self._vst_checkpoint_timer = QTimer(self)
+        self._vst_checkpoint_timer.setSingleShot(True)
+        self._vst_checkpoint_timer.timeout.connect(self._start_recovery_checkpoint)
         self.write_ui()
         self._load_plugins()
         self._refresh_profiles(select=self.s.active_profile)
@@ -1114,6 +1155,11 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(100)
+        # Atualização exclusiva dos medidores: não depende do ciclo geral da interface.
+        self.meter_timer = QTimer(self)
+        self.meter_timer.setInterval(33)
+        self.meter_timer.timeout.connect(self._refresh_meters)
+        # Só será iniciado quando a janela estiver visível (showEvent).
         # Checkpoint periódico: consulta estados VST fora da thread gráfica.
         self._recovery_checkpoint_busy = False
         self._recovery_checkpoint_timer = QTimer(self)
@@ -1151,6 +1197,8 @@ class MainWindow(QMainWindow):
                     "\n\n".join(lines) + ("\n\nOutros arquivos também apresentam alertas." if len(wav_issues) > 8 else ""))
         except Exception as exc:
             self._log_line(f"Não foi possível executar o diagnóstico WAV: {exc}")
+        if self._startup_sync_error:
+            self._log_line("[Inicialização] Não foi possível ativar a inicialização automática do Windows: " + self._startup_sync_error)
         if self.s.load_error:
             self._log_line("[Recuperação] " + self.s.load_error)
             QMessageBox.warning(self, "Recuperação das configurações", self.s.load_error)
@@ -1249,7 +1297,7 @@ class MainWindow(QMainWindow):
         faders_layout.setContentsMargins(0, 0, 0, 0)
         faders_layout.setSpacing(5)
 
-        cap_in = QLabel("ENTRADA · PRÉ-DSP")
+        cap_in = QLabel("ENTRADA · PRÉ-PROCESSADOR")
         cap_in.setObjectName("cap")
         cap_in.setFixedHeight(18)
         cap_in.setWordWrap(False)
@@ -1259,11 +1307,11 @@ class MainWindow(QMainWindow):
         self.sp_gain.setMinimumWidth(0)
         self.sp_gain.setFixedHeight(78)
         self.sp_gain.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.sp_gain.setToolTip("Ganho de entrada: ajusta o áudio capturado antes do DSP e dos plugins. Duplo clique = 0 dB.")
+        self.sp_gain.setToolTip("Ganho de entrada: ajusta o áudio capturado antes do MGA Processador VST2. Duplo clique = 0 dB.")
         self.sp_gain.valueChanged.connect(self._apply_gain)
         faders_layout.addWidget(self.sp_gain)
 
-        cap_out = QLabel("SAÍDA · PÓS-DSP")
+        cap_out = QLabel("SAÍDA · PÓS-PROCESSADOR")
         cap_out.setObjectName("cap")
         cap_out.setFixedHeight(18)
         cap_out.setWordWrap(False)
@@ -1273,7 +1321,7 @@ class MainWindow(QMainWindow):
         self.sp_output_gain.setMinimumWidth(0)
         self.sp_output_gain.setFixedHeight(78)
         self.sp_output_gain.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.sp_output_gain.setToolTip("Ganho de saída: ajusta o áudio depois do DSP e dos plugins, imediatamente antes do stream. Duplo clique = 0 dB.")
+        self.sp_output_gain.setToolTip("Ganho de saída: ajusta o áudio depois do MGA Processador VST2, imediatamente antes do stream. Duplo clique = 0 dB.")
         self.sp_output_gain.valueChanged.connect(self._apply_output_gain)
         faders_layout.addWidget(self.sp_output_gain)
         mix_layout.addWidget(faders)
@@ -1633,8 +1681,8 @@ class MainWindow(QMainWindow):
         self.diag_labels = {}
         for key, label in (("fonte", "Dispositivo"), ("captura", "Formato capturado"),
                            ("callback", "Saúde da captura"), ("fila", "Fila de áudio"),
-                           ("clipping", "Clipping na entrada"), ("dsp", "Processamento DSP"),
-                           ("tempo_dsp", "Tempo de processamento"), ("clip_saida", "Sobrecarga na saída"),
+                           ("clipping", "Clipping na entrada"), ("dsp", "Processamento VST"),
+                           ("tempo_dsp", "Tempo de processamento VST"), ("clip_saida", "Sobrecarga na saída"),
                            ("ffmpeg", "Codificador FFmpeg")):
             lb = QLabel("—")
             lb.setTextInteractionFlags(Qt.TextSelectableByMouse)
@@ -1894,7 +1942,7 @@ class MainWindow(QMainWindow):
     def _build_proc_tab(self):
         w = QWidget()
         v = QVBoxLayout(w)
-        g1 = QGroupBox("Predefinições de áudio (processamento interno)")
+        g1 = QGroupBox("Predefinições de áudio (processamento interno desativado)")
         l1 = QVBoxLayout(g1)
         self.cb_dsp = QComboBox()
         for name in dsp.PRESETS:
@@ -1918,9 +1966,17 @@ class MainWindow(QMainWindow):
         fm_note.setWordWrap(True)
         fm_note.setObjectName("hint")
         l1.addWidget(fm_note)
-        v.addWidget(g1)
+        g1.hide()
+        v.addWidget(g1)  # mantém os controles legados vivos para migração das configurações
+        processor_info = QGroupBox("Processamento de áudio")
+        processor_info_layout = QVBoxLayout(processor_info)
+        processor_info_note = QLabel("O MGA Encoder carrega uma instância independente do MGA Processador VST2 em cada estação quando a DLL está disponível. O DSP interno foi retirado do caminho de áudio. O ganho de entrada, o ganho de saída e o limiter final de segurança continuam disponíveis.")
+        processor_info_note.setWordWrap(True)
+        processor_info_note.setObjectName("hint")
+        processor_info_layout.addWidget(processor_info_note)
+        v.addWidget(processor_info)
 
-        g2 = QGroupBox("PLUGINS DE ÁUDIO — VST2 (.dll) E VST3")
+        g2 = QGroupBox("PLUGINS GLOBAIS (APENAS MONITORAMENTO)")
         l2 = QVBoxLayout(g2)
         t = QLabel("Equalizador, compressor, limiter, de-esser, exciter… Os plugins rodam num processo separado: a "
                    "janela do plugin abre sem travar o programa e, se um plugin falhar, a transmissão continua. "
@@ -2300,7 +2356,9 @@ class MainWindow(QMainWindow):
         auto_layout = QVBoxLayout(automatic)
         auto_layout.setContentsMargins(14, 18, 14, 12)
         auto_layout.setSpacing(8)
-        self.chk_win = QCheckBox("Iniciar o MGA Encoder junto com o Windows")
+        self.chk_win = QCheckBox("Iniciar o MGA Encoder junto com o Windows (obrigatório para recuperação)")
+        self.chk_win.setEnabled(False)
+        self.chk_win.setToolTip("A inicialização automática é mantida ativa para permitir a recuperação após reinicializações inesperadas.")
         self.chk_min = QCheckBox("Ao iniciar com o Windows, abrir minimizado na bandeja")
         self.chk_tray = QCheckBox("Ao minimizar, enviar o programa para a bandeja do sistema")
         self.chk_win.toggled.connect(self._apply_startup)
@@ -2434,9 +2492,9 @@ class MainWindow(QMainWindow):
     # ================================================================ config <-> UI
     def write_ui(self):
         c, self._loading = self.cfg, True
-        if sys.platform == "win32":                      # o registro manda (o instalador também grava lá)
+        if sys.platform == "win32":                      # recuperação exige inicialização automática
             on, minimized = get_windows_startup()
-            c["start_with_windows"] = on
+            c["start_with_windows"] = True
             if on:
                 c["start_minimized"] = minimized
         self.cb_theme.setCurrentIndex(max(0, self.cb_theme.findText(c.get("theme") or themes.DEFAULT_THEME)))
@@ -2451,7 +2509,7 @@ class MainWindow(QMainWindow):
         self.chk_auto.setChecked(bool(c["auto_start_on_signal"]))
         self.sp_thr.setValue(int(c["signal_threshold_db"]))
         self.sp_hold.setValue(int(c["signal_hold_ms"]))
-        self.chk_win.setChecked(bool(c["start_with_windows"]))
+        self.chk_win.setChecked(True if sys.platform == "win32" else bool(c["start_with_windows"]))
         self.chk_min.setChecked(bool(c["start_minimized"]))
         self.chk_tray.setChecked(bool(c["minimize_to_tray"]))
         if c.get("light_mode") is None:                         # automático: computadores com poucos núcleos usam o modo leve
@@ -2683,7 +2741,8 @@ class MainWindow(QMainWindow):
     def _apply_startup(self, *_):
         if self._loading:
             return
-        ok, err = set_windows_startup(self.chk_win.isChecked(), self.chk_min.isChecked())
+        self.chk_win.setChecked(True)
+        ok, err = set_windows_startup(True, self.chk_min.isChecked())
         if not ok:
             QMessageBox.warning(self, "Início com o Windows", f"Não foi possível configurar: {err}")
 
@@ -3282,8 +3341,7 @@ class MainWindow(QMainWindow):
                 summary_label.setText(self._fmt_text(c))
                 summary_label.setToolTip(self._fmt_text(c) + " · " + self._srv_text(c))
                 try:
-                    # O indicador representa a cadeia completa da estação:
-                    # DSP interno + VST2/VST3 habilitados e carregados.
+                    # O indicador representa a cadeia VST2/VST3 da estação.
                     active_processing = bool(d and d.processing_active())
                 except Exception:
                     active_processing = False
@@ -3293,7 +3351,7 @@ class MainWindow(QMainWindow):
                     bypass_button.blockSignals(True)
                     bypass_button.setChecked(bypass_on)
                     bypass_button.setText("BYPASS ATIVO" if bypass_on else "BYPASS")
-                    bypass_button.setToolTip("Processamento totalmente desviado nesta estação. Clique para restaurar DSP interno e plugins VST." if bypass_on else "Desvia todo o processamento desta estação: predefinições internas e plugins VST2/VST3. Ganho de saída e limiter de segurança permanecem.")
+                    bypass_button.setToolTip("Processamento VST desviado nesta estação. Clique para reativar o MGA Processador." if bypass_on else "Desvia o MGA Processador VST2 desta estação. Ganho de saída e limiter final de segurança permanecem.")
                     bypass_button.blockSignals(False)
                 processing_label.setText("■ BYPASS GERAL ATIVO" if bypass_on else ("● Processamento ativo" if active_processing else "○ Processamento inativo"))
                 processing_label.setStyleSheet(
@@ -3311,14 +3369,6 @@ class MainWindow(QMainWindow):
                         if fader.value() != desired:
                             fader.blockSignals(True); fader.setValue(desired); fader.blockSignals(False)
                             visual["fader_value"].setText(f"{desired / 10.0:+.1f} dB")
-                    levels = list(getattr(d, "level_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
-                    rms_levels = list(getattr(d, "level_rms_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
-                    meter_widget = visual.get("vu_meter")
-                    if meter_widget is not None:
-                        meter_widget.set_levels(levels[0] if levels else -90.0, levels[1] if len(levels) > 1 else -90.0)
-                    mini_widget = visual.get("mini_vu")
-                    if mini_widget is not None:
-                        mini_widget.set_levels(levels[0] if levels else -90.0, levels[1] if len(levels) > 1 else -90.0)
                     elapsed = int(d.connected_seconds()) if d else 0
                     listeners = d.listeners if d and d.running and d.listeners is not None else "—"
                     peak_listeners = max(int(c.get("peak",0) or 0), int(d.server_peak or 0) if d else 0)
@@ -3554,8 +3604,16 @@ class MainWindow(QMainWindow):
             restored += bool(self._start_dest(cfg, auto=True))
         self._log_line(f"[Recuperação] Retomada solicitada para {len(wanted)} estação(ões); {restored} iniciada(s) ou já ativas.")
 
+    def _schedule_vst_recovery_checkpoint(self):
+        """Agenda checkpoint após notificação nativa de mudança de parâmetro/preset VST."""
+        if not self._quitting and hasattr(self, "_vst_checkpoint_timer"):
+            self._vst_checkpoint_timer.start(120)
+
     def _start_recovery_checkpoint(self):
-        if self._recovery_checkpoint_busy or self._quitting:
+        if self._quitting:
+            return
+        if self._recovery_checkpoint_busy:
+            self._recovery_checkpoint_pending = True
             return
         self._recovery_checkpoint_busy = True
 
@@ -3564,6 +3622,9 @@ class MainWindow(QMainWindow):
             stations = {}
             for station_id, destination in list(self.engine.dests.items()):
                 chain = destination.station_vst
+                if chain is not None:
+                    stations[station_id] = chain.to_config(refresh=True)
+            for station_id, chain in list(self._transient_station_vst_chains.items()):
                 if chain is not None:
                     stations[station_id] = chain.to_config(refresh=True)
             return global_plugins, stations
@@ -3576,6 +3637,9 @@ class MainWindow(QMainWindow):
         self._recovery_checkpoint_busy = False
         if error is not None:
             self._log_line("[Checkpoint] Não foi possível consultar o estado dos plugins: " + str(error))
+            if getattr(self, "_recovery_checkpoint_pending", False) and not self._quitting:
+                self._recovery_checkpoint_pending = False
+                self._vst_checkpoint_timer.start(120)
             return
         if self._quitting:
             return
@@ -3597,6 +3661,9 @@ class MainWindow(QMainWindow):
                 self._log_line("[Checkpoint] Falha ao gravar recuperação: " + self._settings_save_error())
         except Exception as exc:
             self._log_line("[Checkpoint] Erro ao preparar a recuperação: " + str(exc))
+        if getattr(self, "_recovery_checkpoint_pending", False) and not self._quitting:
+            self._recovery_checkpoint_pending = False
+            self._vst_checkpoint_timer.start(120)
 
     def _start_dest(self, c, auto=False):
         warn = self._auto_fail if auto else self._warn
@@ -3664,14 +3731,38 @@ class MainWindow(QMainWindow):
     def _apply_timer_interval(self):
         if not hasattr(self, "timer"):
             return
-        """Janela visível: atualiza rápido; escondida na bandeja: quase nada (deixa o computador livre)."""
-        if not self._ui_visible():
-            ms = 1000
-        else:
-            ms = 300 if self.cfg.get("light_mode") else 150
+        """Janela visível: medidores rápidos; janela oculta: suspende desenho para poupar CPU."""
+        visible = self._ui_visible()
+        ms = 1000 if not visible else (300 if self.cfg.get("light_mode") else 150)
         if self.timer.interval() != ms:
             self.timer.setInterval(ms)
-        self.engine.process_when_idle = self._ui_visible()      # escondida na bandeja e sem transmitir: não gasta CPU à toa
+        if hasattr(self, "meter_timer"):
+            if visible and not self.meter_timer.isActive():
+                self.meter_timer.start(33)
+            elif not visible and self.meter_timer.isActive():
+                self.meter_timer.stop()
+        self.engine.process_when_idle = visible
+
+    def _refresh_meters(self):
+        """Atualiza somente os VUs com os picos calculados pelos workers de áudio."""
+        if not self._ui_visible():
+            return
+        e = self.engine
+        if hasattr(self, "meter"):
+            self.meter.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
+        if hasattr(self, "sp_gain"):
+            self.sp_gain.set_level(max(e.in_level))
+        if hasattr(self, "sp_output_gain"):
+            self.sp_output_gain.set_level(max(e.level))
+        for station_id, visual in getattr(self, "_station_visual_refs", {}).items():
+            d = e.dests.get(station_id)
+            levels = list(getattr(d, "level_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
+            left = levels[0] if levels else -90.0
+            right = levels[1] if len(levels) > 1 else left
+            for key in ("vu_meter", "mini_vu"):
+                widget = visual.get(key)
+                if widget is not None:
+                    widget.set_levels(left, right)
 
     def showEvent(self, ev):
         super().showEvent(ev)
@@ -3778,9 +3869,6 @@ class MainWindow(QMainWindow):
             except queue.Empty:
                 break
         self._update_table_cells()
-        self.meter.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
-        self.sp_gain.set_level(max(e.in_level))
-        self.sp_output_gain.set_level(max(e.level))
         if run:
             self.lb_state.setText("● AO VIVO" if live else "● CONECTANDO")
             self.lb_state.setStyleSheet(f"color:{self.theme['bad'] if live else self.theme['warn']}")
@@ -4083,8 +4171,23 @@ class MainWindow(QMainWindow):
             self.hide()
             self.setWindowState(Qt.WindowNoState)     # ao reabrir volta normal (não "minimizada fantasma")
 
+    def nativeEvent(self, eventType, message):
+        # Durante reinicialização/desligamento do Windows, preservar o checkpoint
+        # das estações no ar. Fechamento voluntário continua limpando a retomada.
+        if sys.platform == "win32":
+            try:
+                from ctypes import wintypes
+                msg = ctypes.cast(int(message), ctypes.POINTER(wintypes.MSG)).contents
+                if msg.message == 0x0011:  # WM_QUERYENDSESSION
+                    self._system_shutdown = True
+                elif msg.message == 0x0016:  # WM_ENDSESSION
+                    self._system_shutdown = bool(msg.wParam)
+            except Exception:
+                pass
+        return super().nativeEvent(eventType, message)
+
     def closeEvent(self, ev):
-        if not self._quitting and self.engine.streaming and self.tray.isVisible():
+        if not self._quitting and not self._system_shutdown and self.engine.streaming and self.tray.isVisible():
             ev.ignore()
             self.hide()
             if not self._tray_told:
@@ -4109,9 +4212,25 @@ class MainWindow(QMainWindow):
         self._quitting = True
         if hasattr(self, "_recovery_checkpoint_timer"):
             self._recovery_checkpoint_timer.stop()
-        # Encerramento solicitado é limpo: não retomar no próximo boot.
-        self.cfg["resume_destination_ids"] = []
-        self.cfg["resume_on_launch"] = False
+        if hasattr(self, "_vst_checkpoint_timer"):
+            self._vst_checkpoint_timer.stop()
+        if self._system_shutdown:
+            # Reinicialização/desligamento do Windows não é uma saída voluntária.
+            self.cfg["resume_destination_ids"] = [sid for sid, dest in self.engine.dests.items() if dest.running]
+            self.cfg["resume_on_launch"] = bool(self.cfg["resume_destination_ids"])
+            self.cfg["vst_plugins"] = self.chain.to_config(refresh=False)
+            for cfg in self._dests():
+                station_id = cfg.get("id")
+                dest = self.engine.dests.get(station_id)
+                chain = dest.station_vst if dest and dest.station_vst is not None else self._transient_station_vst_chains.get(station_id)
+                if chain is not None:
+                    # No encerramento do Windows, consultar o host agora para capturar
+                    # o último ajuste mesmo que o debounce ainda não tenha terminado.
+                    cfg["station_vst_plugins"] = chain.to_config(refresh=True)
+        else:
+            # Encerramento solicitado é limpo: não retomar no próximo boot.
+            self.cfg["resume_destination_ids"] = []
+            self.cfg["resume_on_launch"] = False
         try:
             self.save()
         finally:

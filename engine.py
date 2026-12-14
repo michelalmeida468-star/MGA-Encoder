@@ -26,7 +26,7 @@ except Exception:
     StreamResampler = None
 
 import rds
-from dsp import Processor, PRESETS as DSP_PRESETS, NEUTRO as DSP_NEUTRO
+from dsp import Processor, StageProfiler, PRESETS as DSP_PRESETS, NEUTRO as DSP_NEUTRO
 from servers import ConnectError, InternalStreamServer, connect_source, fetch_stats, update_metadata
 from vstchain import VstChain
 from winamp_dsp import WinampChain
@@ -35,6 +35,8 @@ from settings import data_dir
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 INT_SR = 48000          # formato interno: 48 kHz estéreo (tudo é convertido para ele)
 FRAME_BYTES = 4         # int16 x 2 canais
+SHARED_AUDIO_QUEUE_BLOCKS = 8  # 80 ms de tolerância a jitter, sem fila ilimitada
+ENCODED_QUEUE_CHUNKS = 128  # até 512 KiB por estação, sem acumular dezenas de segundos de áudio
 
 _RECORDING_JOURNAL_LOCK = threading.Lock()
 
@@ -269,6 +271,7 @@ class FFmpegProc:
         cmd = [ffmpeg, "-hide_banner", "-loglevel", "error",
                "-f", "s16le", "-ar", str(INT_SR), "-ac", "2", "-i", "pipe:0",
                "-vn", "-ar", str(cfg["samplerate"]), "-ac", str(cfg["channels"]),
+               "-threads", "1", "-filter_threads", "1",
                "-b:a", f'{cfg["bitrate"]}k', "-flush_packets", "1"]
         cmd += CODEC_ARGS[cfg["format"]] + ["pipe:1"]
         self.p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
@@ -379,6 +382,8 @@ class Destination:
         self._last_conn_err = (None, 0.0)
         # Cadeia DSP exclusiva desta estação: preset, estado dinâmico, ganho e limiter próprios.
         self.station_processor = Processor(None, None)
+        self.performance_profiler = StageProfiler()
+        self.station_processor.performance_profiler = self.performance_profiler
         self.station_vst = None  # cadeia VST2/VST3 exclusiva desta estação
         self._station_vst_lock = threading.RLock()
         self._last_processing_active = False
@@ -405,15 +410,55 @@ class Destination:
         self._shared_audio_stop = None
         self._shared_audio_thread = None
         self._shared_audio_drops = 0
+        self._shared_audio_queue_peak = 0
         self._shared_audio_last_drop_log = 0.0
         self.last_gain_reduction_db = 0.0
         self._configure_station_dsp(self.cfg)
         self._configure_station_vst(self.cfg)
 
+    @staticmethod
+    def _bundled_mga_processor_path():
+        """Localiza a DLL padrão do processador MGA junto ao aplicativo ou em pastas VST2 comuns."""
+        app_dir = (os.path.dirname(sys.executable) if getattr(sys, "frozen", False)
+                   else os.path.dirname(os.path.abspath(__file__)))
+        roots = [
+            os.path.join(app_dir, "plugins"),
+            app_dir,
+            os.path.join(getattr(sys, "_MEIPASS", app_dir), "plugins"),
+            os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "VSTPlugins"),
+            os.path.join(os.environ.get("ProgramFiles", r"C:\Program Files"), "Common Files", "VST2"),
+        ]
+        for root in roots:
+            candidate = os.path.join(root, "MGA Processador.dll")
+            if os.path.isfile(candidate):
+                return os.path.abspath(candidate)
+        return None
+
     def _configure_station_vst(self, cfg):
         """Carrega a cadeia VST exclusiva e troca sem interromper a cadeia anterior."""
         import vstchain
-        wanted = cfg.get("station_vst_plugins", []) or []
+        wanted = list(cfg.get("station_vst_plugins", []) or [])
+        # Uma única instância do MGA Processador por estação, independentemente
+        # da pasta/caminho em que uma cópia da DLL esteja instalada.
+        def is_mga_processor(entry):
+            return os.path.basename(str(entry.get("path", ""))).lower() == "mga processador.dll"
+        normalized = []
+        seen_mga = False
+        for entry in wanted:
+            if is_mga_processor(entry):
+                if seen_mga:
+                    continue
+                seen_mga = True
+            normalized.append(entry)
+        wanted = normalized
+        default_plugin = self._bundled_mga_processor_path()
+        if default_plugin and not seen_mga:
+            wanted.insert(0, {"path": default_plugin, "enabled": True, "state": None})
+        if wanted != list(cfg.get("station_vst_plugins", []) or []):
+            cfg["station_vst_plugins"] = wanted
+            self.cfg["station_vst_plugins"] = wanted
+        if not default_plugin and not wanted:
+            self.log("MGA Processador VST2 não encontrado. Coloque 'MGA Processador.dll' na pasta plugins do MGA Encoder.")
         with self._station_vst_lock:
             current_chain = self.station_vst
             current = current_chain.to_config(refresh=False) if current_chain is not None else []
@@ -426,6 +471,7 @@ class Destination:
         if wanted:
             candidate = vstchain.VstChain()
             candidate.log = self.log
+            candidate.on_state_changed = self.eng.vst_state_changed
             for entry in wanted:
                 try:
                     candidate.add(entry["path"], bool(entry.get("enabled", True)), entry.get("state"))
@@ -444,20 +490,10 @@ class Destination:
 
     def _configure_station_dsp(self, cfg):
         """Configura exclusivamente o DSP desta estação, sem herdar o processador global."""
-        enabled = bool(cfg.get("station_dsp_enabled", True))
-        preset = cfg.get("station_dsp_preset", "MGA | Equilíbrio") if enabled else DSP_NEUTRO
-        if preset not in DSP_PRESETS:
-            preset = DSP_NEUTRO
-        try:
-            self.station_processor.set_preset(preset)
-        except Exception as exc:
-            # Falha de backend DSP não deve impedir a estação de abrir; usa bypass seguro.
-            self.station_processor.set_preset(DSP_NEUTRO)
-            self.log(f"Processamento individual indisponível; bypass seguro ativado: {exc}")
-        # O DSP exclusivo da estação não pode herdar o bypass do processador global.
-        # O bypass desta cadeia é controlado somente por processing_bypass, em
-        # process_station_audio(), para que VST e DSP interno tenham estados independentes.
-        self.station_processor.set_bypass(False)
+        # O DSP interno foi retirado da rota de áudio. Mantemos apenas o objeto
+        # Processor como utilitário de ganho de saída e limiter final de segurança.
+        self.station_processor.set_preset(DSP_NEUTRO)
+        self.station_processor.set_bypass(True)
         self.station_processor.set_output_gain_db(float(cfg.get("output_gain_db", 0.0) or 0.0))
 
     def set_processing_bypass(self, enabled):
@@ -474,7 +510,8 @@ class Destination:
             return False
         lock = getattr(self, "_station_vst_lock", None)
         if lock is None:
-            return bool(self.station_processor.active())
+            chain = getattr(self, "station_vst", None)
+            return bool(chain is not None and chain.active())
         # process_station_audio mantém este lock enquanto aguarda o VST responder.
         # A interface não pode ficar presa atrás de um plugin lento só para atualizar
         # um indicador. Se estiver ocupado, devolve o último estado conhecido.
@@ -482,7 +519,7 @@ class Destination:
             return bool(getattr(self, "_last_processing_active", False))
         try:
             chain = self.station_vst
-            active = bool(self.station_processor.active() or (chain is not None and chain.active()))
+            active = bool(chain is not None and chain.active())
             self._last_processing_active = active
             return active
         finally:
@@ -490,6 +527,7 @@ class Destination:
 
     def process_station_audio(self, block, already_processed=False):
         """Mede e processa o áudio pela cadeia exclusiva desta estação."""
+        metrics_started = time.perf_counter_ns()
         if getattr(block, "ndim", 0) == 2 and block.shape[0]:
             in_abs = np.abs(block)
             in_peak = np.max(in_abs, axis=0)
@@ -508,6 +546,7 @@ class Destination:
             else:
                 self.silence_since = None
                 self.silence_active = False
+        self.performance_profiler.record_ns("metrics_input", time.perf_counter_ns() - metrics_started)
         # Todas as fontes passam pelo processador próprio desta estação.
         # Nenhum bloco pré-processado globalmente é reutilizado na transmissão.
         source = np.asarray(block, dtype=np.float32)
@@ -516,16 +555,21 @@ class Destination:
             processed = source
             self.last_gain_reduction_db = 0.0
         else:
-            processed = self.station_processor.process(source, INT_SR)
+            # Somente o MGA Processador (VST2) e os plugins explicitamente
+            # configurados recebem o áudio. Nenhum DSP interno é executado.
+            processed = source
             with self._station_vst_lock:
                 chain = self.station_vst
                 if chain is not None and chain.active():
                     processed = chain.process(processed, INT_SR)
         self.last_gain_reduction_db = float(self.station_processor.last_gain_reduction_db)
         pre_limiter = self.station_processor.apply_output_gain(processed)
+        metrics_started = time.perf_counter_ns()
         if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
             self.output_clip_samples += int(np.count_nonzero(np.abs(pre_limiter) > 1.0))
+        self.performance_profiler.record_ns("metrics_pre_limiter", time.perf_counter_ns() - metrics_started)
         out = self.station_processor.apply_limiter(pre_limiter)
+        metrics_started = time.perf_counter_ns()
         if getattr(out, "ndim", 0) == 2 and out.shape[0]:
             out_abs = np.abs(out)
             peak = np.max(out_abs, axis=0)
@@ -546,6 +590,7 @@ class Destination:
             self.last_audio_health = "Sinal baixo"
         else:
             self.last_audio_health = "Áudio normal"
+        self.performance_profiler.record_ns("metrics_output", time.perf_counter_ns() - metrics_started)
         return out
 
     def log(self, msg):
@@ -579,7 +624,7 @@ class Destination:
         self._stop = threading.Event()
         self._reconnect.clear()
         self._respawn_ev.clear()
-        self._out_q = queue.Queue(maxsize=300)
+        self._out_q = queue.Queue(maxsize=ENCODED_QUEUE_CHUNKS)
         self._proc = FFmpegProc(self.eng.ffmpeg_for(self.cfg), self.cfg, self._out_q, self.log)
         self.bytes_sent = 0
         self.listeners = self.server_peak = None
@@ -641,7 +686,7 @@ class Destination:
         """Worker exclusivo para áudio compartilhado, com fila curta e limitada."""
         if self._shared_audio_thread is not None and self._shared_audio_thread.is_alive():
             return
-        audio_q = queue.Queue(maxsize=3)
+        audio_q = queue.Queue(maxsize=SHARED_AUDIO_QUEUE_BLOCKS)
         stop = threading.Event()
         self._shared_audio_q = audio_q
         self._shared_audio_stop = stop
@@ -654,17 +699,27 @@ class Destination:
                     continue
                 if block is None:
                     break
+                worker_started = time.perf_counter_ns()
                 try:
                     out = self.process_station_audio(block, already_processed=False)
                 except Exception as exc:
                     self.log(f"Falha no processamento individual; áudio em bypass de segurança: {exc}")
                     out = block
                 try:
+                    pcm_started = time.perf_counter_ns()
                     safe = np.clip(out, -1.0, 1.0)
-                    self.write((safe * 32767.0).astype("<i2").tobytes())
+                    pcm = (safe * 32767.0).astype("<i2").tobytes()
+                    profiler = getattr(self, "performance_profiler", None)
+                    if profiler is not None:
+                        profiler.record_ns("pcm_conversion", time.perf_counter_ns() - pcm_started)
+                    self.write(pcm)
                 except Exception as exc:
                     if self.running:
                         self.log(f"Falha ao entregar áudio desta estação: {exc}")
+                finally:
+                    profiler = getattr(self, "performance_profiler", None)
+                    if profiler is not None:
+                        profiler.record_ns("worker_block_total", time.perf_counter_ns() - worker_started)
 
         thread = threading.Thread(target=worker, name=f"MGA-SharedAudio-{self.id}", daemon=True)
         self._shared_audio_thread = thread
@@ -679,6 +734,7 @@ class Destination:
         item = np.array(block, dtype=np.float32, copy=True, order="C")
         try:
             audio_q.put_nowait(item)
+            self._shared_audio_queue_peak = max(getattr(self, "_shared_audio_queue_peak", 0), audio_q.qsize())
             return True
         except queue.Full:
             try:
@@ -692,6 +748,7 @@ class Destination:
                 self.log(f"Processamento atrasado; descartados {self._shared_audio_drops} blocos antigos para preservar o tempo real.")
             try:
                 audio_q.put_nowait(item)
+                self._shared_audio_queue_peak = max(self._shared_audio_queue_peak, audio_q.qsize())
                 return True
             except queue.Full:
                 self._shared_audio_drops += 1
@@ -980,7 +1037,12 @@ class Destination:
                     self.event("erro", f"Falha na gravação WAV: {exc}")
         with self._plock:
             p = self._proc
-            ok = p.write(pcm) if p else True
+            if p:
+                ffmpeg_started = time.perf_counter_ns()
+                ok = p.write(pcm)
+                self.performance_profiler.record_ns("ffmpeg_write", time.perf_counter_ns() - ffmpeg_started)
+            else:
+                ok = True
         if not ok and self.running:
             self._respawn_ev.set()
 
@@ -1198,8 +1260,13 @@ class Engine:
         self._ev_lock = threading.Lock()
         self.chain = VstChain()
         self.chain.log = self._log
+        self.vst_state_changed = None
         self.winamp = WinampChain()
         self.proc = Processor(self.chain, self.winamp)
+        # O Encoder não aplica mais processamento dinâmico interno; a cadeia
+        # VST exclusiva de cada estação é a responsável pelo processamento.
+        self.proc.set_preset(DSP_NEUTRO)
+        self.proc.set_bypass(True)
         self.log_q = queue.Queue()
         self.level = [-90.0, -90.0]
         self.in_level = [-90.0, -90.0]
@@ -1477,6 +1544,20 @@ class Engine:
             except Exception as exc:
                 d.log(f"Falha ao enfileirar áudio da estação: {exc}")
 
+    def _should_process_global(self):
+        """A cadeia global só roda para a interface visível ou para um editor VST aberto."""
+        editor_open = self.chain.editor_open
+        # VstChain expõe editor_open() como método; aceitar bool também mantém
+        # compatibilidade com dublês de teste e implementações anteriores.
+        if callable(editor_open):
+            editor_open = editor_open()
+        return bool(self.process_when_idle or editor_open)
+
+    def _dispatch_station_audio(self, blk, streaming):
+        """Distribui áudio às estações sem depender da execução da cadeia global."""
+        if streaming:
+            self._write_all(blk)
+
     def _work(self):
         while not self._quit:
             try:
@@ -1510,29 +1591,17 @@ class Engine:
             post_input_gain_peak = self._peaks(blk)
             streaming = self.streaming
             process_started = time.perf_counter()
-            if streaming or self.chain.editor_open or self.process_when_idle:   # o VU de saída mostra o efeito do plugin
-                out = blk
+            if self._should_process_global():   # não duplicar DSP global só porque há transmissão
+                # Prévia/medidor global sem DSP interno. O processamento real
+                # acontece de forma independente no VST de cada estação.
                 try:
-                    if self.proc.active():
-                        was_faulted = self.proc.faulted
-                        out = self.proc.process(blk, INT_SR)
-                        if self.proc.faulted and not was_faulted:
-                            with self._diag_lock:
-                                self._diag["processing_errors"] += 1
-                            self._log(f"Falha no DSP; processamento nativo desativado: {self.proc.last_error or 'erro não identificado'}")
-                    # O fader de saída e o limitador de segurança ficam depois de
-                    # todos os processadores/plugins e imediatamente antes do encoder.
-                    out = self.proc.apply_output_stage(out)
+                    out = self.proc.apply_output_stage(blk)
                 except Exception as e:
-                    self.proc.faulted = True
                     with self._diag_lock:
                         self._diag["processing_errors"] += 1
-                    self._log(f"Erro no processamento de áudio — bypass ativado: {e}")
-                    out = self.proc.apply_output_stage(blk)
+                    self._log(f"Falha no estágio final de segurança: {e}")
+                    out = np.clip(blk, -1.0, 1.0)
                 safe_out = np.clip(out, -1.0, 1.0)
-                if streaming:
-                    # A etapa de saída de cada estação aplica seu DSP, ganho e limiter próprios.
-                    self._write_all(blk)
                 elapsed_ms = (time.perf_counter() - process_started) * 1000.0
                 with self._diag_lock:
                     self._diag["processed_blocks"] += 1
@@ -1542,6 +1611,9 @@ class Engine:
                 self.level = self._peaks(out)  # VU de saída: após DSP, plugins e fader final
             else:
                 self.level = post_input_gain_peak
+            # A distribuição para as estações é independente do DSP global.
+            # Cada estação aplica sua própria cadeia antes de alimentar o encoder.
+            self._dispatch_station_audio(blk, streaming)
             self._auto_logic(max(post_input_gain_peak))
 
     def _idle(self):

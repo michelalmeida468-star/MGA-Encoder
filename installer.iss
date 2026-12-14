@@ -44,10 +44,12 @@ Name: "brazilianportuguese"; MessagesFile: "compiler:Languages\BrazilianPortugue
 
 [Tasks]
 Name: "desktopicon"; Description: "Criar um atalho na Área de Trabalho"; GroupDescription: "Atalhos:"; Flags: unchecked
-Name: "autostart"; Description: "Iniciar o MGA Encoder junto com o Windows (minimizado na bandeja)"; GroupDescription: "Inicialização:"
 
 [Files]
 Source: "dist\MGAEncoder\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
+; Obrigatório: o pipeline valida e prepara a DLL antes de chamar o Inno Setup.
+; A compilação falha se o processador oficial não estiver disponível.
+Source: "plugins\MGA Processador.dll"; DestDir: "{app}\plugins"; Flags: ignoreversion
 Source: "about_icon.bmp"; Flags: dontcopy
 
 [Icons]
@@ -63,7 +65,7 @@ Type: files; Name: "{autoprograms}\Radio Encoder\Radio Encoder.lnk"
 [Registry]
 ; remove a inicialização automática do nome antigo (evita abrir duas cópias)
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueName: "RadioEncoder"; Flags: deletevalue
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MGAEncoder"; ValueData: """{app}\MGAEncoder.exe"" --minimized"; Flags: uninsdeletevalue; Tasks: autostart
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "MGAEncoder"; ValueData: """{app}\MGAEncoder.exe"" --minimized"; Flags: uninsdeletevalue
 
 [Run]
 Filename: "{app}\MGAEncoder.exe"; Description: "Abrir o MGA Encoder agora"; Flags: nowait postinstall skipifsilent

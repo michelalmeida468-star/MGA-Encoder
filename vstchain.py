@@ -53,6 +53,7 @@ class VstChain:
         self._restart_times = []
         self._last_restart_try = 0.0
         self._restart_pending = False
+        self.on_state_changed = None
 
     # ---------------------------------------------------------------- processo auxiliar
     @property
@@ -166,6 +167,14 @@ class VstChain:
             for slot in pending:
                 slot[0].set()
 
+    def _notify_state_changed(self):
+        callback = self.on_state_changed
+        if callback:
+            try:
+                callback()
+            except Exception as exc:
+                self.log(f"Não foi possível agendar o salvamento do estado VST: {exc}")
+
     def _on_event(self, ev):
         it = next((i for i in self.items if i.get("hid") == ev.get("id")), None)
         kind = ev.get("ev")
@@ -173,10 +182,13 @@ class VstChain:
             return
         if kind == "editor_opened":
             it["editor_open"] = True
+        elif kind == "state_changed":
+            self._notify_state_changed()
         elif kind == "editor_closed":
             it["editor_open"] = False
             if ev.get("state"):
                 it["state"] = ev["state"]
+            self._notify_state_changed()
         elif kind == "fault":
             it["error"] = ev.get("error", "falha no plugin")
             self.log(f"Plugin “{it['name']}” falhou e foi desativado: {it['error']}")
@@ -216,6 +228,19 @@ class VstChain:
     # ---------------------------------------------------------------- gerenciamento da lista
     def add(self, path, enabled=True, state_b64=None):
         low = path.lower().rstrip("/\\")
+        # O MGA Processador é único por cadeia. Além do nome do arquivo, também
+        # compara o nome informado pelo host, pois cópias renomeadas podem ser
+        # identificadas pelo mesmo plugin interno.
+        is_mga_file = os.path.basename(low) == "mga processador.dll"
+        with self._lock:
+            duplicate = next((it for it in self.items
+                              if (os.path.basename(str(it.get("path", "")).lower().rstrip("/\\\\"))
+                                  == "mga processador.dll")
+                              or str(it.get("name", "")).strip().casefold() == "mga processador"), None)
+        if is_mga_file and duplicate is not None:
+            duplicate["enabled"] = bool(enabled)
+            self._sync()
+            return
         if not (low.endswith((".vst3", ".dll")) or low.startswith("builtin:")
                 or (sys.platform != "win32" and low.endswith(".so"))):
             raise ValueError("Escolha um plugin VST3 (.vst3) ou VST2 (.dll).")
@@ -229,17 +254,40 @@ class VstChain:
             if not any(it.get("hid") for it in self.items):
                 self._stop_host()
             raise RuntimeError(r.get("error", "falha ao carregar o plugin"))
+        loaded_name = str(r.get("name", "")).strip()
+        if loaded_name.casefold() == "mga processador":
+            with self._lock:
+                duplicate = next((it for it in self.items
+                                  if str(it.get("name", "")).strip().casefold() == "mga processador"
+                                  or os.path.basename(str(it.get("path", "")).lower().rstrip("/\\\\")) == "mga processador.dll"), None)
+            if duplicate is not None:
+                # O host já carregou o candidato; descarrega-o imediatamente e
+                # conserva a instância original com seu estado/preset.
+                try:
+                    self._request({"cmd": "remove", "id": r["id"]}, timeout=10)
+                finally:
+                    duplicate["enabled"] = bool(enabled)
+                    self._sync()
+                return
         with self._lock:
-            self.items.append(dict(path=path, name=r["name"], kind=r["kind"], has_editor=r["has_editor"],
+            self.items.append(dict(path=path, name=loaded_name, kind=r["kind"], has_editor=r["has_editor"],
                                    enabled=enabled, hid=r["id"], state=r.get("state") or state_b64, error=None,
                                    editor_open=False))
         self.faulted = False
         self._sync()
+        self._notify_state_changed()
 
     def add_failed(self, entry, error):
         path = entry.get("path", "?")
+        name = os.path.splitext(os.path.basename(path.rstrip("/\\")))[0]
         with self._lock:
-            self.items.append(dict(path=path, name=os.path.splitext(os.path.basename(path.rstrip("/\\")))[0],
+            if (os.path.basename(path.rstrip("/\\")).lower() == "mga processador.dll" or
+                    name.strip().casefold() == "mga processador") and any(
+                    os.path.basename(str(it.get("path", "")).lower().rstrip("/\\\\")) == "mga processador.dll"
+                    or str(it.get("name", "")).strip().casefold() == "mga processador"
+                    for it in self.items):
+                return
+            self.items.append(dict(path=path, name=name,
                                    kind="", has_editor=False, enabled=entry.get("enabled", True), hid=None,
                                    state=entry.get("state"), error=error, editor_open=False))
 
@@ -267,6 +315,7 @@ class VstChain:
             has_loaded = any(x.get("hid") for x in self.items)
         if not has_loaded:
             self._stop_host()                      # sem plugins: libera o processo (programa fica mais leve)
+        self._notify_state_changed()
         return True
 
     def move(self, i, delta):
@@ -275,6 +324,7 @@ class VstChain:
             if 0 <= i < len(self.items) and 0 <= j < len(self.items):
                 self.items[i], self.items[j] = self.items[j], self.items[i]
                 self._sync()
+                self._notify_state_changed()
                 return j
         return i
 
@@ -283,6 +333,7 @@ class VstChain:
             if 0 <= i < len(self.items):
                 self.items[i]["enabled"] = enabled
         self._sync()
+        self._notify_state_changed()
 
     def set_master(self, on):
         self.master = on

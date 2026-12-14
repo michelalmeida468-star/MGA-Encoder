@@ -87,15 +87,15 @@ class StationProcessingStatusTests(unittest.TestCase):
                 destination.set_processing_bypass(False)
                 self.assertTrue(destination.processing_active())
 
-    def test_station_dsp_does_not_inherit_global_processor_bypass(self):
+    def test_station_internal_dsp_is_forced_off(self):
         destination = Destination.__new__(Destination)
         destination.station_processor = _Processor()
         destination.eng = type("EngineStub", (), {"proc": type("GlobalProcessor", (), {"bypass": True})()})()
         destination.cfg = {"station_dsp_enabled": True, "station_dsp_preset": "MGA | Presença", "output_gain_db": 0.0}
         destination.log = lambda message: None
         destination._configure_station_dsp(destination.cfg)
-        self.assertEqual(destination.station_processor.presets, ["MGA | Presença"])
-        self.assertEqual(destination.station_processor.bypass_values, [False])
+        self.assertEqual(destination.station_processor.presets, ["Neutro (sem processamento)"])
+        self.assertEqual(destination.station_processor.bypass_values, [True])
 
     def test_processing_status_never_waits_for_audio_lock(self):
         class BusyLock:
@@ -118,8 +118,8 @@ class StationProcessingStatusTests(unittest.TestCase):
         self.assertFalse(destination.processing_active())
         self.assertFalse(destination._last_processing_active)
 
-    def test_internal_dsp_and_vst_are_combined(self):
-        self.assertTrue(self._destination(processor_active=True).processing_active())
+    def test_processing_status_tracks_vst_only_not_internal_dsp(self):
+        self.assertFalse(self._destination(processor_active=True).processing_active())
         self.assertTrue(self._destination(processor_active=True, vst=_chain("VST3")).processing_active())
         self.assertFalse(self._destination().processing_active())
 

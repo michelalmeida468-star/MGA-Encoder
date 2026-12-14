@@ -9,6 +9,7 @@ import json
 import os
 import struct
 import sys
+import time
 from ctypes import CFUNCTYPE, POINTER, Structure, c_char, c_float, c_int16, c_int32, c_ssize_t, c_void_p
 
 import numpy as np
@@ -23,7 +24,8 @@ effStartProcess, effStopProcess = 71, 72
 FLAG_HAS_EDITOR, FLAG_CAN_REPLACING, FLAG_PROGRAM_CHUNKS, FLAG_IS_SYNTH = 1, 1 << 4, 1 << 5, 1 << 8
 K_EFFECT_MAGIC = 0x56737450          # 'VstP'
 
-audioMasterVersion, audioMasterCurrentId, audioMasterIdle, audioMasterGetTime = 1, 2, 3, 7
+audioMasterAutomate, audioMasterVersion, audioMasterCurrentId, audioMasterIdle, audioMasterGetTime = 0, 1, 2, 3, 7
+audioMasterUpdateDisplay = 42
 audioMasterNeedIdle, audioMasterSizeWindow, audioMasterGetSampleRate, audioMasterGetBlockSize = 14, 15, 16, 17
 audioMasterGetVendorString, audioMasterGetProductString, audioMasterGetVendorVersion = 32, 33, 34
 audioMasterCanDo, audioMasterGetLanguage = 37, 38
@@ -146,8 +148,10 @@ looks_like_vst2 = is_vst2_candidate                 # nome antigo, mantido por c
 
 
 class Vst2Plugin:
-    def __init__(self, path, sr=48000, block=4096, on_resize=None):
+    def __init__(self, path, sr=48000, block=4096, on_resize=None, on_state_changed=None):
         self.path, self.sr, self.block, self.on_resize = path, float(sr), int(block), on_resize
+        self.on_state_changed = on_state_changed
+        self._last_state_notify = 0.0
         self.editor_open = False
         if sys.platform == "win32":
             mach = pe_machine(path)
@@ -222,6 +226,14 @@ class Vst2Plugin:
     def _master(self, eff, op, index, value, ptr, opt):
         """Chamadas que o plugin faz ao programa (host)."""
         try:
+            if op == audioMasterAutomate or op == audioMasterUpdateDisplay:
+                # O plugin sinaliza alterações de parâmetros/preset ao host. O host
+                # agenda a captura do estado fora desta callback nativa.
+                now = time.monotonic()
+                if self.on_state_changed and now - self._last_state_notify >= 0.10:
+                    self._last_state_notify = now
+                    self.on_state_changed()
+                return 0
             if op == audioMasterVersion:
                 return 2400
             if op in (audioMasterCurrentId, audioMasterIdle, audioMasterNeedIdle):
@@ -281,7 +293,14 @@ class Vst2Plugin:
 
     # ------------------------------------------------------------------ estado
     def get_state(self) -> str:
+        # Salva também o programa/preset selecionado. Alguns VST2 (incluindo o
+        # MGA Processador) expõem os parâmetros individualmente, sem chunks.
         d = {"v": 1}
+        if self.eff.numPrograms > 0:
+            try:
+                d["program"] = int(self._disp(effGetProgram))
+            except Exception:
+                pass
         if self.flags & FLAG_PROGRAM_CHUNKS:
             p = c_void_p()
             size = self._disp(effGetChunk, index=0, ptr=ctypes.addressof(p))
@@ -294,6 +313,9 @@ class Vst2Plugin:
     def set_state(self, b64):
         try:
             d = json.loads(base64.b64decode(b64))
+            program = d.get("program")
+            if isinstance(program, int) and self.eff.numPrograms > 0 and 0 <= program < self.eff.numPrograms:
+                self._disp(effSetProgram, value=program)
             if "chunk" in d:
                 data = base64.b64decode(d["chunk"])
                 buf = ctypes.create_string_buffer(data, len(data))

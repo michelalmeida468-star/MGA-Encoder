@@ -1,7 +1,8 @@
 """Componentes visuais: fader de mesa de som e proteção contra a roda do mouse mudar valores sem querer."""
+import math
 import time
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal
+from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal, QTimer
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap, QWheelEvent
 from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QSizePolicy, QWidget
 
@@ -68,6 +69,12 @@ class Fader(QWidget):
         self._level = -90.0
         self._clip_until = 0.0
         self._clip_drawn = False
+        self._snap_flash_active = False
+        self._last_snap_value = None
+        self._snap_flash_timer = QTimer(self)
+        self._snap_flash_timer.setSingleShot(True)
+        self._snap_flash_timer.setInterval(380)
+        self._snap_flash_timer.timeout.connect(self._end_snap_flash)
         self.setMinimumHeight(84 if compact else 118)
         self.setMinimumWidth(360)
         self.setFocusPolicy(Qt.StrongFocus)
@@ -92,13 +99,24 @@ class Fader(QWidget):
 
     def setValue(self, db, emit=False):
         db = round(max(FADER_MIN_DB, min(FADER_MAX_DB, float(db))) * 10) / 10
-        if abs(db) < 0.4:
-            db = 0.0                                    # "ímã" no 0 dB (ganho unitário)
+        nearest_integer = round(db)
+        if emit and abs(db - nearest_integer) <= 0.18:
+            db = float(nearest_integer)
+            if self._last_snap_value != nearest_integer:
+                self._snap_flash_active = True
+                self._last_snap_value = nearest_integer
+                self._snap_flash_timer.start()
+        else:
+            self._last_snap_value = None
         if db != self._db:
             self._db = db
             self.update()
             if emit:
                 self.valueChanged.emit(db)
+
+    def _end_snap_flash(self):
+        self._snap_flash_active = False
+        self.update()
 
     def set_level(self, db):
         """Pico digital bruto da entrada (dBFS), antes do fader; alerta ao atingir escala cheia."""
@@ -239,7 +257,8 @@ class Fader(QWidget):
         g.setColorAt(0.0, QColor("#8f93a3"))
         g.setColorAt(0.45, QColor("#eef0f6"))
         g.setColorAt(1.0, QColor("#9a9eae"))
-        p.setPen(QPen(hl if self.hasFocus() else QColor("#4a4f5e"), 1.6))
+        outline = QColor("#ffffff") if self._snap_flash_active else (hl if self.hasFocus() else QColor("#4a4f5e"))
+        p.setPen(QPen(outline, 2.8 if self._snap_flash_active else 1.6))
         p.setBrush(g)
         p.drawRoundedRect(kr, 5, 5)
         p.setPen(QPen(QColor("#3b3f4c"), 1))
@@ -266,7 +285,7 @@ class Fader(QWidget):
         f.setPointSizeF(self.font().pointSizeF() + 4)
         f.setBold(True)
         p.setFont(f)
-        p.setPen(hl if self._db == 0 else txt)
+        p.setPen(QColor("#ffffff") if self._snap_flash_active else (hl if self._db == 0 else txt))
         val = "−∞" if self._db <= FADER_MIN_DB else f"{self._db:+.1f}".replace("-", "−")
         p.drawText(box, Qt.AlignCenter, f"{val} dB")
         clip_on = time.time() < self._clip_until
@@ -295,19 +314,56 @@ class LevelMeter(QWidget):
         self.bg = QColor(38, 42, 52)
         self.setToolTip("Medidor de pico digital por canal. A escala é dBFS: 0 dBFS é o teto digital; não é medidor VU analógico nem loudness LUFS.")
         self._key = None
+        self._target_levels = [-90.0, -90.0, -90.0, -90.0]
+        self._smooth_clock = time.monotonic()
+        self._smooth_timer = QTimer(self)
+        self._smooth_timer.setInterval(20)
+        self._smooth_timer.timeout.connect(self._advance_levels)
 
     def set_levels(self, out_l, out_r, in_l=None, in_r=None):
-        in_l = out_l if in_l is None else in_l
-        in_r = out_r if in_r is None else in_r
-        n = [max(in_l, self.il - 2.0), max(in_r, self.ir - 2.0), max(out_l, self.l - 2.0), max(out_r, self.r - 2.0)]
-        old = [self.il, self.ir, self.l, self.r]
-        now = time.time()
-        for i, v in enumerate((in_l, in_r, out_l, out_r)):          # marcador de pico: sobe na hora, desce depois de 1,5 s
-            hv, ht = self.hold[i]
-            if v >= hv or now - ht > 1.5:
-                self.hold[i] = (v, now) if v >= hv else (max(v, hv - 6.0), now - 1.4)
-        if any(abs(a - b) > 0.4 for a, b in zip(n, old)):
-            self.il, self.ir, self.l, self.r = n
+        values = (in_l if in_l is not None else out_l,
+                  in_r if in_r is not None else out_r, out_l, out_r)
+        self._target_levels = [max(-90.0, min(6.0, float(v))) for v in values]
+        now = time.monotonic()
+        wall = time.time()
+        hold_changed = False
+        for i, value in enumerate(self._target_levels):
+            hold_value, hold_time = self.hold[i]
+            if value >= hold_value or wall - hold_time > 1.5:
+                next_hold = ((value, wall) if value >= hold_value
+                             else (max(value, hold_value - 6.0), wall - 1.4))
+                if next_hold[0] != hold_value:
+                    hold_changed = True
+                self.hold[i] = next_hold
+        if hold_changed:
+            self.update()
+        attrs = ("il", "ir", "l", "r")
+        needs_motion = any(abs(getattr(self, attr) - target) >= 0.03
+                           for attr, target in zip(attrs, self._target_levels))
+        if needs_motion and not self._smooth_timer.isActive():
+            self._smooth_clock = now
+            self._smooth_timer.start()
+
+    def _advance_levels(self):
+        now = time.monotonic()
+        dt = max(0.001, min(0.060, now - self._smooth_clock))
+        self._smooth_clock = now
+        attrs = ("il", "ir", "l", "r")
+        moving = False
+        for attr, target in zip(attrs, self._target_levels):
+            current = getattr(self, attr)
+            # Ataque curto e release moderado: suaviza sem esconder transientes.
+            tau = 0.012 if target > current else 0.065
+            value = current + (target - current) * (1.0 - math.exp(-dt / tau))
+            if abs(value - current) > 0.005:
+                setattr(self, attr, value)
+                moving = True
+        if moving:
+            self.update()
+        if not moving or all(abs(getattr(self, a) - t) < 0.03 for a, t in zip(attrs, self._target_levels)):
+            for attr, target in zip(attrs, self._target_levels):
+                setattr(self, attr, target)
+            self._smooth_timer.stop()
             self.update()
 
     def _paint_station_meter(self):
@@ -490,18 +546,61 @@ class StationLedMeter(QWidget):
         super().__init__(parent)
         self.compact = bool(compact)
         self.left = self.right = -90.0
+        self.target_left = self.target_right = -90.0
         self.clip_left = self.clip_right = False
+        self._clip_until = [0.0, 0.0]
+        self._last_smooth = time.monotonic()
+        self._smooth_timer = QTimer(self)
+        self._smooth_timer.setInterval(20)  # animação visual a 50 Hz, independente da leitura do áudio
+        self._smooth_timer.timeout.connect(self._smooth_levels)
         self.setMinimumSize(128 if self.compact else 300, 38 if self.compact else 66)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
-        self.setToolTip("VU estéreo horizontal compacto · escala dBFS · verde: normal; amarelo: elevado; vermelho: próximo do clipping.")
+        self.setToolTip("Medidor estéreo de pico dBFS com resposta visual suavizada · verde: normal; amarelo: elevado; vermelho: próximo do clipping.")
 
     def set_levels(self, left, right):
-        left, right = float(left), float(right)
-        clip_left, clip_right = left >= 0.0, right >= 0.0
-        if (abs(left-self.left) >= 0.25 or abs(right-self.right) >= 0.25 or
-                clip_left != self.clip_left or clip_right != self.clip_right):
-            self.left, self.right = left, right
-            self.clip_left, self.clip_right = clip_left, clip_right
+        self.target_left = max(-90.0, min(6.0, float(left)))
+        self.target_right = max(-90.0, min(6.0, float(right)))
+        now = time.monotonic()
+        if self.target_left >= 0.0:
+            self._clip_until[0] = now + 0.8
+        if self.target_right >= 0.0:
+            self._clip_until[1] = now + 0.8
+        old_clip = (self.clip_left, self.clip_right)
+        self.clip_left = now < self._clip_until[0]
+        self.clip_right = now < self._clip_until[1]
+        clip_changed = old_clip != (self.clip_left, self.clip_right)
+        needs_motion = (abs(self.left - self.target_left) >= 0.03 or
+                        abs(self.right - self.target_right) >= 0.03)
+        if (needs_motion or self.clip_left or self.clip_right) and not self._smooth_timer.isActive():
+            self._last_smooth = now
+            self._smooth_timer.start()
+        elif clip_changed:
+            self.update()
+
+    def _smooth_levels(self):
+        now = time.monotonic()
+        dt = max(0.001, min(0.060, now - self._last_smooth))
+        self._last_smooth = now
+        changed = False
+        for attr, target in (("left", self.target_left), ("right", self.target_right)):
+            current = getattr(self, attr)
+            # Ataque rápido para acompanhar transientes; queda um pouco mais lenta
+            # para que a barra não fique tremendo nem pareça atrasada.
+            tau = 0.012 if target > current else 0.065
+            alpha = 1.0 - math.exp(-dt / tau)
+            value = current + (target - current) * alpha
+            if abs(value - current) >= 0.005:
+                setattr(self, attr, value)
+                changed = True
+        self.clip_left = now < self._clip_until[0]
+        self.clip_right = now < self._clip_until[1]
+        if changed or self.clip_left or self.clip_right:
+            self.update()
+        settled = (abs(self.left - self.target_left) < 0.06 and
+                   abs(self.right - self.target_right) < 0.06)
+        if settled and not self.clip_left and not self.clip_right:
+            self.left, self.right = self.target_left, self.target_right
+            self._smooth_timer.stop()
             self.update()
 
     @staticmethod

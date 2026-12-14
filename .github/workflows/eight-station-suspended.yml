@@ -1,0 +1,59 @@
+name: Medir oito estações com DSP global suspenso
+
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - "engine.py"
+      - "servers.py"
+      - "dsp.py"
+      - "tests/benchmark_eight_stations.py"
+      - ".github/workflows/eight-station-suspended.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  eight-station-stress:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - name: Instalar dependências do MGA e monitoramento
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt psutil
+      - name: Baixar e validar FFmpeg Essentials 9.1
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $url = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip"
+          $expected = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd"
+          Invoke-WebRequest -Uri $url -OutFile ffmpeg.zip -TimeoutSec 600
+          $actual = (Get-FileHash ffmpeg.zip -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $expected) { throw "SHA-256 do FFmpeg não confere: $actual" }
+          Expand-Archive ffmpeg.zip -DestinationPath ffmpeg_tmp -Force
+          $ffmpeg = Get-ChildItem ffmpeg_tmp -Recurse -Filter ffmpeg.exe | Select-Object -First 1
+          if (-not $ffmpeg) { throw "ffmpeg.exe não encontrado" }
+          Copy-Item $ffmpeg.FullName .\ffmpeg.exe -Force
+          & .\ffmpeg.exe -version
+          if ($LASTEXITCODE -ne 0) { throw "FFmpeg não iniciou" }
+      - name: Executar oito transmissões simultâneas por 60 segundos
+        env:
+          QT_QPA_PLATFORM: offscreen
+          PYTHONPATH: .
+        run: python tests/benchmark_eight_stations.py --ffmpeg .\ffmpeg.exe --duration 60 --output mga_eight_station_suspended_report.json
+      - name: Publicar relatório de CPU, RAM e estabilidade
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: MGA-Eight-Stations-Global-Suspended
+          path: mga_eight_station_suspended_report.json
+          if-no-files-found: warn
+          retention-days: 30
