@@ -367,18 +367,7 @@ class DestDialog(QDialog):
     def _station_processing_tab(self):
         w = QWidget()
         f = QFormLayout(w)
-        self.chk_station_dsp = QCheckBox("Ativar processamento exclusivo desta estação")
-        self.cb_station_dsp_preset = QComboBox()
-        for name in dsp.PRESETS:
-            self.cb_station_dsp_preset.addItem(name, name)
-        self.lb_station_dsp_description = QLabel("")
-        self.lb_station_dsp_description.setWordWrap(True)
-        self.lb_station_dsp_description.setObjectName("hint")
-        self.chk_station_dsp.toggled.connect(self._update_station_processing_controls)
-        self.cb_station_dsp_preset.currentIndexChanged.connect(self._station_dsp_preset_changed)
-        f.addRow(self.chk_station_dsp)
-        f.addRow("Perfil próprio da estação:", self.cb_station_dsp_preset)
-        f.addRow(self.lb_station_dsp_description)
+        # Processamento da estação feito exclusivamente pelos plugins VST.
         self.station_vst_list = QListWidget()
         self.station_vst_list.setMinimumHeight(130)
         self.station_vst_list.itemChanged.connect(self._station_vst_toggled)
@@ -406,9 +395,6 @@ class DestDialog(QDialog):
         vst_note = QLabel("Dê duplo clique em um plugin para abrir sua janela de configuração. Ela permanece aberta mesmo quando você fecha as configurações da estação; feche-a pela própria janela do plugin. Use o bypass para desviar o áudio sem remover o plugin.")
         vst_note.setWordWrap(True); vst_note.setObjectName("hint")
         f.addRow(vst_note)
-        note = QLabel("Cada estação processa somente o áudio de sua própria fonte, com estado de dinâmica, preset e limitador independentes. Alterar o perfil de uma estação não modifica as demais.")
-        note.setWordWrap(True); note.setObjectName("hint")
-        f.addRow(note)
         return w
 
     def _station_vst_refresh(self, select=None):
@@ -620,16 +606,6 @@ class DestDialog(QDialog):
 
     def _restore_station_vst_chain(self):
         self._queue_station_vst_cleanup()
-
-    def _update_station_processing_controls(self, *_):
-        enabled = self.chk_station_dsp.isChecked()
-        self.cb_station_dsp_preset.setEnabled(enabled)
-
-    def _station_dsp_preset_changed(self, *_):
-        if not hasattr(self, "cb_station_dsp_preset"):
-            return
-        description = dsp.PRESETS.get(self.cb_station_dsp_preset.currentData(), ("", {}))[0]
-        self.lb_station_dsp_description.setText(description)
 
     def _station_source_tab(self):
         w = QWidget()
@@ -945,11 +921,6 @@ class DestDialog(QDialog):
         self.e_station_mail_from.setText(c.get("station_mail_from", "")); self.e_station_mail_to.setText(c.get("station_mail_to", ""))
         self.chk_station_tg.setChecked(bool(c.get("station_alert_tg", False)))
         self.e_station_tg_token.setText(c.get("station_tg_token", "")); self.e_station_tg_chat.setText(c.get("station_tg_chat", ""))
-        self.chk_station_dsp.setChecked(bool(c.get("station_dsp_enabled", True)))
-        dsp_index = self.cb_station_dsp_preset.findData(c.get("station_dsp_preset", "MGA | Equilíbrio"))
-        self.cb_station_dsp_preset.setCurrentIndex(max(0, dsp_index))
-        self._update_station_processing_controls()
-        self._station_dsp_preset_changed()
         if not self._station_vst_chain_shared:
             # Não carrega DLLs VST dentro do construtor da janela: alguns plugins
             # demoram para inicializar e deixavam o diálogo branco/bloqueado.
@@ -973,8 +944,6 @@ class DestDialog(QDialog):
                  bitrate=self.cb_bitrate.currentData(), samplerate=self.cb_sr.currentData(),
                  channels=self.cb_ch.currentData(),
                  output_gain_db=float(self.cfg.get("output_gain_db", 0.0) or 0.0),
-                 station_dsp_enabled=self.chk_station_dsp.isChecked(),
-                 station_dsp_preset=self.cb_station_dsp_preset.currentData(),
                  station_vst_plugins=self.station_vst_chain.to_config(refresh=False),
                  audio_source_mode=self.cb_audio_source.currentData(),
                  audio_input_device=self.cb_audio_input.currentData() or "",
