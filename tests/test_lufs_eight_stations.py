@@ -51,19 +51,36 @@ def run():
     block = np.column_stack((mono, mono)).astype(np.float32, copy=False)
     original = block.copy()
 
+    # Aquece SciPy, buffers e os oito workers antes da medição. Assim,
+    # o pico contabilizado representa o processamento contínuo, não a carga
+    # inicial do importador e a criação das threads do benchmark.
+    for meter in meters:
+        meter.process(block)
+    for meter in meters:
+        meter.reset()
+
+    def station_worker(meter):
+        for _ in range(blocks):
+            meter.process(block)
+
+    pool = concurrent.futures.ThreadPoolExecutor(max_workers=station_count)
+    warmup = [pool.submit(lambda: None) for _ in range(station_count)]
+    for future in warmup:
+        future.result()
+
     tracemalloc.start()
     before_current, before_peak = tracemalloc.get_traced_memory()
     rss_before, rss_peak_before = process_rss_mb()
     cpu_start = time.process_time()
     wall_start = time.perf_counter()
 
-    def station_worker(meter):
-        for _ in range(blocks):
-            meter.process(block)
-
     # Oito workers independentes executam ao mesmo tempo, como no motor real.
-    with concurrent.futures.ThreadPoolExecutor(max_workers=station_count) as pool:
-        list(pool.map(station_worker, meters))
+    try:
+        futures = [pool.submit(station_worker, meter) for meter in meters]
+        for future in futures:
+            future.result()
+    finally:
+        pool.shutdown(wait=True)
 
     wall_elapsed = time.perf_counter() - wall_start
     cpu_elapsed = time.process_time() - cpu_start
