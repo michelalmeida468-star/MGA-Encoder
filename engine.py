@@ -387,6 +387,7 @@ class Destination:
         # Medição própria desta transmissão: entrada pré-DSP e saída pós-DSP/ganho/limitador.
         self.input_level_dbfs = [-90.0, -90.0]
         self.level_dbfs = [-90.0, -90.0]
+        self.level_meter_db = [-90.0, -90.0]  # pico pré-limiter: escala visual −21…+12 dB
         self.level_rms_dbfs = [-90.0, -90.0]
         # Saúde de áudio individual: contadores acumulados e silêncio sustentado.
         self.output_clip_samples = 0
@@ -524,6 +525,11 @@ class Destination:
         self.last_gain_reduction_db = float(self.station_processor.last_gain_reduction_db)
         pre_limiter = self.station_processor.apply_output_gain(processed)
         if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
+            meter_peak = np.max(np.abs(pre_limiter), axis=0)
+            self.level_meter_db = [
+                to_db(float(meter_peak[0])),
+                to_db(float(meter_peak[1] if len(meter_peak) > 1 else meter_peak[0]))
+            ]
             self.output_clip_samples += int(np.count_nonzero(np.abs(pre_limiter) > 1.0))
         out = self.station_processor.apply_limiter(pre_limiter)
         if getattr(out, "ndim", 0) == 2 and out.shape[0]:
@@ -834,6 +840,7 @@ class Destination:
                     elif not self.running and (last_audio is None or time.monotonic() - last_audio >= 0.25):
                         self.input_level_dbfs = [-90.0, -90.0]
                         self.level_dbfs = [-90.0, -90.0]
+                        self.level_meter_db = [-90.0, -90.0]
                     continue
                 if station_stop.is_set():
                     break
