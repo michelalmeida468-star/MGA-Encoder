@@ -665,7 +665,10 @@ class StationLedMeter(QWidget):
             return
         label_w = 31.0 if self.compact else 42.0
         x0 = label_w + (2.0 if self.compact else 4.0)
-        x1 = max(x0 + 45.0, float(w) - (5.0 if self.compact else 8.0))
+        # Margem de segurança para centralizar a última legenda (+12) sem corte.
+        # O limite também mantém o último LED afastado da borda do cartão.
+        right_inset = 17.0 if self.compact else 19.0
+        x1 = max(x0 + 45.0, float(w) - right_inset)
         ruler_y, row1_y, row2_y, row_h = ((0.0, 15.0, 26.0, 6.0) if self.compact
                                            else (2.0, 25.0, 45.0, 11.0))
         base = QPixmap(max(1, int(w * dpr)), max(1, int(h * dpr)))
@@ -703,13 +706,25 @@ class StationLedMeter(QWidget):
         lit = QPixmap(max(1, int((x1 - x0) * dpr)), max(1, int(row_h * dpr)))
         lit.setDevicePixelRatio(dpr); lit.fill(Qt.transparent)
         lp = QPainter(lit); lp.setRenderHint(QPainter.Antialiasing)
-        gap = 1.0 if self.compact else 2.0
+        gap = 1.5 if self.compact else 3.0
         seg_w = max(1.0, ((x1 - x0) - (self.SEGMENTS - 1) * gap) / self.SEGMENTS)
         for i in range(self.SEGMENTS):
             sx = i * (seg_w + gap)
             center_db = self.MIN_DB + ((i + 0.5) / self.SEGMENTS) * (self.MAX_DB - self.MIN_DB)
-            lp.setPen(Qt.NoPen); lp.setBrush(self._zone_color(center_db))
-            lp.drawRoundedRect(QRectF(sx, 0, seg_w, row_h), 1.5, 1.5)
+            base_color = self._zone_color(center_db)
+            top_color = base_color.lighter(118)
+            bottom_color = base_color.darker(112)
+            led_gradient = QLinearGradient(0.0, 0.0, 0.0, row_h)
+            led_gradient.setColorAt(0.0, top_color)
+            led_gradient.setColorAt(0.48, base_color)
+            led_gradient.setColorAt(1.0, bottom_color)
+            edge = QColor(base_color.darker(145))
+            edge.setAlpha(150)
+            lp.setPen(QPen(edge, 0.6))
+            lp.setBrush(led_gradient)
+            lp.drawRoundedRect(QRectF(sx, 0.3, seg_w, max(1.0, row_h - 0.6)),
+                               2.0 if not self.compact else 1.4,
+                               2.0 if not self.compact else 1.4)
         lp.end()
         self._vu_base, self._vu_lit = base, lit
         self._vu_geometry = (x0, x1, row1_y, row2_y, row_h)
@@ -730,7 +745,7 @@ class StationLedMeter(QWidget):
         p = QPainter(self)
         p.drawPixmap(0, 0, self._vu_base)
         x0, x1, row1_y, row2_y, row_h = self._vu_geometry
-        gap = 1.0 if self.compact else 2.0
+        gap = 1.5 if self.compact else 3.0
         seg_w = max(1.0, ((x1 - x0) - (self.SEGMENTS - 1) * gap) / self.SEGMENTS)
         for value, yy in ((self.left, row1_y), (self.right, row2_y)):
             lit_count = int(round(self.db_to_fraction(value) * self.SEGMENTS))
