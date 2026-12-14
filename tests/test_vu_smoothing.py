@@ -13,6 +13,10 @@ from widgets import LevelMeter, StationLedMeter, VerticalLevelMeter
 def main():
     app = QApplication.instance() or QApplication([])
     station = StationLedMeter()
+    assert station._zone_color(-3.0).name() == "#00e676"
+    assert station._zone_color(0.0).name() == "#ffb52e"
+    assert station._zone_color(6.0).name() == "#ffb52e"
+    assert station._zone_color(9.0).name() == "#ff3038"
     station.set_levels(-12.0, -18.0)
     assert station.left == -90.0 and station.right == -90.0, "O VU não pode saltar diretamente para a amostra."
     previous = station.left
