@@ -720,7 +720,7 @@ class StationLedMeter(QWidget):
         gap = 1.0 if self.compact else 2.0
         seg_w = max(1.0, ((x1 - x0) - 47 * gap) / 48)
         for value, yy in ((self.left, row1_y), (self.right, row2_y)):
-            lit_count = int(round((max(0.0, min(33.0, value + 21.0)) / 33.0) * 48))
+            lit_count = 0 if value < -21.0 else min(48, 1 + int((min(12.0, value) + 21.0) / 33.0 * 47))
             if lit_count > 0:
                 clip_right = x0 + lit_count * seg_w + max(0, lit_count - 1) * gap
                 p.save()
