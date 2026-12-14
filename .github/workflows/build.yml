@@ -3,7 +3,7 @@ name: Gerar MGA Encoder
 on:
   workflow_dispatch:
   push:
-    branches: [main, master, fix/global-dsp-visibility-gate]
+    branches: [main, master, fix/global-dsp-visibility-gate, feat/accurate-lightweight-meters-fader-snap]
     tags: ["v*"]
 
 permissions:
