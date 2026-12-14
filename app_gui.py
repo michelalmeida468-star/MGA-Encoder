@@ -1114,6 +1114,11 @@ class MainWindow(QMainWindow):
         self.timer = QTimer(self)
         self.timer.timeout.connect(self._tick)
         self.timer.start(100)
+        # Animação dos VUs independente da coleta de telemetria (10 Hz).
+        # Só medidores visíveis são redesenhados; as partes fixas usam cache.
+        self.vu_animation_timer = QTimer(self)
+        self.vu_animation_timer.timeout.connect(self._animate_vus)
+        self.vu_animation_timer.start(33)
         # Checkpoint periódico: consulta estados VST fora da thread gráfica.
         self._recovery_checkpoint_busy = False
         self._recovery_checkpoint_timer = QTimer(self)
@@ -3718,6 +3723,19 @@ class MainWindow(QMainWindow):
 
         job.signals.finished.connect(finished)
         QThreadPool.globalInstance().start(job)
+
+    def _animate_vus(self):
+        """Interpolação visual a ~30 FPS, sem trabalho quando a janela está oculta."""
+        if not self.isVisible():
+            return
+        meter = getattr(self, "meter", None)
+        if meter is not None and meter.isVisible():
+            meter.advance()
+        for visual in getattr(self, "_station_visual_refs", {}).values():
+            for key in ("vu_meter", "mini_vu"):
+                widget = visual.get(key)
+                if widget is not None and widget.isVisible():
+                    widget.advance()
 
     def _tick(self):
         e = self.engine
