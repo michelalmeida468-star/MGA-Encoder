@@ -4,6 +4,7 @@ import base64
 import json
 import os
 import sys
+import psutil
 from pathlib import Path
 
 import numpy as np
@@ -13,6 +14,33 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from vstchain import VstChain
+
+
+def _memory_report(pids):
+    """Mede RSS e USS dos oito processos VST2 reais; USS evita somar páginas compartilhadas."""
+    rows = []
+    for pid in pids:
+        try:
+            proc = psutil.Process(pid)
+            info = proc.memory_info()
+            try:
+                full = proc.memory_full_info()
+                private = int(getattr(full, "uss", 0) or getattr(full, "private", 0) or info.rss)
+            except (psutil.Error, OSError, AttributeError):
+                private = int(info.rss)
+            rows.append({
+                "pid": int(pid),
+                "rss_mb": round(info.rss / 1048576, 2),
+                "private_mb": round(private / 1048576, 2),
+            })
+        except (psutil.Error, OSError):
+            continue
+    return {
+        "process_count": len(rows),
+        "rss_sum_mb": round(sum(x["rss_mb"] for x in rows), 2),
+        "private_sum_mb": round(sum(x["private_mb"] for x in rows), 2),
+        "processes": rows,
+    }
 
 
 def _open_eight(plugin, host):
@@ -28,6 +56,7 @@ def _open_eight(plugin, host):
             chains.append(chain)
 
         pids = [chain._proc.pid for chain in chains]
+        print("MEMORIA_VST2_OITO_HOSTS: " + json.dumps(_memory_report(pids), ensure_ascii=False), flush=True)
         if len(set(pids)) != 8:
             raise RuntimeError(f"Os oito hosts não são processos independentes: {pids}")
 
@@ -114,6 +143,7 @@ def main():
               "oito novos processos foram criados e restaurados a partir dos estados serializados.", flush=True)
         print("PIDs anteriores: " + ", ".join(map(str, first_pids)), flush=True)
         print("PIDs restaurados: " + ", ".join(map(str, restored_pids)), flush=True)
+        print("MEMORIA_VST2_OITO_HOSTS_RESTAURADOS: " + json.dumps(_memory_report(restored_pids), ensure_ascii=False), flush=True)
     finally:
         _close_all(restored)
 
