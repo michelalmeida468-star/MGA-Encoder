@@ -24,7 +24,7 @@ import dsp
 import rds
 import themes
 from version import AUTHOR, __version__
-from widgets import Fader, LevelMeter, StationLedMeter, WheelGuard
+from widgets import Fader, LevelMeter, SnapSlider, StationLedMeter, WheelGuard
 import vstchain
 from engine import list_input_devices, list_output_devices, loopback_available, recover_interrupted_recordings, diagnose_recording_history
 from settings import (data_dir, CUSTOM, PRESETS, PRESET_MAP, get_windows_startup, new_destination,
@@ -2880,7 +2880,7 @@ class MainWindow(QMainWindow):
             fader_value.setObjectName("stationDb"); fader_value.setAlignment(Qt.AlignRight | Qt.AlignVCenter)
             fader_header.addWidget(fader_title); fader_header.addStretch(1); fader_header.addWidget(fader_value)
             fader_layout.addLayout(fader_header)
-            station_fader = QSlider(Qt.Horizontal)
+            station_fader = SnapSlider(Qt.Horizontal)
             station_fader.setCursor(Qt.PointingHandCursor); station_fader.setRange(-240, 120)
             station_fader.setValue(int(float(cfg.get("output_gain_db", 0.0) or 0.0) * 10))
             station_fader.setSingleStep(1); station_fader.setPageStep(10)
