@@ -2611,32 +2611,12 @@ class MainWindow(QMainWindow):
         self._schedule_recovery_save()
 
     def _apply_dsp(self, user=False):
-        name = self.cb_dsp.currentText()
-        # Limpa overrides paramétricos legados: os perfis internos passam a controlar o timbre.
-        self.engine.proc._eq_override = None
-        self.engine.proc._deesser_override = None
-        self.engine.proc.set_preset(name)
+        """Mantém o processador interno neutro; o timbre fica a cargo dos plugins VST."""
+        if not hasattr(self, "engine"):
+            return
+        self.engine.proc.set_preset(dsp.NEUTRO)
         self.engine.proc.set_gain_db(self.sp_gain.value())
         self.engine.proc.set_output_gain_db(self.sp_output_gain.value())
-        self._apply_dsp_bypass()
-        self.lb_dsp.setText(dsp.PRESETS.get(name, ("", []))[0])
-        if user:
-            self.log.appendPlainText(f"Predefinição de áudio: {name}")
-            self._schedule_recovery_save()
-
-    def _apply_dsp_bypass(self, enabled=None):
-        if getattr(self, "_loading", False) or not hasattr(self, "engine"):
-            return
-        bypass = self.chk_dsp_bypass.isChecked() if enabled is None else bool(enabled)
-        self.engine.proc.set_bypass(bypass)
-        for destination in list(self.engine.dests.values()):
-            try:
-                destination.station_processor.set_bypass(bypass)
-            except Exception:
-                pass
-        if hasattr(self, "lb_dsp_activity"):
-            self.lb_dsp_activity.setText("Processamento desviado — limitador de segurança mantido" if bypass else "Processamento ligado · redução de ganho: 0,0 dB")
-        self._schedule_recovery_save()
 
     def _apply_auto(self, *_):
         enabled = self.chk_auto.isChecked()
