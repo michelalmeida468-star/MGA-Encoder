@@ -623,7 +623,7 @@ class Destination:
         self._stop = threading.Event()
         self._reconnect.clear()
         self._respawn_ev.clear()
-        self._out_q = queue.Queue(maxsize=300)
+        self._out_q = queue.Queue(maxsize=ENCODED_QUEUE_CHUNKS)
         self._proc = FFmpegProc(self.eng.ffmpeg_for(self.cfg), self.cfg, self._out_q, self.log)
         self.bytes_sent = 0
         self.listeners = self.server_peak = None
