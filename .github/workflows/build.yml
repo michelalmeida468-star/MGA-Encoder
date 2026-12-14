@@ -159,6 +159,11 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python tests/test_fader_snap.py
 
+      - name: Validar suavização e custo dos VUs
+        env:
+          QT_QPA_PLATFORM: offscreen
+        run: python tests/test_vu_smoothing.py
+
       - name: Validar inicialização da interface (headless)
         env:
           QT_QPA_PLATFORM: offscreen
