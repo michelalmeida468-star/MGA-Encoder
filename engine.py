@@ -1282,7 +1282,7 @@ class Engine:
         self.process_when_idle = True      # a interface liga/desliga: com a janela visível o áudio passa pela predefinição e pelos plugins mesmo sem transmitir
         self._cap = None
         self._gen = 0
-        self._aq = queue.Queue(maxsize=100)
+        self._aq = queue.Queue(maxsize=32)
         self._quit = False
         self._meta_quit = False
         self._meta_wake = threading.Event()
