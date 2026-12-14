@@ -1,6 +1,11 @@
 """Regressões do encaixe magnético, precisão fracionária e destaque dos faders."""
 import os
+import sys
+from pathlib import Path
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from PySide6.QtCore import QEvent
 from PySide6.QtWidgets import QApplication
