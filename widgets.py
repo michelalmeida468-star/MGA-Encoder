@@ -3,7 +3,7 @@ import time
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal, QTimer
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap, QWheelEvent
-from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QSizePolicy, QWidget
+from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QSizePolicy, QWidget, QSlider, QStyle, QStyleOptionSlider
 
 
 # ===== Escalas independentes: ganho dos faders (dB) e nível digital dos medidores (dBFS) =====
@@ -52,6 +52,92 @@ VU_GREEN, VU_YELLOW, VU_RED = QColor("#00e676"), QColor("#ffea00"), QColor("#ff1
 def zone_color(db):
     """Verde até -12 dB, amarelo de -12 a -1 dB e vermelho a partir de -1 dB (perto de estourar / estourando)."""
     return VU_GREEN if db < -12.0 else (VU_YELLOW if db < -1.0 else VU_RED)
+
+
+class SnapSlider(QSlider):
+    """Slider de saída das estações: encaixe em dB inteiros, frações e realce visual."""
+    def __init__(self, orientation=Qt.Horizontal, parent=None):
+        super().__init__(orientation, parent)
+        self._snap_flash_active = False
+        self._hovered = False
+        self._last_snap_value = None
+        self._snap_flash_timer = QTimer(self)
+        self._snap_flash_timer.setSingleShot(True)
+        self._snap_flash_timer.setInterval(380)
+        self._snap_flash_timer.timeout.connect(self._end_snap_flash)
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WA_Hover, True)
+
+    def _snap_from_interaction(self):
+        if not self.isSliderDown():
+            return
+        value = self.value()                 # unidade: décimos de dB
+        integer_value = int(round(value / 10.0)) * 10
+        if abs(value - integer_value) <= 2:  # zona magnética de ±0,2 dB
+            if value != integer_value:
+                self.setValue(integer_value)
+            if self._last_snap_value != integer_value:
+                self._snap_flash_active = True
+                self._last_snap_value = integer_value
+                self._snap_flash_timer.start()
+            self.update()
+        else:
+            self._last_snap_value = None
+            if self._snap_flash_active:
+                self._snap_flash_active = False
+                self._snap_flash_timer.stop()
+                self.update()
+
+    def mousePressEvent(self, event):
+        super().mousePressEvent(event)
+        self._snap_from_interaction()
+
+    def mouseMoveEvent(self, event):
+        super().mouseMoveEvent(event)
+        self._snap_from_interaction()
+
+    def mouseReleaseEvent(self, event):
+        self._snap_from_interaction()
+        super().mouseReleaseEvent(event)
+
+    def enterEvent(self, event):
+        self._hovered = True
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self._hovered = False
+        self.update()
+        super().leaveEvent(event)
+
+    def _end_snap_flash(self):
+        self._snap_flash_active = False
+        self.update()
+
+    def paintEvent(self, event):
+        super().paintEvent(event)
+        if not (self._snap_flash_active or self._hovered):
+            return
+        option = QStyleOptionSlider()
+        option.initFrom(self)
+        option.orientation = self.orientation()
+        option.minimum = self.minimum()
+        option.maximum = self.maximum()
+        option.sliderPosition = self.sliderPosition()
+        option.sliderValue = self.value()
+        option.singleStep = self.singleStep()
+        option.pageStep = self.pageStep()
+        option.subControls = QStyle.SC_All
+        handle = self.style().subControlRect(QStyle.CC_Slider, option, QStyle.SC_SliderHandle, self)
+        if handle.isNull():
+            return
+        painter = QPainter(self)
+        color = QColor("#ffffff") if self._snap_flash_active else self.palette().highlight().color()
+        painter.setRenderHint(QPainter.Antialiasing, True)
+        painter.setPen(QPen(color, 2.8 if self._snap_flash_active else 2.0))
+        painter.setBrush(Qt.NoBrush)
+        painter.drawRoundedRect(handle.adjusted(-3, -3, 3, 3), 6, 6)
+        painter.end()
 
 
 class Fader(QWidget):
