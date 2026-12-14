@@ -125,10 +125,13 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
     monitor_stop = threading.Event()
     cpu_samples = []
     rss_samples = []
+    private_samples = []
+    peak_private_processes = []
     monitor_errors = []
     root_proc = psutil.Process(os.getpid())
-    cpu_start = rss_start = 0
-    cpu_end = rss_end = 0
+    cpu_start = rss_start = private_start = 0
+    cpu_end = rss_end = private_end = 0
+    end_processes = []
     started = None
     deadline_misses = 0
     sent_blocks = 0
@@ -299,7 +302,12 @@ def run_benchmark(ffmpeg, duration, base_port, output_path):
                     "process_tree_start_mb": round(rss_start / 1048576, 2),
                     "process_tree_end_mb": round(rss_end / 1048576, 2),
                     "process_tree_peak_sample_mb": round(max(rss_samples + [rss_end / 1048576], default=0.0), 2),
-                    "measurement": "RSS somado do processo de teste e processos filhos visíveis via psutil",
+                    "process_tree_private_start_mb": round(private_start / 1048576, 2),
+                    "process_tree_private_end_mb": round(private_end / 1048576, 2),
+                    "process_tree_private_peak_sample_mb": round(max(private_samples + [private_end / 1048576], default=0.0), 2),
+                    "private_memory_processes_at_peak": peak_private_processes,
+                    "private_memory_processes_at_end": end_processes,
+                    "measurement": "USS (memória privada) somada por processo; RSS apresentado apenas para comparação. USS evita dupla contagem de páginas compartilhadas quando suportado pelo Windows/psutil.",
                 },
                 "stability": {
                     "total_station_queue_drops": sum(item["queue_drops"] for item in station_results),
