@@ -1,5 +1,6 @@
 PySide6-Essentials>=6.5
 sounddevice>=0.4.6
 numpy
+scipy>=1.11
 pedalboard>=0.9
 pyinstaller>=6.0
