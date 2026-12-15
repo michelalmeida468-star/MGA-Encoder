@@ -213,7 +213,7 @@ jobs:
             throw "A DLL VST2 integrada está ausente ou inválida no pacote do Encoder."
           }
           Write-Host "Plugin integrado ao pacote: $installedPlugin"
-          python -c "import os, vstchain; p=vstchain.bundled_plugin_path(); found,_=vstchain.scan_installed(); assert p and os.path.isfile(p), 'DLL integrada não localizada pelo Encoder'; assert any(os.path.normcase(x)==os.path.normcase(p) and k=='VST2' for x,k in found), 'DLL integrada não foi reconhecida como VST2'; print('VST2 integrado reconhecido pelo Encoder:', p)"
+          python -c "import os, vstchain; vstchain.sys.frozen=True; vstchain.sys.executable=os.path.abspath('dist/MGAEncoder/MGAEncoder.exe'); p=vstchain.bundled_plugin_path(); found,_=vstchain.scan_installed(); assert p and os.path.isfile(p), 'DLL integrada não localizada pelo Encoder no caminho da instalação'; assert any(os.path.normcase(x)==os.path.normcase(p) and k=='VST2' for x,k in found), 'DLL integrada não foi reconhecida como VST2'; print('VST2 integrado reconhecido pelo Encoder:', p)"
           if ($LASTEXITCODE -ne 0) { throw "O Encoder não reconheceu o MGA Processador integrado." }
 
       - name: Relatório de tamanho dos arquivos instalados
