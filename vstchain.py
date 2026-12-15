@@ -469,6 +469,13 @@ def scan_folder(folder):
     return _dedupe(found), info
 
 
+def bundled_plugin_path():
+    """Caminho do MGA Processador VST2 distribuído junto com o Encoder."""
+    base = os.path.dirname(sys.executable) if getattr(sys, "frozen", False) else os.path.dirname(os.path.abspath(__file__))
+    path = os.path.join(base, "plugins", "MGA Processador.dll")
+    return path if os.path.isfile(path) else ""
+
+
 def scan_installed(extra_folders=()):
     """Plugins nas pastas padrão do Windows + as pastas que o usuário já escolheu. Devolve ([(caminho, tipo)], info)."""
     pf = os.environ.get("ProgramFiles", r"C:\Program Files")
@@ -476,7 +483,8 @@ def scan_installed(extra_folders=()):
     la = os.environ.get("LOCALAPPDATA", "")
     roots = [os.path.join(cf, "VST3"), os.path.join(la, "Programs", "Common", "VST3"),
              os.path.join(pf, "VSTPlugins"), os.path.join(pf, "Steinberg", "VSTPlugins"), os.path.join(cf, "VST2"),
-             os.path.join(cf, "Steinberg", "VST2"), os.path.join(pf, "VST2")] + list(extra_folders)
+             os.path.join(cf, "Steinberg", "VST2"), os.path.join(pf, "VST2"),
+             os.path.join(os.path.dirname(bundled_plugin_path()), "") if bundled_plugin_path() else ""] + list(extra_folders)
     found, info = [], {}
     for root in roots:
         if root and os.path.isdir(root):
