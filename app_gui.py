@@ -925,6 +925,14 @@ class DestDialog(QDialog):
             # Não carrega DLLs VST dentro do construtor da janela: alguns plugins
             # demoram para inicializar e deixavam o diálogo branco/bloqueado.
             self._pending_station_vst_entries = list(c.get("station_vst_plugins", []) or [])
+            # Em uma estação ainda não configurada, inclui automaticamente o VST
+            # distribuído com o MGA Encoder. A marca evita reinstalá-lo caso o
+            # operador escolha removê-lo manualmente e confirme a configuração.
+            if not self._pending_station_vst_entries and not c.get("station_vst_initialized", False):
+                bundled = vstchain.bundled_plugin_path()
+                if bundled:
+                    self._pending_station_vst_entries = [{"path": bundled, "enabled": True}]
+                    self.cfg["station_vst_initialized"] = True
             if self._pending_station_vst_entries:
                 QTimer.singleShot(0, self._load_initial_station_vst)
         self._station_vst_refresh()
