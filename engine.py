@@ -507,7 +507,16 @@ class Destination:
     def _configure_station_vst(self, cfg):
         """Carrega a cadeia VST exclusiva e troca sem interromper a cadeia anterior."""
         import vstchain
-        wanted = cfg.get("station_vst_plugins", []) or []
+        wanted = list(cfg.get("station_vst_plugins", []) or [])
+        # Em instalação nova, a primeira estação recebe automaticamente o
+        # processador distribuído dentro do próprio MGA Encoder. Depois que o
+        # operador salvar a escolha, a marca impede reativar um plugin removido.
+        if not wanted and not cfg.get("station_vst_initialized", False):
+            bundled = vstchain.bundled_plugin_path()
+            if bundled:
+                wanted = [{"path": bundled, "enabled": True}]
+                cfg["station_vst_plugins"] = wanted
+                cfg["station_vst_initialized"] = True
         with self._station_vst_lock:
             current_chain = self.station_vst
             current = current_chain.to_config(refresh=False) if current_chain is not None else []
