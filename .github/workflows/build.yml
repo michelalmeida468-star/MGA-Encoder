@@ -185,7 +185,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar o MGA Processador VST2." }
           ctest --test-dir build-mga-vst2 -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { throw "Os testes do MGA Processador falharam." }
-          $plugin = Get-ChildItem "build-mga-vst2\\vst2" -Filter "MGA Processador.dll" -File | Select-Object -First 1
+          $plugin = Get-ChildItem "build-mga-vst2" -Recurse -Filter "MGA Processador.dll" -File | Select-Object -First 1
           if (-not $plugin) { throw "A DLL MGA Processador.dll não foi gerada." }
           Write-Host "MGA Processador compilado: $($plugin.FullName)"
 
@@ -203,7 +203,7 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          $plugin = Get-ChildItem "build-mga-vst2\\vst2" -Filter "MGA Processador.dll" -File | Select-Object -First 1
+          $plugin = Get-ChildItem "build-mga-vst2" -Recurse -Filter "MGA Processador.dll" -File | Select-Object -First 1
           if (-not $plugin) { throw "MGA Processador.dll ausente; o instalador não pode ser criado." }
           $target = "dist\\MGAEncoder\\plugins"
           New-Item -ItemType Directory -Force -Path $target | Out-Null
@@ -213,6 +213,8 @@ jobs:
             throw "A DLL VST2 integrada está ausente ou inválida no pacote do Encoder."
           }
           Write-Host "Plugin integrado ao pacote: $installedPlugin"
+          python -c "import os, vstchain; p=vstchain.bundled_plugin_path(); found,_=vstchain.scan_installed(); assert p and os.path.isfile(p), 'DLL integrada não localizada pelo Encoder'; assert any(os.path.normcase(x)==os.path.normcase(p) and k=='VST2' for x,k in found), 'DLL integrada não foi reconhecida como VST2'; print('VST2 integrado reconhecido pelo Encoder:', p)"
+          if ($LASTEXITCODE -ne 0) { throw "O Encoder não reconheceu o MGA Processador integrado." }
 
       - name: Relatório de tamanho dos arquivos instalados
         shell: pwsh
