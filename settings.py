@@ -59,6 +59,7 @@ DEST_DEFAULTS = {
     "channels": 2,
     "output_gain_db": 0.0,          # fader exclusivo desta transmissão, depois do processamento
     "station_vst_plugins": [],
+    "station_vst_initialized": False,
     "station_meta_mode": "manual",
     "station_meta_manual": "",
     "station_meta_file": "",
