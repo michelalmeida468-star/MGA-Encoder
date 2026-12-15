@@ -148,6 +148,8 @@ class DestDialog(QDialog):
             live_destination.station_vst.log = live_destination.log
         self.station_vst_chain = live_destination.station_vst if self._station_vst_chain_shared else vstchain.VstChain()
         self.station_vst_chain.log = live_destination.log if self._station_vst_chain_shared else (lambda msg: None)
+        if self._station_vst_chain_shared and vstchain.bundled_plugin_path():
+            self.cfg["station_vst_initialized"] = True
         # A aparência vem da paleta global ativa; o diálogo não fixa cores próprias.
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 12)
