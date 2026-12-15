@@ -174,6 +174,21 @@ jobs:
           QT_QPA_PLATFORM: offscreen
         run: python tests/smoke_startup.py
 
+      - name: Baixar e compilar o MGA Processador VST2 x64
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          git clone --depth 1 https://github.com/michelalmeida468-star/MGA-Processador.git MGA-Processador
+          cmake -S MGA-Processador -B build-mga-vst2 -A x64 -DMGA_PROCESSADOR_BUILD_VST2=ON -DMGA_PROCESSADOR_BUILD_VST3=OFF -DMGA_PROCESSADOR_BUILD_TESTS=ON
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao configurar o MGA Processador VST2." }
+          cmake --build build-mga-vst2 --config Release --parallel 2
+          if ($LASTEXITCODE -ne 0) { throw "Falha ao compilar o MGA Processador VST2." }
+          ctest --test-dir build-mga-vst2 -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { throw "Os testes do MGA Processador falharam." }
+          $plugin = Get-ChildItem "build-mga-vst2\\vst2" -Filter "MGA Processador.dll" -File | Select-Object -First 1
+          if (-not $plugin) { throw "A DLL MGA Processador.dll não foi gerada." }
+          Write-Host "MGA Processador compilado: $($plugin.FullName)"
+
       - name: Gerar o programa (pasta)
         shell: pwsh
         run: |
@@ -183,6 +198,21 @@ jobs:
           else { Write-Host "PyAudioWPatch ausente: a captura da saída (alto-falantes) ficará indisponível." }
           pyinstaller --noconfirm --clean --onedir --windowed --name MGAEncoder --icon icon.ico --add-binary "ffmpeg.exe;." --add-data "icon.png;." --collect-all pedalboard --collect-all sounddevice --collect-all _sounddevice_data @extra main.py
           if ($LASTEXITCODE -ne 0) { throw "Falha ao gerar o programa" }
+
+      - name: Integrar o MGA Processador ao pacote do Encoder
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $plugin = Get-ChildItem "build-mga-vst2\\vst2" -Filter "MGA Processador.dll" -File | Select-Object -First 1
+          if (-not $plugin) { throw "MGA Processador.dll ausente; o instalador não pode ser criado." }
+          $target = "dist\\MGAEncoder\\plugins"
+          New-Item -ItemType Directory -Force -Path $target | Out-Null
+          Copy-Item $plugin.FullName (Join-Path $target "MGA Processador.dll") -Force
+          $installedPlugin = Join-Path $target "MGA Processador.dll"
+          if (-not (Test-Path $installedPlugin) -or (Get-Item $installedPlugin).Length -lt 100KB) {
+            throw "A DLL VST2 integrada está ausente ou inválida no pacote do Encoder."
+          }
+          Write-Host "Plugin integrado ao pacote: $installedPlugin"
 
       - name: Relatório de tamanho dos arquivos instalados
         shell: pwsh
