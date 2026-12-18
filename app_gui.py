@@ -4032,11 +4032,23 @@ class MainWindow(QMainWindow):
 
     def changeEvent(self, ev):
         super().changeEvent(ev)
+        # Minimizar pela barra de título/barra de tarefas deve sempre recolher
+        # a janela para a bandeja. O singleShot evita alterar o estado da
+        # janela durante o próprio processamento do evento do Qt.
+        if (ev.type() == QEvent.Type.WindowStateChange
+                and self.isMinimized() and not self._quitting):
+            QTimer.singleShot(0, self._to_tray)
 
     def _to_tray(self):
-        if self.isMinimized():
-            self.hide()
-            self.setWindowState(Qt.WindowNoState)     # ao reabrir volta normal (não "minimizada fantasma")
+        if not self.isMinimized() or self._quitting:
+            return
+        # Sem área de notificação disponível, não esconda a janela:
+        # isso evitaria que o usuário conseguisse reabri-la.
+        if not QSystemTrayIcon.isSystemTrayAvailable():
+            return
+        self.tray.show()
+        self.hide()
+        self.setWindowState(Qt.WindowNoState)     # ao reabrir volta normal (não "minimizada fantasma")
 
     def closeEvent(self, ev):
         if not self._quitting and self.engine.streaming and self.tray.isVisible():
