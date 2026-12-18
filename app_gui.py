@@ -4089,9 +4089,31 @@ class MainWindow(QMainWindow):
         self._quitting = True
         if hasattr(self, "_recovery_checkpoint_timer"):
             self._recovery_checkpoint_timer.stop()
-        # Encerramento solicitado é limpo: não retomar no próximo boot.
-        self.cfg["resume_destination_ids"] = []
-        self.cfg["resume_on_launch"] = False
+
+        # Ao sair normalmente, preserva a sessão que estava efetivamente no ar.
+        # O Engine será encerrado abaixo, mas as mesmas estações devem ser retomadas
+        # quando o operador abrir o MGA Encoder novamente.
+        active_ids = [station_id for station_id, destination in self.engine.dests.items()
+                      if destination.running]
+        if active_ids:
+            self.cfg["resume_destination_ids"] = active_ids
+            self.cfg["resume_on_launch"] = True
+        elif not self.cfg.get("resume_destination_ids"):
+            self.cfg["resume_on_launch"] = False
+
+        # Captura o estado vivo dos plugins de cada estação antes de fechar os hosts.
+        # Isso evita depender exclusivamente do checkpoint periódico de 15 segundos.
+        configs_by_id = {item.get("id"): item for item in self._dests()}
+        for station_id, destination in list(self.engine.dests.items()):
+            chain = getattr(destination, "station_vst", None)
+            target = configs_by_id.get(station_id)
+            if chain is None or target is None:
+                continue
+            try:
+                target["station_vst_plugins"] = chain.to_config(refresh=True)
+            except Exception as exc:
+                self._log_line(f"[Recuperação] Não foi possível capturar o estado VST de {target.get('name', station_id)}: {exc}")
+
         try:
             self.save()
         finally:
