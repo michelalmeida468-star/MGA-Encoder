@@ -4026,6 +4026,9 @@ class MainWindow(QMainWindow):
 
     # ================================================================ janela / bandeja
     def _show_window(self):
+        # Remove o estilo Tool antes de restaurar a janela para que ela volte
+        # a aparecer normalmente na barra de tarefas enquanto estiver aberta.
+        self.setWindowFlag(Qt.Tool, False)
         self.showNormal()
         self.raise_()
         self.activateWindow()
@@ -4033,8 +4036,7 @@ class MainWindow(QMainWindow):
     def changeEvent(self, ev):
         super().changeEvent(ev)
         # Minimizar pela barra de título/barra de tarefas deve sempre recolher
-        # a janela para a bandeja. O singleShot evita alterar o estado da
-        # janela durante o próprio processamento do evento do Qt.
+        # a janela para a bandeja, sem deixar botão na barra de tarefas.
         if (ev.type() == QEvent.Type.WindowStateChange
                 and self.isMinimized() and not self._quitting):
             QTimer.singleShot(0, self._to_tray)
@@ -4047,8 +4049,11 @@ class MainWindow(QMainWindow):
         if not QSystemTrayIcon.isSystemTrayAvailable():
             return
         self.tray.show()
+        # Qt.Tool retira a janela do agrupamento/botões da barra de tarefas
+        # no Windows. O ícone de notificação permanece disponível na bandeja.
+        self.setWindowFlag(Qt.Tool, True)
         self.hide()
-        self.setWindowState(Qt.WindowNoState)     # ao reabrir volta normal (não "minimizada fantasma")
+        self.setWindowState(Qt.WindowNoState)
 
     def closeEvent(self, ev):
         if not self._quitting and self.engine.streaming and self.tray.isVisible():
