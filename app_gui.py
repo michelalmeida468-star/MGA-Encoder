@@ -2372,8 +2372,6 @@ class MainWindow(QMainWindow):
         self.sp_gain.setValue(float(c["input_gain_db"]))
         self.sp_output_gain.setValue(float(c.get("output_gain_db", 0)))
         self.chk_auto.setChecked(bool(c["auto_start_on_signal"]))
-        self.sp_thr.setValue(int(c["signal_threshold_db"]))
-        self.sp_hold.setValue(int(c["signal_hold_ms"]))
         self.chk_win.setChecked(bool(c["start_with_windows"]))
         self.chk_min.setChecked(bool(c["start_minimized"]))
         self.chk_min.setEnabled(bool(c["start_with_windows"]))
@@ -2392,8 +2390,7 @@ class MainWindow(QMainWindow):
             input_source="output" if self.rb_out.isChecked() else "input",
             input_device=self.cb_device.currentText(), output_device=self.cb_outdev.currentText(),
             input_gain_db=self.sp_gain.value(), output_gain_db=self.sp_output_gain.value(),
-            auto_start_on_signal=self.chk_auto.isChecked(), signal_threshold_db=self.sp_thr.value(),
-            signal_hold_ms=self.sp_hold.value(), start_with_windows=self.chk_win.isChecked(),
+            auto_start_on_signal=self.chk_auto.isChecked(), start_with_windows=self.chk_win.isChecked(),
             start_minimized=self.chk_min.isChecked(), vst_enabled=self.chk_vst.isChecked(),
         )
 
@@ -2565,14 +2562,20 @@ class MainWindow(QMainWindow):
 
     def _apply_auto(self, *_):
         enabled = self.chk_auto.isChecked()
-        thr = float(self.sp_thr.value())
+        # Mantém os parâmetros de detecção internos e fixos: a tela oferece
+        # somente a opção simples de ligar/desligar o início por sinal.
+        thr = float(self.cfg.get("signal_threshold_db", -45))
+        hold_ms = int(self.cfg.get("signal_hold_ms", 500))
+        self.cfg["auto_start_on_signal"] = enabled
         self.engine.auto_cfg = {"enabled": enabled, "threshold": thr,
-                                "hold": self.sp_hold.value() / 1000.0}
+                                "hold": hold_ms / 1000.0}
         self.meter.threshold = thr if enabled else None
         if enabled and not self.engine.capturing:
             self._apply_source()
         elif not enabled and self.engine.capturing:
             self.engine.stop_capture()
+        if not self._loading:
+            self.s.save()
 
     def _light_toggled(self, on):
         if not self._loading:
