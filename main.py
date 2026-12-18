@@ -1,5 +1,8 @@
 import os
 import sys
+import faulthandler
+import threading
+import traceback
 
 if "--plugin-host" in sys.argv:                     # processo auxiliar de plugins (sem interface do programa)
     from pluginhost import run_host
@@ -15,6 +18,56 @@ from engine import Engine
 import themes
 from settings import Settings, data_dir
 
+_CRASH_LOG = None
+
+
+def install_crash_diagnostics():
+    """Registra falhas fatais e solicita ao Windows a retomada após crash."""
+    global _CRASH_LOG
+    try:
+        path = data_dir() / "crash.log"
+        if path.exists() and path.stat().st_size > 2 * 1024 * 1024:
+            rotated = path.with_suffix(".previous.log")
+            try:
+                if rotated.exists():
+                    rotated.unlink()
+                path.replace(rotated)
+            except OSError:
+                pass
+        _CRASH_LOG = path.open("a", encoding="utf-8", buffering=1)
+        faulthandler.enable(file=_CRASH_LOG, all_threads=True)
+
+        def report_exception(exc_type, exc_value, exc_tb):
+            _CRASH_LOG.write("\\n===== EXCEÇÃO NÃO TRATADA =====\\n")
+            traceback.print_exception(exc_type, exc_value, exc_tb, file=_CRASH_LOG)
+            _CRASH_LOG.flush()
+            sys.__excepthook__(exc_type, exc_value, exc_tb)
+
+        sys.excepthook = report_exception
+
+        def report_thread_exception(args):
+            _CRASH_LOG.write(f"\\n===== FALHA NA THREAD {args.thread.name if args.thread else 'desconhecida'} =====\\n")
+            traceback.print_exception(args.exc_type, args.exc_value, args.exc_traceback, file=_CRASH_LOG)
+            _CRASH_LOG.flush()
+
+        threading.excepthook = report_thread_exception
+    except Exception:
+        pass
+
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+            register_restart = kernel32.RegisterApplicationRestart
+            register_restart.argtypes = [ctypes.c_wchar_p, ctypes.c_ulong]
+            register_restart.restype = ctypes.c_long
+            result = register_restart(None, 0)
+            if result != 0 and _CRASH_LOG:
+                _CRASH_LOG.write(f"RegisterApplicationRestart falhou: HRESULT 0x{result & 0xffffffff:08X}\\n")
+        except Exception as exc:
+            if _CRASH_LOG:
+                _CRASH_LOG.write(f"Não foi possível registrar retomada do Windows: {exc}\\n")
+
 
 def resource(name):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -22,6 +75,7 @@ def resource(name):
 
 
 def main():
+    install_crash_diagnostics()
     app = QApplication(sys.argv)
     app.setApplicationName("MGA Encoder")
     for eff in (Qt.UI_AnimateMenu, Qt.UI_FadeMenu, Qt.UI_AnimateCombo, Qt.UI_AnimateTooltip, Qt.UI_FadeTooltip,
