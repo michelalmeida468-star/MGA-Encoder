@@ -395,7 +395,7 @@ def set_windows_startup(enabled: bool, minimized: bool = True) -> tuple[bool, st
         return False, "Disponível apenas no Windows."
     try:
         import winreg
-        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
+        with winreg.CreateKeyEx(winreg.HKEY_CURRENT_USER, RUN_KEY, 0, winreg.KEY_SET_VALUE) as key:
             for legacy in LEGACY_APPS:                         # remove a entrada do nome antigo (evita abrir duas vezes)
                 try:
                     winreg.DeleteValue(key, legacy)
