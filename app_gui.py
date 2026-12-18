@@ -2254,59 +2254,33 @@ class MainWindow(QMainWindow):
         root.setContentsMargins(18, 14, 18, 14)
         root.setSpacing(10)
 
-        automatic = QGroupBox("Inicialização automática")
+        automatic = QGroupBox("Inicialização e transmissões")
         auto_layout = QVBoxLayout(automatic)
         auto_layout.setContentsMargins(14, 18, 14, 12)
         auto_layout.setSpacing(8)
+
         self.chk_win = QCheckBox("Iniciar o MGA Encoder junto com o Windows")
-        self.chk_min = QCheckBox("Ao iniciar com o Windows, abrir minimizado na bandeja")
-        self.chk_tray = QCheckBox("Ao minimizar, enviar o programa para a bandeja do sistema")
-        self.chk_win.toggled.connect(self._apply_startup)
-        self.chk_min.toggled.connect(self._apply_startup)
-        self.chk_tray.toggled.connect(self._apply_tray_option)
-        for cb in (self.chk_win, self.chk_min, self.chk_tray):
-            cb.setMinimumHeight(27)
+        self.chk_min = QCheckBox("Ao iniciar com o Windows, abrir minimizado na bandeja do sistema")
+        self.chk_auto = QCheckBox("Iniciar automaticamente as estações ao detectar sinal de áudio")
+
+        for cb in (self.chk_win, self.chk_min, self.chk_auto):
+            cb.setMinimumHeight(28)
             cb.setCursor(Qt.PointingHandCursor)
             auto_layout.addWidget(cb)
-        auto_note = QLabel("A inicialização é configurada somente para a conta atual do Windows.")
+
+        self.chk_win.toggled.connect(self._apply_startup)
+        self.chk_min.toggled.connect(self._apply_startup)
+        self.chk_auto.toggled.connect(self._apply_auto)
+
+        auto_note = QLabel(
+            "Com a segunda opção desmarcada, o Encoder abre normalmente na tela. "
+            "A detecção de áudio usa a sensibilidade padrão e inicia as estações "
+            "configuradas para início automático."
+        )
         auto_note.setObjectName("hint")
         auto_note.setWordWrap(True)
         auto_layout.addWidget(auto_note)
         root.addWidget(automatic)
-
-        connection = QGroupBox("Comportamento das transmissões")
-        conn_layout = QVBoxLayout(connection)
-        conn_layout.setContentsMargins(14, 18, 14, 12)
-        conn_layout.setSpacing(7)
-        self.chk_open = QCheckBox("Iniciar automaticamente as estações habilitadas ao abrir o MGA Encoder")
-        self.chk_auto = QCheckBox("Iniciar estações automaticamente ao detectar sinal de áudio")
-        self.chk_light = QCheckBox("Modo leve: atualizar a interface com menor frequência")
-        for cb in (self.chk_open, self.chk_auto, self.chk_light):
-            cb.setMinimumHeight(26)
-            cb.setCursor(Qt.PointingHandCursor)
-            conn_layout.addWidget(cb)
-        signal_box = QGroupBox("Ajustes da detecção de sinal")
-        signal_form = QFormLayout(signal_box)
-        self.sp_thr = QSpinBox()
-        self.sp_thr.setRange(-80, -10)
-        self.sp_thr.setSuffix(" dB")
-        self.sp_hold = QSpinBox()
-        self.sp_hold.setRange(100, 10000)
-        self.sp_hold.setSingleStep(100)
-        self.sp_hold.setSuffix(" ms")
-        signal_form.addRow("Sensibilidade:", self.sp_thr)
-        signal_form.addRow("Tempo mínimo contínuo:", self.sp_hold)
-        conn_layout.addWidget(signal_box)
-        auto_hint = QLabel("A detecção aguarda o nível configurado pelo tempo mínimo. Após uma parada manual, exige silêncio antes de permitir novo disparo. Cada estação precisa estar habilitada para início automático.")
-        auto_hint.setObjectName("hint")
-        auto_hint.setWordWrap(True)
-        conn_layout.addWidget(auto_hint)
-        self.chk_open.toggled.connect(self._apply_connect_on_open)
-        self.chk_auto.toggled.connect(self._apply_auto)
-        self.sp_thr.valueChanged.connect(self._apply_auto)
-        self.sp_hold.valueChanged.connect(self._apply_auto)
-        self.chk_light.toggled.connect(self._light_toggled)
-        root.addWidget(connection)
 
         backup = QGroupBox("Manutenção e preferências")
         backup_layout = QVBoxLayout(backup)
@@ -2331,12 +2305,6 @@ class MainWindow(QMainWindow):
         if self._loading:
             return
         self.cfg["connect_on_open"] = bool(enabled)
-        self.save()
-
-    def _apply_tray_option(self, enabled):
-        if self._loading:
-            return
-        self.cfg["minimize_to_tray"] = bool(enabled)
         self.save()
 
     def _backup_settings(self):
@@ -2408,11 +2376,9 @@ class MainWindow(QMainWindow):
         self.sp_hold.setValue(int(c["signal_hold_ms"]))
         self.chk_win.setChecked(bool(c["start_with_windows"]))
         self.chk_min.setChecked(bool(c["start_minimized"]))
-        self.chk_tray.setChecked(bool(c["minimize_to_tray"]))
+        self.chk_min.setEnabled(bool(c["start_with_windows"]))
         if c.get("light_mode") is None:                         # automático: computadores com poucos núcleos usam o modo leve
             c["light_mode"] = (os.cpu_count() or 2) <= 2
-        self.chk_light.setChecked(bool(c["light_mode"]))
-        self.chk_open.setChecked(bool(c["connect_on_open"]))
         self.chk_vst.setChecked(bool(c["vst_enabled"]))
         self._write_alerts()
         self._loading = False
@@ -2428,8 +2394,7 @@ class MainWindow(QMainWindow):
             input_gain_db=self.sp_gain.value(), output_gain_db=self.sp_output_gain.value(),
             auto_start_on_signal=self.chk_auto.isChecked(), signal_threshold_db=self.sp_thr.value(),
             signal_hold_ms=self.sp_hold.value(), start_with_windows=self.chk_win.isChecked(),
-            start_minimized=self.chk_min.isChecked(), minimize_to_tray=self.chk_tray.isChecked(),
-            connect_on_open=self.chk_open.isChecked(), light_mode=self.chk_light.isChecked(), vst_enabled=self.chk_vst.isChecked(),
+            start_minimized=self.chk_min.isChecked(), vst_enabled=self.chk_vst.isChecked(),
         )
 
     def _splitter_moved(self, *_):
@@ -2617,9 +2582,16 @@ class MainWindow(QMainWindow):
     def _apply_startup(self, *_):
         if self._loading:
             return
-        ok, err = set_windows_startup(self.chk_win.isChecked(), self.chk_min.isChecked())
+        enabled = self.chk_win.isChecked()
+        minimized = self.chk_min.isChecked()
+        self.chk_min.setEnabled(enabled)
+        ok, err = set_windows_startup(enabled, minimized)
         if not ok:
             QMessageBox.warning(self, "Início com o Windows", f"Não foi possível configurar: {err}")
+            return
+        self.cfg["start_with_windows"] = enabled
+        self.cfg["start_minimized"] = minimized
+        self.s.save()
 
     # ================================================================ transmissões (lista)
     def _dests(self):
@@ -4054,9 +4026,6 @@ class MainWindow(QMainWindow):
 
     def changeEvent(self, ev):
         super().changeEvent(ev)
-        if (ev.type() == QEvent.WindowStateChange and self.isMinimized()
-                and self.cfg.get("minimize_to_tray", True) and self.tray.isVisible()):
-            QTimer.singleShot(120, self._to_tray)     # espera a animação do Windows terminar antes de esconder
 
     def _to_tray(self):
         if self.isMinimized():
