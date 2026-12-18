@@ -2363,8 +2363,7 @@ class MainWindow(QMainWindow):
         if sys.platform == "win32":                      # o registro manda (o instalador também grava lá)
             on, minimized = get_windows_startup()
             c["start_with_windows"] = on
-            if on:
-                c["start_minimized"] = minimized
+            c["start_minimized"] = minimized if on else False
         self.cb_theme.setCurrentIndex(max(0, self.cb_theme.findText(c.get("theme") or themes.DEFAULT_THEME)))
         self.rb_out.setChecked(c["input_source"] == "output")
         self.rb_in.setChecked(c["input_source"] != "output")
@@ -2586,8 +2585,12 @@ class MainWindow(QMainWindow):
         if self._loading:
             return
         enabled = self.chk_win.isChecked()
-        minimized = self.chk_min.isChecked()
+        minimized = self.chk_min.isChecked() if enabled else False
         self.chk_min.setEnabled(enabled)
+        if not enabled:
+            self.chk_min.blockSignals(True)
+            self.chk_min.setChecked(False)
+            self.chk_min.blockSignals(False)
         ok, err = set_windows_startup(enabled, minimized)
         if not ok:
             QMessageBox.warning(self, "Início com o Windows", f"Não foi possível configurar: {err}")
