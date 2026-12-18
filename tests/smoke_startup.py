@@ -13,7 +13,7 @@ _test_home = tempfile.TemporaryDirectory(prefix="mga-smoke-")
 os.environ["APPDATA"] = _test_home.name
 os.environ["QT_QPA_PLATFORM"] = "offscreen"
 
-from PySide6.QtWidgets import QApplication, QPushButton
+from PySide6.QtWidgets import QApplication, QCheckBox, QPushButton
 from app_gui import MainWindow
 from engine import Engine
 from settings import Settings, data_dir
@@ -35,6 +35,14 @@ def main():
         window.open_page("opts")
         app.processEvents()
         assert window._pages["opts"].isVisible(), "A janela Opções não abriu."
+        option_checks = {
+            check.text() for check in window._pages["opts"].findChildren(QCheckBox)
+        }
+        assert option_checks == {
+            "Iniciar o MGA Encoder junto com o Windows",
+            "Ao iniciar com o Windows, abrir minimizado na bandeja do sistema",
+            "Iniciar automaticamente as estações ao detectar sinal de áudio",
+        }, f"Opções de inicialização inesperadas: {option_checks}"
         assert "proc" in window._pages, "A janela de processamento não foi registrada."
         proc_page = window._pages["proc"]
         buttons = {button.text() for button in proc_page.findChildren(QPushButton)}
