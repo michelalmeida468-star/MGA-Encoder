@@ -2,6 +2,7 @@
 import os
 import shutil
 import collections
+import faulthandler
 import copy
 import csv
 import queue
@@ -1063,6 +1064,13 @@ class MainWindow(QMainWindow):
         self._last_maint = 0.0
         self._maintenance_job_busy = False
         self._last_station_ui_refresh = 0.0
+        self._last_gui_tick = time.monotonic()
+        self._hang_reported = False
+        self._hang_watchdog_stop = threading.Event()
+        self._hang_watchdog_thread = threading.Thread(
+            target=self._watch_gui_hangs, name="MGA-GUI-HangWatchdog", daemon=True
+        )
+        self._hang_watchdog_thread.start()
         self._ed_prev = False
         self._cpu_prev = (time.process_time(), time.time())
         self._ev_shown = (None, -1)
@@ -3680,7 +3688,30 @@ class MainWindow(QMainWindow):
                 if widget is not None and widget.isVisible():
                     widget.advance()
 
+    def _watch_gui_hangs(self):
+        """Registra pilhas de todas as threads se o loop gráfico parar de responder."""
+        while not self._hang_watchdog_stop.wait(5.0):
+            stalled = time.monotonic() - self._last_gui_tick
+            if stalled < 15.0 or self._hang_reported or self._quitting:
+                continue
+            self._hang_reported = True
+            try:
+                path = data_dir() / "hang.log"
+                path.parent.mkdir(parents=True, exist_ok=True)
+                with path.open("a", encoding="utf-8") as stream:
+                    stream.write(
+                        f"\n===== INTERFACE SEM RESPONDER por {stalled:.1f}s "
+                        f"({time.strftime('%Y-%m-%d %H:%M:%S')}) =====\n"
+                    )
+                    stream.write(f"Threads ativas: {len(threading.enumerate())}\n")
+                    faulthandler.dump_traceback(file=stream, all_threads=True)
+                    stream.flush()
+            except Exception:
+                pass
+
     def _tick(self):
+        self._last_gui_tick = time.monotonic()
+        self._hang_reported = False
         e = self.engine
         visible = self._ui_visible()
         # ---- sempre (barato): tarefas em segundo plano, vigilância dos plugins, início automático, bandeja
@@ -4087,6 +4118,8 @@ class MainWindow(QMainWindow):
 
     def _cleanup(self):
         self._quitting = True
+        if hasattr(self, "_hang_watchdog_stop"):
+            self._hang_watchdog_stop.set()
         if hasattr(self, "_recovery_checkpoint_timer"):
             self._recovery_checkpoint_timer.stop()
 
