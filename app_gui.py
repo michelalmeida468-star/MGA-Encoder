@@ -3721,9 +3721,10 @@ class MainWindow(QMainWindow):
                                  else "MGA Encoder — parado")
         if e.auto_start_request:
             e.auto_start_request = False
-            if not e.streaming:
-                self._log_line("Sinal de áudio detectado — iniciando as transmissões.")
-                self.start_all(auto=True)
+            # start_all ignora estações que já estão transmitindo e inicia somente
+            # as elegíveis ainda paradas; não reinicia fluxos existentes.
+            self._log_line("Sinal de áudio detectado — verificando estações pendentes.")
+            self.start_all(auto=True)
         if not visible:                                   # escondida: guarda o log e não desenha nada
             while True:
                 try:
