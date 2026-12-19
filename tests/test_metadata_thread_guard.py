@@ -1,4 +1,5 @@
 import threading
+import time
 import unittest
 from unittest.mock import Mock
 
@@ -35,7 +36,7 @@ class MetadataThreadGuardTests(unittest.TestCase):
         for _ in range(100):
             if not destination._meta_push_pending:
                 break
-            release.wait(0.01)
+            time.sleep(0.01)
         self.assertFalse(destination._meta_push_pending)
 
     def test_failed_or_completed_attempt_is_rate_limited(self):
@@ -45,7 +46,7 @@ class MetadataThreadGuardTests(unittest.TestCase):
         for _ in range(100):
             if not destination._meta_push_pending:
                 break
-            threading.Event().wait(0.01)
+            time.sleep(0.01)
         self.assertFalse(destination.schedule_meta_push())
         destination.push_meta.assert_called_once_with(0.0)
 
