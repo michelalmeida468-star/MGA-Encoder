@@ -30,8 +30,8 @@ LZMANumBlockThreads=4
 WizardStyle=modern
 WizardImageFile=wizard_banner.bmp
 WizardSmallImageFile=wizard_small.bmp
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed=x64
+ArchitecturesInstallIn64BitMode=x64
 PrivilegesRequired=lowest
 UninstallDisplayName=MGA Encoder
 UninstallDisplayIcon={app}\MGAEncoder.exe
@@ -103,9 +103,14 @@ begin
   Body.Width := AboutPage.SurfaceWidth - Body.Left;
   Body.AutoSize := False;
   Body.WordWrap := True;
-  Body.Height := ScaleY(150);
+  Body.Height := ScaleY(220);
   Body.Caption :=
     'Este programa foi desenvolvido por {#AutorNome}.' + #13#10 + #13#10 +
     'É de livre uso: você pode instalar, usar, copiar e compartilhar gratuitamente.' + #13#10 + #13#10 +
+    'REQUISITOS MÍNIMOS (Windows 64 bits):' + #13#10 +
+    '• Processador de 2 GHz com 2 núcleos' + #13#10 +
+    '• 1 GB de memória RAM disponível' + #13#10 +
+    '• 1 GB de espaço disponível em disco' + #13#10 +
+    'Sistemas suportados: Windows 10 e Windows 11, ambos de 64 bits.' + #13#10 + #13#10 +
     'Clique em Avançar para continuar a instalação.';
 end;
