@@ -1343,138 +1343,11 @@ class Engine:
         }
         self._work_thread = threading.Thread(target=self._work, name="MGA-AudioWorker", daemon=True)
         self._meta_thread = threading.Thread(target=self._meta_loop, name="MGA-Metadata", daemon=True)
-        # Supervisão isolada: maintain() pode iniciar/carregar plugins e nunca deve
-        # executar na thread de áudio nem na thread de metadados.
-        self._vst_watch_thread = threading.Thread(target=self._vst_watch_loop, name="MGA-VST-Watchdog", daemon=True)
         self._work_thread.start()
         self._meta_thread.start()
-        self._vst_watch_thread.start()
 
     def _log(self, msg):
         self.log_q.put(time.strftime("%H:%M:%S ") + msg)
-
-    def _vst_watch_loop(self):
-        """Supervisiona cadeias VST fora do callback e do worker de áudio."""
-        while not self._quit:
-            chains = [self.chain]
-            for destination in list(self.dests.values()):
-                chain = getattr(destination, "station_vst", None)
-                if chain is not None:
-                    chains.append(chain)
-            seen = set()
-            for chain in chains:
-                if id(chain) in seen:
-                    continue
-                seen.add(id(chain))
-                try:
-                    chain.maintain()
-                except Exception as exc:
-                    self._log(f"Falha na supervisão do processo VST: {exc}")
-            time.sleep(1.0)
-
-    def _persist_event(self, name, ts, kind, msg):
-        """Acrescenta o evento ao arquivo eventos.log (com rodízio em ~1 MB)."""
-        if not self.event_log:
-            return
-        try:
-            with self._ev_lock:
-                if os.path.exists(self.event_log) and os.path.getsize(self.event_log) > 1_000_000:
-                    os.replace(self.event_log, self.event_log + ".antigo")
-                with open(self.event_log, "a", encoding="utf-8") as f:
-                    f.write(f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(ts))} [{name}] {kind.upper()} {msg}\n")
-        except Exception:
-            pass
-
-    @property
-    def streaming(self) -> bool:
-        return any(d.running for d in list(self.dests.values()))
-
-    @property
-    def capturing(self) -> bool:
-        return self._cap is not None
-
-    def diagnostics(self):
-        """Snapshot seguro das condições de captura e processamento."""
-        with self._diag_lock:
-            d = dict(self._diag)
-        cap = self._cap or {}
-        destinations = list(self.dests.values())
-        encoders = [getattr(d, "_proc", None) for d in destinations if d.running]
-        d.update({
-            "independent_captures": sum(1 for dest in destinations if dest.running and dest._station_cap is not None),
-            "station_sources": {dest.id: {"mode": dest.cfg.get("audio_source_mode", "shared"),
-                                            "device": (dest._station_cap or {}).get("device") or
-                                                      (self._cap or {}).get("device", "") if dest.cfg.get("audio_source_mode", "shared") == "shared"
-                                                      else (dest._station_cap or {}).get("device", ""),
-                                            "level_dbfs": list(dest.level_dbfs)} for dest in destinations},
-            "destination_count": len(destinations),
-            "connected_destinations": sum(1 for dest in destinations if dest.running and dest.connected),
-            "running_destinations": sum(1 for dest in destinations if dest.running),
-            "encoder_processes": sum(1 for proc in encoders if proc is not None and proc.p.poll() is None),
-            "encoder_failures": sum(1 for proc in encoders if proc is not None and proc.p.poll() is not None),
-            "capturing": bool(cap), "capture_kind": cap.get("kind", "—"),
-            "device": cap.get("device", "—"), "sample_rate": cap.get("sr"),
-            "channels": cap.get("ch"), "queue_size": self._aq.qsize(),
-            "queue_capacity": self._aq.maxsize, "last_audio": self._last_audio,
-            "streaming": self.streaming, "dsp_faulted": bool(self.proc.faulted),
-            "ffmpeg_available": bool(os.path.isfile(self.ffmpeg) or __import__("shutil").which(self.ffmpeg)),
-            "capture_stalled": bool(self._capture_stalled),
-        })
-        return d
-
-    def _enqueue_audio(self, gen, raw):
-        """Mantém a captura em tempo real: sob sobrecarga descarta o bloco mais antigo."""
-        item = (gen, raw)
-        try:
-            self._aq.put_nowait(item)
-            return True
-        except queue.Full:
-            try:
-                self._aq.get_nowait()
-            except queue.Empty:
-                pass
-            self._diag_drop()
-            try:
-                self._aq.put_nowait(item)
-                return True
-            except queue.Full:
-                self._diag_drop()
-                return False
-
-    def _diag_callback(self, raw=None, status=0, frames=0):
-        now = time.time()
-        with self._diag_lock:
-            self._diag["callback_blocks"] += 1
-            self._diag["last_callback"] = now
-            self._diag["last_block_frames"] = int(frames or (len(raw) if raw is not None else 0))
-            if status:
-                self._diag["callback_status"] += 1
-                # PortAudio CallbackFlags: input_overflow / input_underflow.
-                overflow = bool(getattr(status, "input_overflow", False))
-                underflow = bool(getattr(status, "input_underflow", False))
-                # sounddevice entrega CallbackFlags; PyAudioWPatch entrega bitmask inteiro.
-                if isinstance(status, int) and pyaudio is not None:
-                    overflow = overflow or bool(status & getattr(pyaudio, "paInputOverflow", 2))
-                    underflow = underflow or bool(status & getattr(pyaudio, "paInputUnderflow", 1))
-                if overflow:
-                    self._diag["input_overflows"] += 1
-                if underflow:
-                    self._diag["input_underflows"] += 1
-            if raw is not None:
-                try:
-                    a = np.asarray(raw)
-                    clipped = np.abs(a) >= 0.999
-                    n = int(np.count_nonzero(clipped))
-                    if n:
-                        self._diag["clipped_blocks"] += 1
-                        self._diag["clipped_samples"] += n
-                except Exception:
-                    pass
-            self._diag["max_queue"] = max(self._diag["max_queue"], self._aq.qsize())
-
-    def _diag_drop(self):
-        with self._diag_lock:
-            self._diag["queue_drops"] += 1
 
     # ------------------------------------------------------------ captura
     def start_capture(self, kind, label=""):
@@ -1835,7 +1708,7 @@ class Engine:
                 destination.station_vst.close()
                 destination.station_vst = None
         self.stop_capture()
-        for thread in (self._work_thread, self._meta_thread, self._vst_watch_thread):
+        for thread in (self._work_thread, self._meta_thread):
             if thread.is_alive() and thread is not threading.current_thread():
                 thread.join(timeout=2.0)
         self.winamp.close()
