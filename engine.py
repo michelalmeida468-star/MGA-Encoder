@@ -1343,11 +1343,34 @@ class Engine:
         }
         self._work_thread = threading.Thread(target=self._work, name="MGA-AudioWorker", daemon=True)
         self._meta_thread = threading.Thread(target=self._meta_loop, name="MGA-Metadata", daemon=True)
+        # Supervisão isolada: maintain() pode iniciar/carregar plugins e nunca deve
+        # executar na thread de áudio nem na thread de metadados.
+        self._vst_watch_thread = threading.Thread(target=self._vst_watch_loop, name="MGA-VST-Watchdog", daemon=True)
         self._work_thread.start()
         self._meta_thread.start()
+        self._vst_watch_thread.start()
 
     def _log(self, msg):
         self.log_q.put(time.strftime("%H:%M:%S ") + msg)
+
+    def _vst_watch_loop(self):
+        """Supervisiona cadeias VST fora do callback e do worker de áudio."""
+        while not self._quit:
+            chains = [self.chain]
+            for destination in list(self.dests.values()):
+                chain = getattr(destination, "station_vst", None)
+                if chain is not None:
+                    chains.append(chain)
+            seen = set()
+            for chain in chains:
+                if id(chain) in seen:
+                    continue
+                seen.add(id(chain))
+                try:
+                    chain.maintain()
+                except Exception as exc:
+                    self._log(f"Falha na supervisão do processo VST: {exc}")
+            time.sleep(1.0)
 
     def _persist_event(self, name, ts, kind, msg):
         """Acrescenta o evento ao arquivo eventos.log (com rodízio em ~1 MB)."""
@@ -1812,7 +1835,7 @@ class Engine:
                 destination.station_vst.close()
                 destination.station_vst = None
         self.stop_capture()
-        for thread in (self._work_thread, self._meta_thread):
+        for thread in (self._work_thread, self._meta_thread, self._vst_watch_thread):
             if thread.is_alive() and thread is not threading.current_thread():
                 thread.join(timeout=2.0)
         self.winamp.close()
