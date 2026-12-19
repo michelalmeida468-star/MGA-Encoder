@@ -5,9 +5,28 @@ import threading
 import traceback
 
 if "--plugin-host" in sys.argv:                     # processo auxiliar de plugins (sem interface do programa)
-    from pluginhost import run_host
-    i = sys.argv.index("--plugin-host")
-    run_host(sys.argv[i + 1], sys.argv[i + 2])
+    # O auxiliar precisa registrar suas próprias exceções: ele não passa por main().
+    try:
+        from settings import data_dir
+        _host_log_path = data_dir() / "vst_host.log"
+        _host_log_path.parent.mkdir(parents=True, exist_ok=True)
+        _host_log = _host_log_path.open("a", encoding="utf-8", buffering=1)
+        sys.stdout = _host_log
+        sys.stderr = _host_log
+        print(f"\\n===== AUXILIAR VST iniciado {__import__('time').strftime('%Y-%m-%d %H:%M:%S')} =====")
+        from pluginhost import run_host
+        i = sys.argv.index("--plugin-host")
+        run_host(sys.argv[i + 1], sys.argv[i + 2])
+        print("Auxiliar VST encerrado normalmente.")
+    except BaseException:
+        traceback.print_exc()
+        raise
+    finally:
+        try:
+            _host_log.flush()
+            _host_log.close()
+        except Exception:
+            pass
     sys.exit(0)
 
 from PySide6.QtCore import QSharedMemory, Qt
