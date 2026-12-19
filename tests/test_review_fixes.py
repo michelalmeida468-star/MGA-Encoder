@@ -152,3 +152,15 @@ class WinampScalingTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class PluginPoolTests(unittest.TestCase):
+    def test_gui_uses_dedicated_io_pool_and_never_blocks_on_editor(self):
+        import re
+        src = open(os.path.join(os.path.dirname(__file__), "..", "app_gui.py"), encoding="utf-8").read()
+        self.assertNotIn("QThreadPool.globalInstance().start(", src)      # nada concorre com o pool global
+        self.assertIn("_IO_POOL = QThreadPool()", src)
+        body = src[src.index("    def _vst_edit(self):"):src.index("    def _vst_move(self")]
+        self.assertIn("_run_bg(", body)                                    # show_editor fora da thread gráfica
+        self.assertNotIn("self.chain.show_editor(i)\n        except", body)
+        self.assertIn("_station_vst_pending_editor", src)                  # duplo clique enfileirado, não ignorado

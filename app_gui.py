@@ -59,6 +59,11 @@ BITRATES = [16, 20, 24, 32, 40, 48, 56, 64, 72, 80, 96, 128, 160, 192, 256, 320]
 SAMPLERATES = [22050, 32000, 44100, 48000]
 
 _AUDIO_DEVICE_CACHE = {"input": None, "output": None}
+# Pool próprio para esperas de IPC com o processo de plugins e consultas de áudio. O pool global tem só
+# "núcleos" threads (2 em PCs modestos): um carregamento de VST de dezenas de segundos prendia todas e
+# fazia a abertura do editor e a leitura de dispositivos ficarem na fila (a janela parecia travada).
+_IO_POOL = QThreadPool()
+_IO_POOL.setMaxThreadCount(max(6, 2 * QThreadPool.globalInstance().maxThreadCount()))
 
 def resource(name):
     base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
@@ -448,7 +453,7 @@ class DestDialog(QDialog):
         job = _PluginJob(operation)
         job.signals.finished.connect(self._station_vst_job_finished)
         self._station_vst_job = job
-        QThreadPool.globalInstance().start(job)
+        _IO_POOL.start(job)
 
     def _load_initial_station_vst(self):
         if self._dialog_closing:
@@ -496,6 +501,11 @@ class DestDialog(QDialog):
                                            result.get("only_vst3", False))
         elif isinstance(result, list) and result:
             QMessageBox.warning(self, "Plugins da estação", "Alguns plugins não puderam ser carregados: " + " | ".join(result))
+        pending = getattr(self, "_station_vst_pending_editor", None)
+        self._station_vst_pending_editor = None
+        if pending is not None and error is None and pending < len(self.station_vst_chain.items):
+            self.station_vst_list.setCurrentRow(pending)
+            self._station_vst_editor()
 
     def _station_vst_add_paths(self, paths):
         paths = list(paths)
@@ -582,7 +592,13 @@ class DestDialog(QDialog):
         if not entry.get("has_editor", False):
             QMessageBox.information(self, "Plugin", "Este plugin não disponibiliza uma janela de configuração.")
             return
+        if getattr(self, "_station_vst_busy", False):
+            # Antes o duplo clique era ignorado em silêncio durante o carregamento dos plugins salvos.
+            self._station_vst_pending_editor = row
+            self.lb_station_vst_status.setText("Aguarde: a janela do plugin abrirá assim que o carregamento terminar")
+            return
         self._run_station_vst_job(lambda: self.station_vst_chain.show_editor(row), "abrindo a janela do plugin")
+
     def _queue_station_vst_cleanup(self):
         if getattr(self, "_station_vst_cleanup_started", False):
             return
@@ -600,7 +616,7 @@ class DestDialog(QDialog):
         if chain is not None:
             # Cadeia temporária de uma estação ainda não criada: só ela pertence
             # ao diálogo e pode ser encerrada quando a janela é descartada.
-            QThreadPool.globalInstance().start(_PluginJob(chain.close))
+            _IO_POOL.start(_PluginJob(chain.close))
 
     def _close_station_vst_editor_chain(self):
         self._queue_station_vst_cleanup()
@@ -657,7 +673,7 @@ class DestDialog(QDialog):
         job = _PluginJob(scan)
         job.signals.finished.connect(self._station_devices_loaded)
         self._station_devices_job = job
-        QThreadPool.globalInstance().start(job)
+        _IO_POOL.start(job)
 
     def _station_devices_loaded(self, result, error):
         self._station_devices_job = None
@@ -1000,7 +1016,7 @@ class DestDialog(QDialog):
         if not self._station_vst_chain_shared:
             # Em uma estação ainda não iniciada, o destino será criado a partir
             # da configuração serializada; encerra o host temporário do diálogo.
-            QThreadPool.globalInstance().start(_PluginJob(self.station_vst_chain.close))
+            _IO_POOL.start(_PluginJob(self.station_vst_chain.close))
         self.accept()
 
 
@@ -3515,7 +3531,7 @@ class MainWindow(QMainWindow):
 
         job = _PluginJob(collect)
         job.signals.finished.connect(self._recovery_checkpoint_finished)
-        QThreadPool.globalInstance().start(job)
+        _IO_POOL.start(job)
 
     def _recovery_checkpoint_finished(self, result, error):
         self._recovery_checkpoint_busy = False
@@ -3664,7 +3680,7 @@ class MainWindow(QMainWindow):
                 self._log_line("[VST] Falha na rotina de recuperação: " + str(error))
 
         job.signals.finished.connect(finished)
-        QThreadPool.globalInstance().start(job)
+        _IO_POOL.start(job)
 
     def _animate_vus(self):
         """Interpolação visual a ~30 FPS, sem trabalho quando a janela está oculta."""
@@ -3986,11 +4002,18 @@ class MainWindow(QMainWindow):
         i = self.vst_list.currentRow()
         if i < 0:
             return self._warn("Selecione um plugin da lista e clique em “Abrir janela do plugin”.")
-        try:
-            self.chain.show_editor(i)             # abre a janela no processo de plugins e volta na hora
-        except Exception as ex:
-            return self._warn(f"Não foi possível abrir a janela do plugin: {ex}")
-        self._vst_refresh(select=i)
+        self._set_vst_busy("Abrindo a janela do plugin… (o programa continua funcionando)")
+
+        def work():
+            self.chain.show_editor(i)             # espera a resposta do processo de plugins (até 15 s): fora da interface
+            return None
+
+        def done(res):
+            self._set_vst_busy("")
+            if isinstance(res, Exception):
+                return self._warn(f"Não foi possível abrir a janela do plugin: {res}")
+            self._vst_refresh(select=i)
+        self._run_bg(work, done)
 
     def _vst_move(self, d):
         i = self.vst_list.currentRow()
