@@ -2,7 +2,20 @@
 
 MGA Encoder is a free Windows desktop application for Internet radio streaming. It can send audio to multiple Icecast and Shoutcast destinations, with independent encoding settings, audio sources, station profiles, DSP processing, VST2/VST3 support, metadata and status monitoring.
 
-- **Platform:** Windows 10/11, 64-bit.
+- **Platform:** Windows 10/11, 64-bit only (x64). 32-bit Windows is not supported.
+
+## System requirements
+
+**Minimum hardware requirements**
+- Processor: 2 GHz, 2 cores.
+- RAM: 1 GB available.
+- Disk space: 1 GB available for installation.
+
+**Supported operating systems**
+- Windows 11, 64-bit.
+- Windows 10, 64-bit.
+
+Windows 7, Windows 8.1 and Windows Server editions are not listed as supported: the current application stack (including Qt 6/PySide6) does not provide a verified compatibility target for them. The RAM requirement above is the application's stated minimum; Windows itself may require additional memory, and multi-station streaming with VST processing needs more resources.
 - **Language:** Portuguese (Brazil).
 - **License:** GNU General Public License v3.0 only (GPL-3.0-only).
 - **Source:** https://github.com/michelalmeida468-star/MGA-Encoder
