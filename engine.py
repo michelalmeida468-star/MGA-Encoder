@@ -1346,6 +1346,16 @@ class Engine:
         self._work_thread.start()
         self._meta_thread.start()
 
+    @property
+    def capturing(self):
+        """Indica se a captura global de áudio está aberta."""
+        return self._cap is not None
+
+    @property
+    def streaming(self):
+        """Indica se existe ao menos uma estação transmitindo."""
+        return any(destination.running for destination in self.dests.values())
+
     def _log(self, msg):
         self.log_q.put(time.strftime("%H:%M:%S ") + msg)
 
