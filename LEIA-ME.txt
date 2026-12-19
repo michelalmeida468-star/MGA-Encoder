@@ -1,6 +1,17 @@
 MGA ENCODER 4.0 - encoder de rádio na Internet para Windows (uso livre)
 =========================================================
 
+REQUISITOS DO SISTEMA
+- Arquitetura: Windows 64 bits (x64). Sistemas Windows de 32 bits não são suportados.
+- Processador: 2 GHz, com 2 núcleos (mínimo).
+- Memória RAM: 1 GB disponível (mínimo declarado para o aplicativo).
+- Espaço em disco: 1 GB disponível (mínimo).
+- Sistemas operacionais suportados: Windows 10 64 bits e Windows 11 64 bits.
+- Windows 7, Windows 8.1 e Windows Server 2012 R2/2016/2019 não são declarados compatíveis
+  nesta versão, pois a pilha atual de dependências não tem compatibilidade verificada com esses sistemas.
+- A exigência de RAM do Windows pode ser superior ao mínimo indicado para o aplicativo. Para várias
+  estações simultâneas e processamento VST, é recomendável mais memória e CPU.
+
 BASE DE DESENVOLVIMENTO MGA ENCODER 4.0
 - Janela do plugin (VST2/VST3) abre exatamente do tamanho do plugin, em qualquer escala do Windows (125%, 133%, 150%...).
 - Perfis originais de processamento MGA para transparência, equilíbrio, presença, voz/jornalismo e diferentes estilos de programação.
