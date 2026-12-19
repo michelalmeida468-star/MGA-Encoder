@@ -453,6 +453,10 @@ class Destination:
         self._respawn_ev = threading.Event()
         self._threads = []
         self._last_sent = None
+        # Impede que falhas/latência do servidor criem threads ilimitadas de metadados.
+        self._meta_push_lock = threading.Lock()
+        self._meta_push_pending = False
+        self._meta_push_last_attempt = 0.0
         # histórico e estatísticas da sessão (continuam visíveis depois de parar)
         self.events = collections.deque(maxlen=300)      # (epoch, tipo, mensagem)
         self.reconnects = 0
@@ -1243,7 +1247,7 @@ class Destination:
                 self._had_connection = True
                 self.event("ok", "Conectada — no ar" + (" (reconexão)" if self.reconnects else ""))
                 self.log("Conectada — no ar.")
-                threading.Thread(target=self.push_meta, args=(1.0,), daemon=True).start()
+                self.schedule_meta_push(delay=1.0)
             try:
                 sock.sendall(chunk)
                 self.bytes_sent += len(chunk)
@@ -1283,6 +1287,32 @@ class Destination:
                         self.log(f"Não consegui ler os ouvintes: {e}")
                         warned = True
             stop.wait(5)
+
+    def schedule_meta_push(self, delay=0.0):
+        """Agenda no máximo uma atualização por estação e limita tentativas em falha de rede."""
+        now = time.monotonic()
+        with self._meta_push_lock:
+            if self._meta_push_pending or now - self._meta_push_last_attempt < 5.0:
+                return False
+            self._meta_push_pending = True
+            self._meta_push_last_attempt = now
+
+        def worker():
+            try:
+                self.push_meta(delay)
+            except Exception as exc:
+                self.log(f"Falha ao atualizar metadados: {exc}")
+            finally:
+                with self._meta_push_lock:
+                    self._meta_push_pending = False
+
+        try:
+            threading.Thread(target=worker, name=f"MGA-MetadataPush-{self.id}", daemon=True).start()
+            return True
+        except Exception:
+            with self._meta_push_lock:
+                self._meta_push_pending = False
+            raise
 
     def push_meta(self, delay=0.0):
         if delay:
@@ -1721,7 +1751,7 @@ class Engine:
                 if station_text and station_text != self.station_now_playing.get(d.id):
                     self.station_now_playing[d.id] = station_text
                 if d.running and d.connected and station_text and station_text != d._last_sent:
-                    threading.Thread(target=d.push_meta, daemon=True).start()
+                    d.schedule_meta_push()
 
     def close(self):
         self._meta_quit = self._quit = True
