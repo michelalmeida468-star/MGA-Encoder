@@ -1062,6 +1062,7 @@ class MainWindow(QMainWindow):
         self._tray_told = False
         self._last_maint = 0.0
         self._maintenance_job_busy = False
+        self._last_station_ui_refresh = 0.0
         self._ed_prev = False
         self._cpu_prev = (time.process_time(), time.time())
         self._ev_shown = (None, -1)
@@ -3613,7 +3614,9 @@ class MainWindow(QMainWindow):
         if not self._ui_visible():
             ms = 1000
         else:
-            ms = 300 if self.cfg.get("light_mode") else 150
+            # A telemetria de cartões não precisa acompanhar o relógio de áudio.
+            # Menos ciclos de widgets reduz custo acumulado em sessões longas.
+            ms = 500 if self.cfg.get("light_mode") else 250
         if self.timer.interval() != ms:
             self.timer.setInterval(ms)
         self.engine.process_when_idle = self._ui_visible()      # escondida na bandeja e sem transmitir: não gasta CPU à toa
@@ -3735,7 +3738,6 @@ class MainWindow(QMainWindow):
                 self._append_event_line(event_line)
             except queue.Empty:
                 break
-        self._update_table_cells()
         self.meter.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
         self.sp_gain.set_level(max(e.in_level))
         self.sp_output_gain.set_level(max(e.level))
@@ -3762,7 +3764,12 @@ class MainWindow(QMainWindow):
                                       f"(marque a caixinha de cada plugin e “Ativar plugins”).</span>")
         else:
             self.lb_vst_state.setText("")
-        self._update_table_cells()
+        # Cartões, textos, estilos, LUFS e VUs são atualizados em lote a
+        # cada 500 ms, não em todo ciclo de telemetria. Evita duplicar trabalho
+        # de interface durante horas de execução maximizada.
+        if now - self._last_station_ui_refresh >= 0.5:
+            self._last_station_ui_refresh = now
+            self._update_table_cells()
         if self._pages["status"].isVisible():
             self._update_status()
         if now - self._cpu_prev[1] >= 2.0:                # uso de CPU do próprio programa (ajuda a diagnosticar)
