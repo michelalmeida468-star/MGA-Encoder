@@ -1,4 +1,5 @@
 """Componentes visuais: fader de mesa de som e proteção contra a roda do mouse mudar valores sem querer."""
+import math
 import time
 
 from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal, QTimer
@@ -396,6 +397,26 @@ class Fader(QWidget):
         p.drawText(led, Qt.AlignCenter, "CLIP")
 
 
+ATTACK_TAU_S = 0.008        # ataque: ~8 ms (o pico real já vem acumulado entre quadros)
+RELEASE_DB_PER_S = 24.0     # queda linear: previsível e sem "degraus", como um medidor de pico de verdade
+
+
+def _frame_dt(widget, dt):
+    """Segundos desde o quadro anterior (limitado), para a animação não depender do FPS do timer."""
+    now = time.monotonic()
+    if dt is None:
+        last = getattr(widget, "_last_adv", None)
+        dt = (now - last) if last is not None else 1 / 30
+    widget._last_adv = now
+    return max(0.001, min(0.12, dt))
+
+
+def _ballistics(value, target, dt):
+    if target >= value:
+        return value + (target - value) * (1.0 - math.exp(-dt / ATTACK_TAU_S))
+    return max(target, value - RELEASE_DB_PER_S * dt)
+
+
 class LevelMeter(QWidget):
     """Medidores de pico digital estéreo. A régua é dBFS: −60 a 0; acima de 0 indica sobrecarga interna."""
     RULER_H, ROW_H, GAP = 16, 9, 1
@@ -423,17 +444,15 @@ class LevelMeter(QWidget):
             if value >= hv or now - ht > 1.5:
                 self.hold[i] = (value, now) if value >= hv else (max(value, hv - 6.0), now - 1.4)
 
-    def advance(self):
-        """Avança envelope com ataque rápido e soltura suave; chamado a ~30 FPS."""
+    def advance(self, dt=None):
+        """Avança o envelope pelo tempo real decorrido: ataque ~imediato, queda linear em dB/s."""
+        dt = _frame_dt(self, dt)
         targets = getattr(self, "_targets", [self.il, self.ir, self.l, self.r])
         current = [self.il, self.ir, self.l, self.r]
         changed = False
         for i, (value, target) in enumerate(zip(current, targets)):
-            alpha = 0.58 if target > value else 0.17
-            updated = value + (target - value) * alpha
-            if abs(updated - target) < 0.035:
-                updated = target
-            if abs(updated - value) >= 0.035:
+            updated = _ballistics(value, target, dt)
+            if abs(updated - value) >= 0.02:
                 current[i] = updated
                 changed = True
         if changed:
@@ -640,17 +659,15 @@ class StationLedMeter(QWidget):
             self.clip_left, self.clip_right = clip_left, clip_right
             self.update()
 
-    def advance(self):
-        """Ataque ágil e release progressivo, com interpolação a ~30 FPS."""
+    def advance(self, dt=None):
+        """Ataque ~imediato e queda linear em dB/s, pelo tempo real decorrido entre quadros."""
+        dt = _frame_dt(self, dt)
         changed = False
         values = []
         for current, target in ((self.left, self.target_left), (self.right, self.target_right)):
-            alpha = 0.56 if target > current else 0.16
-            updated = current + (target - current) * alpha
-            if abs(updated - target) < 0.035:
-                updated = target
+            updated = _ballistics(current, target, dt)
             values.append(updated)
-            changed = changed or abs(updated - current) >= 0.035
+            changed = changed or abs(updated - current) >= 0.02
         if changed:
             self.left, self.right = values
             self.update()

@@ -50,6 +50,8 @@ def send_email(cfg, subject, body):
     msg["To"] = ", ".join(to)
     msg.set_content(body)
     host, port, sec = cfg["smtp_host"], int(cfg.get("smtp_port") or 465), cfg.get("smtp_security", "ssl")
+    if sec not in ("ssl", "starttls"):
+        raise ValueError("segurança do e-mail deve ser SSL ou STARTTLS (login em texto puro não é permitido)")
     ctx = ssl.create_default_context()
     if sec == "ssl":
         s = smtplib.SMTP_SSL(host, port, timeout=20, context=ctx)

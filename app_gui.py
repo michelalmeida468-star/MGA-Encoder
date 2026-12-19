@@ -11,13 +11,11 @@ import threading
 import time
 
 from PySide6.QtCore import QEvent, QByteArray, QRect, Qt, QTimer, QUrl, QObject, QRunnable, QThreadPool, Signal
-from PySide6.QtGui import (QAction, QBrush, QColor, QDesktopServices, QFont, QGuiApplication, QIcon, QLinearGradient,
-                           QPainter, QPixmap, QPen, QPalette, QImage)
+from PySide6.QtGui import (QAction, QColor, QDesktopServices, QGuiApplication, QIcon, QPainter, QPixmap, QPen, QPalette, QImage)
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QCheckBox as _QtCheckBox, QComboBox, QDialog, QDialogButtonBox, QDoubleSpinBox,
-    QFileDialog, QColorDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
-    QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QProgressBar, QPushButton,
-    QRadioButton, QScrollArea, QSlider, QSplitter, QSpinBox, QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget, QStyle, QStyleOptionButton,
+    QAbstractItemView, QApplication, QCheckBox as _QtCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QColorDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QInputDialog, QLabel,
+    QLineEdit, QListWidget, QListWidgetItem, QMainWindow, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
+    QRadioButton, QScrollArea, QSlider, QSpinBox, QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget, QStyle, QStyleOptionButton,
 )
 
 import alerts
@@ -1105,8 +1103,9 @@ class MainWindow(QMainWindow):
         # Animação dos VUs independente da coleta de telemetria (10 Hz).
         # Só medidores visíveis são redesenhados; as partes fixas usam cache.
         self.vu_animation_timer = QTimer(self)
+        self.vu_animation_timer.setTimerType(Qt.PreciseTimer)   # o padrão (Coarse) oscila ±15 ms no Windows
         self.vu_animation_timer.timeout.connect(self._animate_vus)
-        self.vu_animation_timer.start(33)
+        self.vu_animation_timer.start(25)                       # 40 FPS
         # Checkpoint periódico: consulta estados VST fora da thread gráfica.
         self._recovery_checkpoint_busy = False
         self._recovery_checkpoint_timer = QTimer(self)
@@ -3263,14 +3262,6 @@ class MainWindow(QMainWindow):
                         if fader.value() != desired:
                             fader.blockSignals(True); fader.setValue(desired); fader.blockSignals(False)
                             visual["fader_value"].setText(f"{desired / 10.0:+.1f} dB")
-                    levels = list(getattr(d, "level_meter_db", [-90.0, -90.0])) if d else [-90.0, -90.0]
-                    rms_levels = list(getattr(d, "level_rms_dbfs", [-90.0, -90.0])) if d else [-90.0, -90.0]
-                    meter_widget = visual.get("vu_meter")
-                    if meter_widget is not None:
-                        meter_widget.set_levels(levels[0] if levels else -90.0, levels[1] if len(levels) > 1 else -90.0)
-                    mini_widget = visual.get("mini_vu")
-                    if mini_widget is not None:
-                        mini_widget.set_levels(levels[0] if levels else -90.0, levels[1] if len(levels) > 1 else -90.0)
                     lufs_value_widget = visual.get("lufs_value")
                     lufs_detail_widget = visual.get("lufs_detail")
                     if lufs_value_widget is not None and lufs_detail_widget is not None:
@@ -3677,15 +3668,22 @@ class MainWindow(QMainWindow):
 
     def _animate_vus(self):
         """Interpolação visual a ~30 FPS, sem trabalho quando a janela está oculta."""
+        # Lê o pico máximo acumulado desde o quadro anterior (não a amostra do último bloco),
+        # mesmo com a janela oculta, para não acender um pico antigo ao reaparecer.
+        in_pk, out_pk = self.engine.consume_vu()
+        peaks = {sid: d.consume_vu_peak() for sid, d in list(self.engine.dests.items())}
         if not self.isVisible():
             return
         meter = getattr(self, "meter", None)
         if meter is not None and meter.isVisible():
+            meter.set_levels(out_pk[0], out_pk[1], in_pk[0], in_pk[1])
             meter.advance()
-        for visual in getattr(self, "_station_visual_refs", {}).values():
+        for sid, visual in getattr(self, "_station_visual_refs", {}).items():
+            lv = peaks.get(sid, [-90.0, -90.0])
             for key in ("vu_meter", "mini_vu"):
                 widget = visual.get(key)
                 if widget is not None and widget.isVisible():
+                    widget.set_levels(lv[0], lv[1])
                     widget.advance()
 
     def _watch_gui_hangs(self):
@@ -3770,7 +3768,6 @@ class MainWindow(QMainWindow):
                 self._append_event_line(event_line)
             except queue.Empty:
                 break
-        self.meter.set_levels(e.level[0], e.level[1], e.in_level[0], e.in_level[1])
         self.sp_gain.set_level(max(e.in_level))
         self.sp_output_gain.set_level(max(e.level))
         if run:

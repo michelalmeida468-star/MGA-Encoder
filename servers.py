@@ -29,6 +29,11 @@ def _b64(s: str) -> str:
     return base64.b64encode(s.encode("utf-8")).decode("ascii")
 
 
+def _clean(value) -> str:
+    """Remove quebras de linha de valores que vão para cabeçalhos (evita injeção de cabeçalhos)."""
+    return re.sub(r"[\r\n]+", " ", str(value or "")).strip()
+
+
 def _mount(cfg) -> str:
     m = (cfg.get("mount") or "/stream").strip()
     return m if m.startswith("/") else "/" + m
@@ -50,8 +55,9 @@ def connect_source(cfg) -> socket.socket:
     host = cfg["host"].strip()
     port = int(cfg["port"])
     ctype = CONTENT_TYPES[cfg["format"]]
-    name = cfg.get("station_name") or "Radio"
-    genre = cfg.get("genre") or "Various"
+    name = _clean(cfg.get("station_name")) or "Radio"
+    genre = _clean(cfg.get("genre")) or "Various"
+    description, site = _clean(cfg.get("description")), _clean(cfg.get("url"))
     pub = 1 if cfg.get("public") else 0
     br = int(cfg["bitrate"])
     try:
@@ -66,8 +72,8 @@ def connect_source(cfg) -> socket.socket:
                 f"Content-Type: {ctype}",
                 f"ice-name: {name}",
                 f"ice-genre: {genre}",
-                f"ice-description: {cfg.get('description', '')}",
-                f"ice-url: {cfg.get('url', '')}",
+                f"ice-description: {description}",
+                f"ice-url: {site}",
                 f"ice-public: {pub}",
                 f"ice-audio-info: ice-samplerate={cfg['samplerate']};ice-bitrate={br};ice-channels={cfg['channels']}",
                 "Expect: 100-continue",
@@ -94,7 +100,7 @@ def connect_source(cfg) -> socket.socket:
             if not resp.startswith(b"OK"):
                 sock.close()
                 raise ConnectError("senha recusada pelo Shoutcast")
-            hdr = [f"icy-name:{name}", f"icy-genre:{genre}", f"icy-url:{cfg.get('url', '')}",
+            hdr = [f"icy-name:{name}", f"icy-genre:{genre}", f"icy-url:{site}",
                    f"icy-pub:{pub}", f"icy-br:{br}", f"content-type:{ctype}"]
             sock.sendall(("\r\n".join(hdr) + "\r\n\r\n").encode("utf-8"))
         sock.settimeout(10)
@@ -171,6 +177,38 @@ class _LocalBroadcastHTTPServer(http.server.ThreadingHTTPServer):
     allow_reuse_address = True
 
 
+class _OggHeaders:
+    """Guarda as páginas de cabeçalho do fluxo Ogg (Vorbis/Opus) para novos ouvintes."""
+
+    def __init__(self):
+        self.buf, self.head, self.done = b"", b"", False
+
+    def feed(self, data: bytes):
+        self.buf += data
+        while True:
+            if len(self.buf) < 27:
+                return
+            if self.buf[:4] != b"OggS":
+                i = self.buf.find(b"OggS", 1)
+                self.buf = self.buf[i:] if i > 0 else self.buf[-3:]
+                continue
+            hl = 27 + self.buf[26]
+            if len(self.buf) < hl:
+                return
+            size = hl + sum(self.buf[27:hl])
+            if len(self.buf) < size:
+                return
+            page, self.buf = self.buf[:size], self.buf[size:]
+            granule = int.from_bytes(page[6:14], "little", signed=True)
+            if page[5] & 2:                      # BOS: começou um novo fluxo (ex.: FFmpeg reiniciou)
+                self.head, self.done = b"", False
+            if not self.done:
+                if granule <= 0:
+                    self.head += page
+                else:
+                    self.done = True
+
+
 class InternalStreamServer:
     """Servidor HTTP interno simples para distribuir o fluxo codificado aos ouvintes."""
 
@@ -183,6 +221,7 @@ class InternalStreamServer:
         self.station_name = station_name or "Rádio MGA"
         self.bitrate = int(bitrate or 128)
         self._clients = set()
+        self._ogg = _OggHeaders() if audio_format in ("vorbis", "opus") else None
         self._lock = threading.Lock()
         self._server = None
         self._thread = None
@@ -203,6 +242,7 @@ class InternalStreamServer:
 
         class Handler(http.server.BaseHTTPRequestHandler):
             protocol_version = "HTTP/1.0"
+            timeout = 30        # escrita travada não pode prender a vaga do ouvinte para sempre
 
             def log_message(self, *_args):
                 return
@@ -217,6 +257,8 @@ class InternalStreamServer:
                     if len(owner._clients) >= owner.max_listeners:
                         self.send_error(503, "Limite de ouvintes atingido")
                         return
+                    if owner._ogg is not None and owner._ogg.done:
+                        client_queue.put_nowait(owner._ogg.head)
                     owner._clients.add(client_queue)
                 try:
                     content_type = CONTENT_TYPES.get(owner.audio_format, "application/octet-stream")
@@ -254,17 +296,22 @@ class InternalStreamServer:
         if not chunk:
             return
         with self._lock:
+            if self._ogg is not None:
+                self._ogg.feed(bytes(chunk))
             clients = tuple(self._clients)
         for client_queue in clients:
             try:
                 client_queue.put_nowait(bytes(chunk))
             except queue.Full:
+                # Ouvinte lento: descartar bytes soltos corromperia o fluxo dele.
+                # Esvazia a fila e o desconecta; o player reconecta num ponto limpo.
+                while True:
+                    try:
+                        client_queue.get_nowait()
+                    except queue.Empty:
+                        break
                 try:
-                    client_queue.get_nowait()
-                except queue.Empty:
-                    pass
-                try:
-                    client_queue.put_nowait(bytes(chunk))
+                    client_queue.put_nowait(None)
                 except queue.Full:
                     pass
 

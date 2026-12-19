@@ -1,0 +1,1624 @@
+{
+  "projeto": "MGA Encoder 4.0",
+  "tipo": "teste PCM sintético determinístico; não é gravação real",
+  "sample_rate_hz": 48000,
+  "canais": 2,
+  "block_frames": 480,
+  "block_duration_ms": 10,
+  "catalogo": {
+    "total": 24,
+    "neutro": "Neutro (sem processamento)",
+    "perfis_ativos": 23
+  },
+  "sinais": {
+    "musica_multibanda": {
+      "frames": 192000,
+      "duracao_segundos": 4.0
+    },
+    "voz_sintetica": {
+      "frames": 192000,
+      "duracao_segundos": 4.0
+    },
+    "variacao_dinamica": {
+      "frames": 384000,
+      "duracao_segundos": 8.0
+    }
+  },
+  "criterio": {
+    "neutro": "diferenca RMS relativa abaixo de -70 dB nos tres sinais",
+    "perfil_ativo": "diferenca RMS relativa acima de -60 dB em pelo menos um sinal",
+    "integridade": "sem falha DSP e todas as amostras finitas"
+  },
+  "presets": {
+    "Neutro (sem processamento)": {
+      "status": "NEUTRO_CONFIRMADO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "diferenca": {
+            "rms_db_relativa": -240.0,
+            "correlacao": 1.0,
+            "amostras_alteradas_pct": 0.0
+          },
+          "reducao_de_ganho_maxima_db": 0.0,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "diferenca": {
+            "rms_db_relativa": -240.0,
+            "correlacao": 1.0,
+            "amostras_alteradas_pct": 0.0
+          },
+          "reducao_de_ganho_maxima_db": 0.0,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "diferenca": {
+            "rms_db_relativa": -240.0,
+            "correlacao": 1.0,
+            "amostras_alteradas_pct": 0.0
+          },
+          "reducao_de_ganho_maxima_db": 0.0,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Transparente": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.0309,
+            "pico_dbfs": -8.0475
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.4807,
+            "correlacao": 0.8479689,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.2578,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -19.7654,
+            "pico_dbfs": -3.1892
+          },
+          "diferenca": {
+            "rms_db_relativa": -10.5614,
+            "correlacao": 0.9665559,
+            "amostras_alteradas_pct": 99.999
+          },
+          "reducao_de_ganho_maxima_db": 1.593,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -21.3283,
+            "pico_dbfs": -4.3448
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.9075,
+            "correlacao": 0.8758595,
+            "amostras_alteradas_pct": 51.3024
+          },
+          "reducao_de_ganho_maxima_db": 3.2509,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Equilíbrio": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.1997,
+            "pico_dbfs": -8.2519
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.7648,
+            "correlacao": 0.8167681,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.3038,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -20.2036,
+            "pico_dbfs": -3.6455
+          },
+          "diferenca": {
+            "rms_db_relativa": -9.3476,
+            "correlacao": 0.9570712,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 1.9279,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -22.1026,
+            "pico_dbfs": -3.968
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.721,
+            "correlacao": 0.8320419,
+            "amostras_alteradas_pct": 51.1634
+          },
+          "reducao_de_ganho_maxima_db": 4.197,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Presença": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.424,
+            "pico_dbfs": -8.4561
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.3051,
+            "correlacao": 0.7935021,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.3619,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -20.5448,
+            "pico_dbfs": -3.9264
+          },
+          "diferenca": {
+            "rms_db_relativa": -8.39,
+            "correlacao": 0.9456887,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 2.2007,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -22.6578,
+            "pico_dbfs": -3.7497
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.0392,
+            "correlacao": 0.7984633,
+            "amostras_alteradas_pct": 51.0886
+          },
+          "reducao_de_ganho_maxima_db": 4.6423,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Voz e Jornalismo": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -20.0471,
+            "pico_dbfs": -8.8516
+          },
+          "diferenca": {
+            "rms_db_relativa": -1.5566,
+            "correlacao": 0.5677767,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 0.9404,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -21.1263,
+            "pico_dbfs": -3.2497
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.3718,
+            "correlacao": 0.8033625,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 2.3466,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -23.7102,
+            "pico_dbfs": -4.3386
+          },
+          "diferenca": {
+            "rms_db_relativa": -1.4033,
+            "correlacao": 0.5259523,
+            "amostras_alteradas_pct": 50.5384
+          },
+          "reducao_de_ganho_maxima_db": 3.8966,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Rock Aberto": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.1809,
+            "pico_dbfs": -8.1686
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.9387,
+            "correlacao": 0.8250157,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 1.408,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -20.1111,
+            "pico_dbfs": -3.4202
+          },
+          "diferenca": {
+            "rms_db_relativa": -9.6501,
+            "correlacao": 0.9601883,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.9534,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -21.7621,
+            "pico_dbfs": -4.447
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.2032,
+            "correlacao": 0.8517504,
+            "amostras_alteradas_pct": 51.168
+          },
+          "reducao_de_ganho_maxima_db": 3.9541,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Rock Denso": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.3634,
+            "pico_dbfs": -8.3709
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.4223,
+            "correlacao": 0.7997365,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.3797,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -20.4056,
+            "pico_dbfs": -3.7401
+          },
+          "diferenca": {
+            "rms_db_relativa": -8.706,
+            "correlacao": 0.9493267,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 2.1182,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -22.4231,
+            "pico_dbfs": -4.0256
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.2903,
+            "correlacao": 0.8113267,
+            "amostras_alteradas_pct": 51.0908
+          },
+          "reducao_de_ganho_maxima_db": 4.4737,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Pop Contemporâneo": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.3041,
+            "pico_dbfs": -8.3763
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.7899,
+            "correlacao": 0.8184296,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.3833,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -20.3488,
+            "pico_dbfs": -3.7654
+          },
+          "diferenca": {
+            "rms_db_relativa": -9.1155,
+            "correlacao": 0.9560335,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 2.0273,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -22.2613,
+            "pico_dbfs": -3.9743
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.6741,
+            "correlacao": 0.8324998,
+            "amostras_alteradas_pct": 51.1624
+          },
+          "reducao_de_ganho_maxima_db": 4.3908,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Urbano e Graves": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.663,
+            "pico_dbfs": -8.6471
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.6923,
+            "correlacao": 0.8157883,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.6382,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -20.5036,
+            "pico_dbfs": -3.662
+          },
+          "diferenca": {
+            "rms_db_relativa": -8.678,
+            "correlacao": 0.9509477,
+            "amostras_alteradas_pct": 99.9995
+          },
+          "reducao_de_ganho_maxima_db": 2.2119,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -22.5324,
+            "pico_dbfs": -4.0793
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.4567,
+            "correlacao": 0.8247291,
+            "amostras_alteradas_pct": 51.1928
+          },
+          "reducao_de_ganho_maxima_db": 4.6155,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Suave e Acústico": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.1389,
+            "pico_dbfs": -8.0508
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.5448,
+            "correlacao": 0.8512289,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.5057,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -19.8849,
+            "pico_dbfs": -3.1144
+          },
+          "diferenca": {
+            "rms_db_relativa": -10.3478,
+            "correlacao": 0.9659461,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 1.8653,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -21.3939,
+            "pico_dbfs": -4.6914
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.9917,
+            "correlacao": 0.8804853,
+            "amostras_alteradas_pct": 51.3007
+          },
+          "reducao_de_ganho_maxima_db": 3.4706,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Notícias Dinâmico": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -20.3644,
+            "pico_dbfs": -9.1818
+          },
+          "diferenca": {
+            "rms_db_relativa": -1.5146,
+            "correlacao": 0.5579036,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 0.667,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -21.4086,
+            "pico_dbfs": -3.2839
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.1967,
+            "correlacao": 0.7960675,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 2.4278,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -24.0166,
+            "pico_dbfs": -5.2829
+          },
+          "diferenca": {
+            "rms_db_relativa": -1.321,
+            "correlacao": 0.5124143,
+            "amostras_alteradas_pct": 50.5071
+          },
+          "reducao_de_ganho_maxima_db": 3.7923,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Esportes e Ao Vivo": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -20.1893,
+            "pico_dbfs": -8.8706
+          },
+          "diferenca": {
+            "rms_db_relativa": -2.5877,
+            "correlacao": 0.670714,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.4561,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -21.4785,
+            "pico_dbfs": -3.9894
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.9405,
+            "correlacao": 0.8907413,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 3.009,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -23.7586,
+            "pico_dbfs": -4.6892
+          },
+          "diferenca": {
+            "rms_db_relativa": -2.4874,
+            "correlacao": 0.6723695,
+            "amostras_alteradas_pct": 50.7463
+          },
+          "reducao_de_ganho_maxima_db": 4.8884,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Entrevistas e Voz Natural": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -20.642,
+            "pico_dbfs": -9.3839
+          },
+          "diferenca": {
+            "rms_db_relativa": -2.1426,
+            "correlacao": 0.6253576,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 1.2837,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -21.4657,
+            "pico_dbfs": -3.5678
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.3132,
+            "correlacao": 0.8609954,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 2.5735,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -23.8681,
+            "pico_dbfs": -5.6458
+          },
+          "diferenca": {
+            "rms_db_relativa": -2.1021,
+            "correlacao": 0.6254623,
+            "amostras_alteradas_pct": 50.6268
+          },
+          "reducao_de_ganho_maxima_db": 4.1143,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Música Dinâmica": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -18.9122,
+            "pico_dbfs": -7.8489
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.6035,
+            "correlacao": 0.8522702,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.263,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -19.6876,
+            "pico_dbfs": -3.0539
+          },
+          "diferenca": {
+            "rms_db_relativa": -10.8447,
+            "correlacao": 0.9686237,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 1.5554,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -21.0776,
+            "pico_dbfs": -4.6016
+          },
+          "diferenca": {
+            "rms_db_relativa": -6.2551,
+            "correlacao": 0.8850608,
+            "amostras_alteradas_pct": 51.3052
+          },
+          "reducao_de_ganho_maxima_db": 3.0475,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Audição em Ambientes Ruidosos": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.6987,
+            "pico_dbfs": -8.3521
+          },
+          "diferenca": {
+            "rms_db_relativa": -2.6663,
+            "correlacao": 0.680187,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.0061,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -20.802,
+            "pico_dbfs": -3.1902
+          },
+          "diferenca": {
+            "rms_db_relativa": -6.145,
+            "correlacao": 0.8844187,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 2.2033,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -23.037,
+            "pico_dbfs": -3.7318
+          },
+          "diferenca": {
+            "rms_db_relativa": -2.7092,
+            "correlacao": 0.6878331,
+            "amostras_alteradas_pct": 50.7511
+          },
+          "reducao_de_ganho_maxima_db": 4.2852,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Rádio Popular": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.4409,
+            "pico_dbfs": -8.4422
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.3729,
+            "correlacao": 0.7973168,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.3996,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -20.5669,
+            "pico_dbfs": -3.9017
+          },
+          "diferenca": {
+            "rms_db_relativa": -8.4952,
+            "correlacao": 0.9485204,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 2.2167,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -22.5866,
+            "pico_dbfs": -3.9988
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.201,
+            "correlacao": 0.8085705,
+            "amostras_alteradas_pct": 51.0886
+          },
+          "reducao_de_ganho_maxima_db": 4.6147,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Arrocha e Seresta": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.5082,
+            "pico_dbfs": -8.4634
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.6259,
+            "correlacao": 0.8112151,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.544,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -20.4895,
+            "pico_dbfs": -3.6963
+          },
+          "diferenca": {
+            "rms_db_relativa": -8.7661,
+            "correlacao": 0.9524331,
+            "amostras_alteradas_pct": 99.9995
+          },
+          "reducao_de_ganho_maxima_db": 2.2293,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -22.4487,
+            "pico_dbfs": -4.3207
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.4992,
+            "correlacao": 0.8256254,
+            "amostras_alteradas_pct": 51.1566
+          },
+          "reducao_de_ganho_maxima_db": 4.4896,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Dance e Eletrônica": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.8935,
+            "pico_dbfs": -9.0272
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.6447,
+            "correlacao": 0.815364,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.8018,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -21.1218,
+            "pico_dbfs": -4.5826
+          },
+          "diferenca": {
+            "rms_db_relativa": -7.9578,
+            "correlacao": 0.9501038,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 2.7791,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -23.2219,
+            "pico_dbfs": -3.9046
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.1301,
+            "correlacao": 0.818822,
+            "amostras_alteradas_pct": 51.1933
+          },
+          "reducao_de_ganho_maxima_db": 5.1509,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Clássicos e Flashback": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.3258,
+            "pico_dbfs": -8.2482
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.8758,
+            "correlacao": 0.8227288,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.5295,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -20.1528,
+            "pico_dbfs": -3.2927
+          },
+          "diferenca": {
+            "rms_db_relativa": -9.4735,
+            "correlacao": 0.9581608,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 2.0601,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -21.8369,
+            "pico_dbfs": -4.7828
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.1631,
+            "correlacao": 0.851149,
+            "amostras_alteradas_pct": 51.1678
+          },
+          "reducao_de_ganho_maxima_db": 3.8873,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Festival e Alta Energia": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.6467,
+            "pico_dbfs": -8.6564
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.2208,
+            "correlacao": 0.7895972,
+            "amostras_alteradas_pct": 99.9992
+          },
+          "reducao_de_ganho_maxima_db": 1.4621,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -20.9312,
+            "pico_dbfs": -4.2948
+          },
+          "diferenca": {
+            "rms_db_relativa": -7.8012,
+            "correlacao": 0.9407261,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 2.587,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -23.1019,
+            "pico_dbfs": -3.7458
+          },
+          "diferenca": {
+            "rms_db_relativa": -3.8247,
+            "correlacao": 0.7916907,
+            "amostras_alteradas_pct": 51.0852
+          },
+          "reducao_de_ganho_maxima_db": 4.9436,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Fala e Podcast Suave": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -21.0432,
+            "pico_dbfs": -9.7576
+          },
+          "diferenca": {
+            "rms_db_relativa": -1.9064,
+            "correlacao": 0.5973138,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.5405,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -21.6139,
+            "pico_dbfs": -3.7659
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.1614,
+            "correlacao": 0.8564246,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 2.7169,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -23.8882,
+            "pico_dbfs": -6.1984
+          },
+          "diferenca": {
+            "rms_db_relativa": -1.8123,
+            "correlacao": 0.5861213,
+            "amostras_alteradas_pct": 50.594
+          },
+          "reducao_de_ganho_maxima_db": 4.1296,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Valvulado Suave": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.1678,
+            "pico_dbfs": -8.2119
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.539,
+            "correlacao": 0.8511948,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.485,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -19.9333,
+            "pico_dbfs": -3.3865
+          },
+          "diferenca": {
+            "rms_db_relativa": -10.2708,
+            "correlacao": 0.965819,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.8317,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -21.4625,
+            "pico_dbfs": -4.958
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.9524,
+            "correlacao": 0.8802016,
+            "amostras_alteradas_pct": 51.3003
+          },
+          "reducao_de_ganho_maxima_db": 3.4085,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Valvulado para Locução": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -20.0777,
+            "pico_dbfs": -8.903
+          },
+          "diferenca": {
+            "rms_db_relativa": -1.5596,
+            "correlacao": 0.567603,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 0.9255,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -21.166,
+            "pico_dbfs": -3.646
+          },
+          "diferenca": {
+            "rms_db_relativa": -4.3513,
+            "correlacao": 0.8026038,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 2.2224,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -23.7859,
+            "pico_dbfs": -4.6224
+          },
+          "diferenca": {
+            "rms_db_relativa": -1.3954,
+            "correlacao": 0.5245674,
+            "amostras_alteradas_pct": 50.5386
+          },
+          "reducao_de_ganho_maxima_db": 3.6989,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    },
+    "MGA | Valvulado de Estúdio": {
+      "status": "ALTERA_AUDIO",
+      "sinais": {
+        "musica_multibanda": {
+          "entrada": {
+            "rms_dbfs": -17.1112,
+            "pico_dbfs": -6.3177
+          },
+          "saida": {
+            "rms_dbfs": -19.0734,
+            "pico_dbfs": -8.2913
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.473,
+            "correlacao": 0.8478884,
+            "amostras_alteradas_pct": 100.0
+          },
+          "reducao_de_ganho_maxima_db": 1.2246,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "voz_sintetica": {
+          "entrada": {
+            "rms_dbfs": -18.0192,
+            "pico_dbfs": -2.8008
+          },
+          "saida": {
+            "rms_dbfs": -19.8362,
+            "pico_dbfs": -3.5798
+          },
+          "diferenca": {
+            "rms_db_relativa": -10.4423,
+            "correlacao": 0.966294,
+            "amostras_alteradas_pct": 99.9997
+          },
+          "reducao_de_ganho_maxima_db": 1.5432,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 191760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        },
+        "variacao_dinamica": {
+          "entrada": {
+            "rms_dbfs": -18.497,
+            "pico_dbfs": -3.853
+          },
+          "saida": {
+            "rms_dbfs": -21.4288,
+            "pico_dbfs": -4.7349
+          },
+          "diferenca": {
+            "rms_db_relativa": -5.8528,
+            "correlacao": 0.8754207,
+            "amostras_alteradas_pct": 51.3017
+          },
+          "reducao_de_ganho_maxima_db": 3.1587,
+          "amostras_finitas": true,
+          "frames_comparados_alinhados": 383760,
+          "latencia_compensada_frames": 240,
+          "latencia_compensada_ms": 5.0
+        }
+      }
+    }
+  },
+  "resumo": {
+    "concluidos": 24,
+    "alteram_audio": [
+      "MGA | Transparente",
+      "MGA | Equilíbrio",
+      "MGA | Presença",
+      "MGA | Voz e Jornalismo",
+      "MGA | Rock Aberto",
+      "MGA | Rock Denso",
+      "MGA | Pop Contemporâneo",
+      "MGA | Urbano e Graves",
+      "MGA | Suave e Acústico",
+      "MGA | Notícias Dinâmico",
+      "MGA | Esportes e Ao Vivo",
+      "MGA | Entrevistas e Voz Natural",
+      "MGA | Música Dinâmica",
+      "MGA | Audição em Ambientes Ruidosos",
+      "MGA | Rádio Popular",
+      "MGA | Arrocha e Seresta",
+      "MGA | Dance e Eletrônica",
+      "MGA | Clássicos e Flashback",
+      "MGA | Festival e Alta Energia",
+      "MGA | Fala e Podcast Suave",
+      "MGA | Valvulado Suave",
+      "MGA | Valvulado para Locução",
+      "MGA | Valvulado de Estúdio"
+    ],
+    "nao_detectados": [],
+    "falhas": []
+  }
+}

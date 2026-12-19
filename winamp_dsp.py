@@ -8,7 +8,7 @@ import os
 import struct
 import sys
 import threading
-from ctypes import CFUNCTYPE, POINTER, Structure, byref, c_char_p, c_int, c_short, c_void_p
+from ctypes import CFUNCTYPE, POINTER, Structure, c_char_p, c_int, c_short, c_void_p
 
 import numpy as np
 
@@ -53,7 +53,7 @@ def list_modules(path):
     try:
         getter = lib.winampDSPGetHeader2
     except AttributeError:
-        raise RuntimeError("Esta DLL não é um plugin DSP do Winamp (winampDSPGetHeader2 não encontrado).")
+        raise RuntimeError("Esta DLL não é um plugin DSP do Winamp (winampDSPGetHeader2 não encontrado).") from None
     getter.restype = POINTER(Header)
     hdr = getter()
     if not hdr:
@@ -87,10 +87,11 @@ class WinampPlugin:
         out = np.array(x, dtype=np.float32, copy=True)
         n = out.shape[0]
         for i in range(0, n, CHUNK):
-            seg = np.ascontiguousarray(np.clip(out[i:i + CHUNK], -1.0, 1.0) * 32767.0, dtype="<i2")
+            # Arredonda (e não trunca) e usa a mesma escala na ida e na volta: sem erro de ganho nem distorção extra
+            seg = np.ascontiguousarray(np.rint(np.clip(out[i:i + CHUNK], -1.0, 1.0) * 32767.0), dtype="<i2")
             ptr = seg.ctypes.data_as(POINTER(c_short))
             self.mod.contents.ModifySamples(self.mod, ptr, seg.shape[0], 16, 2, int(sr))
-            out[i:i + CHUNK] = seg.astype(np.float32) / 32768.0
+            out[i:i + CHUNK] = seg.astype(np.float32) / 32767.0
         return out
 
     def configure(self):
@@ -166,6 +167,8 @@ class WinampChain:
         return [{"path": it["path"], "index": it["index"], "enabled": it["enabled"]} for it in self.items]
 
     def close(self):
-        for it in self.items:
-            if it["plugin"]:
-                it["plugin"].close()
+        with self._lock:                      # evita fechar um plugin enquanto o áudio ainda o está usando
+            for it in self.items:
+                if it["plugin"]:
+                    it["plugin"].faulted = True
+                    it["plugin"].close()

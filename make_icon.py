@@ -1,7 +1,6 @@
 """Gera icon.png e icon.ico (ferramenta de desenvolvimento; os arquivos gerados já vêm no projeto)."""
 import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
-import math
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QBrush, QColor, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath, QPen, QRadialGradient
 

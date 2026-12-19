@@ -149,6 +149,7 @@ class Vst2Plugin:
     def __init__(self, path, sr=48000, block=4096, on_resize=None):
         self.path, self.sr, self.block, self.on_resize = path, float(sr), int(block), on_resize
         self.editor_open = False
+        self._closed = False
         if sys.platform == "win32":
             mach = pe_machine(path)
             mine = "x64" if struct.calcsize("P") == 8 else "x86"
@@ -258,6 +259,8 @@ class Vst2Plugin:
     # ------------------------------------------------------------------ áudio
     def process(self, x):
         """x: (frames, 2) float32 -> (frames, 2) float32."""
+        if self._closed:                       # nunca chamar o plugin depois de effClose (violação de acesso)
+            return np.array(x, np.float32, copy=True)
         n = x.shape[0]
         out = np.empty((n, 2), np.float32)
         for s in range(0, n, self.block):
@@ -320,7 +323,7 @@ class Vst2Plugin:
         return self.editor_rect()
 
     def idle(self):
-        if self.editor_open:
+        if self.editor_open and not self._closed:
             self._disp(effEditIdle)
 
     def close_editor(self):
@@ -329,8 +332,11 @@ class Vst2Plugin:
             self._disp(effEditClose)
 
     def close(self):
+        if self._closed:
+            return
         try:
             self.close_editor()
+            self._closed = True
             self._disp(effStopProcess)
             self._disp(effMainsChanged, value=0)
             self._disp(effClose)

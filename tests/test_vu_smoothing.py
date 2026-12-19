@@ -8,37 +8,56 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from PySide6.QtWidgets import QApplication
-from widgets import LevelMeter, StationLedMeter
+from widgets import LevelMeter, StationLedMeter, RELEASE_DB_PER_S
 from engine import LoudnessMeter
 
 
 def main():
     app = QApplication.instance() or QApplication([])
     station = StationLedMeter()
+    DT = 1 / 40
     station.set_levels(-12.0, -18.0)
     assert station.left == -30.0 and station.right == -30.0, "O VU não pode saltar diretamente para a amostra."
-    previous = station.left
-    attack_steps = 0
-    for _ in range(8):
-        station.advance()
-        assert previous <= station.left <= -12.0, "Ataque do VU não pode retroceder nem ultrapassar o alvo."
-        if station.left > previous:
-            attack_steps += 1
-        previous = station.left
-    assert attack_steps >= 2, "Ataque do VU precisa avançar gradualmente."
-    assert abs(station.left - (-12.0)) < 0.1, "Ataque do VU não alcançou o alvo."
-    assert station.left > -20.0, "Ataque do VU está excessivamente lento."
+    station.advance(dt=DT)
+    assert -30.0 < station.left <= -12.0, "O ataque deve começar já no primeiro quadro."
+    for _ in range(4):
+        station.advance(dt=DT)
+    assert abs(station.left - (-12.0)) < 0.1 and abs(station.right - (-18.0)) < 0.1, "Ataque não alcançou o alvo."
 
-    station.set_levels(-50.0, -55.0)
-    previous = station.left
-    release_steps = 0
+    # Queda linear em dB/s, independente do FPS: 24 dB/s => 1 s cai 24 dB, tanto a 40 quanto a 20 FPS.
+    for fps in (40, 20):
+        station.set_levels(-3.0, -3.0)
+        for _ in range(10):
+            station.advance(dt=1 / fps)
+        station.set_levels(-90.0, -90.0)
+        start = station.left
+        for _ in range(fps):
+            station.advance(dt=1 / fps)
+        assert abs((start - station.left) - RELEASE_DB_PER_S) < 0.2, "Queda deve ser ~24 dB/s em qualquer FPS."
+    steps, prev = set(), station.left
+    station.set_levels(-3.0, -3.0)
+    for _ in range(10):
+        station.advance(dt=DT)
+    station.set_levels(-90.0, -90.0)
+    prev = station.left
     for _ in range(8):
-        station.advance()
-        assert -50.0 <= station.left <= previous, "Release do VU não pode avançar nem cair abaixo do alvo."
-        if station.left < previous:
-            release_steps += 1
-        previous = station.left
-    assert release_steps >= 2, "Release precisa ser gradual."
+        station.advance(dt=DT)
+        steps.add(round(prev - station.left, 3))
+        prev = station.left
+    assert len(steps) == 1, "A queda precisa ser uniforme (sem degraus)."
+
+    main_meter = LevelMeter()
+    main_meter.set_levels(-6.0, -9.0, -12.0, -15.0)
+    assert main_meter.l == -90.0 and main_meter.il == -90.0, "Medidor principal não pode saltar diretamente."
+    main_meter.advance(dt=DT)
+    assert -90.0 < main_meter.l <= -6.0 and -90.0 < main_meter.il <= -12.0
+    main_meter.advance(dt=DT)
+    assert main_meter.l > -90.0
+
+    station.set_levels(-3.0, 9.0)
+    for _ in range(20):
+        station.advance(dt=DT)
+    assert abs(station.left - (-3.0)) < 0.1 and abs(station.right - 9.0) < 0.1
 
     # VU horizontal retangular restaurado: 44 segmentos, −21…+12 dB.
     assert StationLedMeter.SEGMENTS == 44
@@ -51,18 +70,6 @@ def main():
     assert StationLedMeter._zone_color(6.0).name() == "#ff8c24"
     assert StationLedMeter._zone_color(9.0).name() == "#f04438"
 
-    main_meter = LevelMeter()
-    main_meter.set_levels(-6.0, -9.0, -12.0, -15.0)
-    assert main_meter.l == -90.0 and main_meter.il == -90.0, "Medidor principal não pode saltar diretamente."
-    main_meter.advance()
-    assert -90.0 < main_meter.l < -6.0 and -90.0 < main_meter.il < -12.0
-    main_meter.advance()
-    assert main_meter.l > -90.0
-
-    station.set_levels(-3.0, 9.0)
-    for _ in range(20):
-        station.advance()
-    assert abs(station.left - (-3.0)) < 0.1 and abs(station.right - 9.0) < 0.1
     station.set_levels(-90.0, -90.0)
     station.resize(600, 66)
     station.show()

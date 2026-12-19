@@ -13,7 +13,6 @@ import socket
 import struct
 import sys
 import threading
-import time
 
 import numpy as np
 
@@ -116,6 +115,8 @@ class _Host:
             data = self.audio_q.get()
             if data is None:
                 break
+            if len(data) < 4 or (len(data) - 4) % 8:          # bloco malformado: descarta, não derruba a thread
+                continue
             seq = data[:4]
             x = np.frombuffer(data, dtype="<f4", offset=4).reshape(-1, 2).astype(np.float32)
             with self.proc_lock:
@@ -265,6 +266,7 @@ class _Host:
                         win = self.windows.pop(pid, None)
                         if win is not None:
                             win.hide()
+                            win.deleteLater()
                         try:
                             if e["kind"] == "VST2":
                                 e["plugin"].close()

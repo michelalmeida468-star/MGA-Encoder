@@ -33,6 +33,9 @@ from winamp_dsp import WinampChain
 from settings import data_dir
 
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
+# O módulo wave não passa de 4 GiB e alguns players leem o tamanho com sinal (2 GiB):
+# a gravação é dividida em partes (_002, _003...) antes desse limite (~3 h a 48 kHz estéreo 16 bits).
+RECORD_SEGMENT_BYTES = 2 * 1024**3 - 4 * 1024**2
 INT_SR = 48000          # formato interno: 48 kHz estéreo (tudo é convertido para ele)
 FRAME_BYTES = 4         # int16 x 2 canais
 
@@ -306,7 +309,11 @@ class FFmpegProc:
                     self.log(f"ffmpeg: {txt}")
         except Exception:
             self.failed = True
-        if self.p.poll() not in (None, 0):
+        try:
+            code = self.p.wait(timeout=2)       # poll() logo após o EOF pode ainda devolver None
+        except subprocess.TimeoutExpired:
+            code = None
+        if code not in (None, 0):
             self.failed = True
 
     def write(self, data: bytes) -> bool:
@@ -480,6 +487,8 @@ class Destination:
         self.input_level_dbfs = [-90.0, -90.0]
         self.level_dbfs = [-90.0, -90.0]
         self.level_meter_db = [-90.0, -90.0]  # pico pré-limiter: escala visual −21…+12 dB
+        self._vu_lock = threading.Lock()
+        self._vu_peak = [-90.0, -90.0]        # maior pico desde a última leitura da interface
         self.level_rms_dbfs = [-90.0, -90.0]
         # Loudness do sinal final, depois do DSP, ganho de saída e limiter.
         self.loudness_meter = LoudnessMeter(INT_SR)
@@ -625,6 +634,7 @@ class Destination:
                 to_db(float(meter_peak[0])),
                 to_db(float(meter_peak[1] if len(meter_peak) > 1 else meter_peak[0]))
             ]
+            self._note_vu_peak(self.level_meter_db)
             self.output_clip_samples += int(np.count_nonzero(np.abs(pre_limiter) > 1.0))
         out = self.station_processor.apply_limiter(pre_limiter)
         if getattr(out, "ndim", 0) == 2 and out.shape[0]:
@@ -653,6 +663,22 @@ class Destination:
         else:
             self.last_audio_health = "Áudio normal"
         return out
+
+    def _note_vu_peak(self, levels):
+        lock = getattr(self, "_vu_lock", None)
+        if lock is None:
+            return
+        with lock:
+            self._vu_peak = [max(a, b) for a, b in zip(self._vu_peak, levels)]
+
+    def consume_vu_peak(self):
+        """Maior pico (dB) por canal desde a última chamada. A interface lê em ~40 Hz e não perde transientes."""
+        lock = getattr(self, "_vu_lock", None)
+        if lock is None:
+            return [-90.0, -90.0]
+        with lock:
+            peak, self._vu_peak = self._vu_peak, [-90.0, -90.0]
+        return peak
 
     def log(self, msg):
         self.eng._log(f"[{self.cfg.get('name', '?')}] {msg}")
@@ -1042,9 +1068,10 @@ class Destination:
                 _register_recording(path, self.id, self.cfg.get("name", "Estação"))
             except Exception:
                 recorder.close()
-                raise RuntimeError("Não foi possível criar o registro de recuperação da gravação.")
+                raise RuntimeError("Não foi possível criar o registro de recuperação da gravação.") from None
             self._recorder = recorder
             self.recording_path = path
+            self._record_base, self._record_part, self._record_bytes = path, 1, 0
             self.recording_started_at = time.monotonic()
             self.recording_error = None
             self._record_sync_at = time.monotonic()
@@ -1057,7 +1084,10 @@ class Destination:
             path, self.recording_path = self.recording_path, None
             self.recording_started_at = None
             if recorder is not None:
-                recorder.close()
+                try:
+                    recorder.close()
+                except Exception as exc:
+                    self.event("erro", f"Falha ao finalizar o WAV: {exc}")
             if path:
                 _remember_recording(path, self.id, self.cfg.get("name", "Estação"))
                 _unregister_recording(path)
@@ -1065,17 +1095,49 @@ class Destination:
             self.event("info", f"Gravação WAV finalizada: {os.path.basename(path)}")
         return path
 
+    _record_base, _record_part, _record_bytes = None, 1, 0
+
+    def _rotate_recording_locked(self):
+        """Abre a próxima parte do WAV antes de fechar a atual (chamar com _record_lock)."""
+        old, old_path = self._recorder, self.recording_path
+        root, ext = os.path.splitext(self._record_base or old_path)
+        part = self._record_part + 1
+        new_path = f"{root}_{part:03d}{ext}"
+        new = wave.open(new_path, "wb")
+        try:
+            new.setnchannels(2)
+            new.setsampwidth(2)
+            new.setframerate(INT_SR)
+            _register_recording(new_path, self.id, self.cfg.get("name", "Estação"))
+        except Exception:
+            new.close()
+            raise
+        self._recorder, self.recording_path = new, new_path
+        self._record_part, self._record_bytes = part, 0
+        try:
+            old.close()
+        except Exception as exc:
+            self.event("erro", f"Falha ao finalizar a parte anterior do WAV: {exc}")
+        _remember_recording(old_path, self.id, self.cfg.get("name", "Estação"))
+        _unregister_recording(old_path)
+        self.event("info", f"Gravação WAV dividida: continua em {os.path.basename(new_path)}")
+
     def write(self, pcm: bytes):
         with self._record_lock:
             recorder = self._recorder
             if recorder is not None:
                 try:
                     recorder.writeframesraw(pcm)
+                    self._record_bytes += len(pcm)
                     now = time.monotonic()
                     if now - getattr(self, "_record_sync_at", 0.0) >= 5.0:
-                        recorder._file.flush()
-                        os.fsync(recorder._file.fileno())
+                        fh = getattr(recorder, "_file", None)   # atributo interno do wave
+                        if fh is not None:
+                            fh.flush()
+                            os.fsync(fh.fileno())
                         self._record_sync_at = now
+                    if self._record_bytes >= RECORD_SEGMENT_BYTES:
+                        self._rotate_recording_locked()
                 except Exception as exc:
                     self.recording_error = str(exc)
                     try:
@@ -1339,6 +1401,9 @@ class Engine:
         self.log_q = queue.Queue()
         self.level = [-90.0, -90.0]
         self.in_level = [-90.0, -90.0]
+        self._vu_lock = threading.Lock()
+        self._vu_in = [-90.0, -90.0]
+        self._vu_out = [-90.0, -90.0]
         self.dests = {}
         self.now_playing = ""
         self.station_now_playing = {}
@@ -1524,6 +1589,20 @@ class Engine:
         p = np.abs(x).max(axis=0)
         return [to_db(p[0]), to_db(p[1]) if len(p) > 1 else to_db(p[0])]
 
+    def _note_main_peak(self, in_peak, out_peak):
+        with self._vu_lock:
+            if in_peak is not None:
+                self._vu_in = [max(a, b) for a, b in zip(self._vu_in, in_peak)]
+            if out_peak is not None:
+                self._vu_out = [max(a, b) for a, b in zip(self._vu_out, out_peak)]
+
+    def consume_vu(self):
+        """(entrada, saída): maior pico por canal desde a última leitura."""
+        with self._vu_lock:
+            inp, out = self._vu_in, self._vu_out
+            self._vu_in, self._vu_out = [-90.0, -90.0], [-90.0, -90.0]
+        return inp, out
+
     def _write_all(self, audio):
         """Distribui áudio sem bloquear: cada estação processa em seu próprio worker."""
         for d in list(self.dests.values()):
@@ -1563,6 +1642,7 @@ class Engine:
             # Medidor de entrada: nível bruto capturado, antes do fader de entrada (dBFS).
             raw_input_peak = self._peaks(blk)
             self.in_level = raw_input_peak
+            self._note_main_peak(raw_input_peak, None)
             # Mantém a lógica de início automático sensível ao sinal já ajustado pelo fader.
             blk = self.proc.apply_gain(blk)
             post_input_gain_peak = self._peaks(blk)
@@ -1587,7 +1667,6 @@ class Engine:
                         self._diag["processing_errors"] += 1
                     self._log(f"Erro no processamento de áudio — bypass ativado: {e}")
                     out = self.proc.apply_output_stage(blk)
-                safe_out = np.clip(out, -1.0, 1.0)
                 if streaming:
                     # A etapa de saída de cada estação aplica seu DSP, ganho e limiter próprios.
                     self._write_all(blk)
@@ -1600,6 +1679,7 @@ class Engine:
                 self.level = self._peaks(out)  # VU de saída: após DSP, plugins e fader final
             else:
                 self.level = post_input_gain_peak
+            self._note_main_peak(None, self.level)
             self._auto_logic(max(post_input_gain_peak))
 
     def _idle(self):
