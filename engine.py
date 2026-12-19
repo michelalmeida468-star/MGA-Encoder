@@ -1602,9 +1602,8 @@ class Engine:
     def _auto_logic(self, lvl):
         now, a = time.time(), self.auto_cfg
         loud = lvl > a["threshold"]
-        if self.streaming:
-            self._sig_since = None
-            return
+        # A detecção continua ativa mesmo com outras estações no ar: assim,
+        # estações ainda paradas também podem iniciar sem tocar nas transmissões existentes.
         if not self.armed:                      # precisa de ~1 s de silêncio para rearmar
             if loud:
                 self._sil_since = None
