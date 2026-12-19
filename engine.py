@@ -1356,6 +1356,22 @@ class Engine:
         """Indica se existe ao menos uma estação transmitindo."""
         return any(destination.running for destination in self.dests.values())
 
+    def _persist_event(self, station, timestamp, kind, message):
+        """Grava eventos de estação/captura em arquivo sem interromper o motor."""
+        path = self.event_log
+        if not path:
+            return
+        try:
+            line = f"{time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(timestamp))} | {station} | {kind.upper()} | {message}\n"
+            with self._ev_lock:
+                folder = os.path.dirname(os.path.abspath(path))
+                if folder:
+                    os.makedirs(folder, exist_ok=True)
+                with open(path, "a", encoding="utf-8") as stream:
+                    stream.write(line)
+        except Exception as exc:
+            self._log(f"Não foi possível gravar o histórico de eventos: {exc}")
+
     def _log(self, msg):
         self.log_q.put(time.strftime("%H:%M:%S ") + msg)
 
