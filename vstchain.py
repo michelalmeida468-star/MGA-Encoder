@@ -18,6 +18,7 @@ import numpy as np
 
 from pluginhost import HDR, read_frame
 from vst2host import is_vst2_candidate, pe_machine
+from settings import data_dir
 
 AVAILABLE = True
 CREATE_NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
@@ -71,9 +72,15 @@ class VstChain:
         srv.settimeout(25)
         token = secrets.token_hex(8)
         try:
-            self._proc = subprocess.Popen(self._command(srv.getsockname()[1], token),
-                                          stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                          stderr=subprocess.DEVNULL, creationflags=CREATE_NO_WINDOW)
+            log_path = data_dir() / "vst_host.log"
+            log_path.parent.mkdir(parents=True, exist_ok=True)
+            # O descritor é herdado pelo processo filho; o Windows mantém sua cópia
+            # após o fechamento do handle do processo pai.
+            with log_path.open("a", encoding="utf-8", buffering=1) as host_log:
+                host_log.write(f"\\n[{time.strftime('%Y-%m-%d %H:%M:%S')}] Iniciando auxiliar: {self._command(srv.getsockname()[1], token)!r}\\n")
+                self._proc = subprocess.Popen(self._command(srv.getsockname()[1], token),
+                                              stdin=subprocess.DEVNULL, stdout=host_log,
+                                              stderr=subprocess.STDOUT, creationflags=CREATE_NO_WINDOW)
             conn, _ = srv.accept()
         except Exception as e:
             self._kill_proc()
