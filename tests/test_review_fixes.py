@@ -26,7 +26,7 @@ class WavRotationTests(unittest.TestCase):
         d.event = lambda kind, msg: d.events.append((kind, msg))
         d.recording_error = d.recording_started_at = None
         d._respawn_ev = threading.Event()
-        with tempfile.TemporaryDirectory() as tmp, \
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp, \
                 mock.patch.object(engine, "RECORD_SEGMENT_BYTES", 4000), \
                 mock.patch.object(engine, "_register_recording"), \
                 mock.patch.object(engine, "_unregister_recording"), \
@@ -201,7 +201,7 @@ class IcecastTlsTests(unittest.TestCase):
                     channels=2, password="segredo", tls=tls)
 
     def test_untrusted_certificate_is_refused(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             srv, _crt, _seen = self._server(tmp)
             with self.assertRaises(servers.ConnectError) as cm:
                 servers.connect_source(self.cfg(srv.getsockname()[1], True))
@@ -210,7 +210,7 @@ class IcecastTlsTests(unittest.TestCase):
 
     def test_trusted_certificate_connects_and_encrypts_password(self):
         import ssl
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             srv, crt, seen = self._server(tmp)
             real = ssl.create_default_context
             with mock.patch("ssl.create_default_context", lambda *a, **k: real(cafile=crt)):
@@ -263,7 +263,7 @@ class NoGlobalDspWorkTests(unittest.TestCase):
     def test_idle_global_processor_does_no_work_and_audio_passes_unchanged(self):
         import types
         import numpy as np
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
             e = engine.Engine("ffmpeg", event_log=os.path.join(tmp, "e.log"))
             calls = []
 

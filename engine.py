@@ -2,6 +2,7 @@
 import collections
 import os
 import queue
+import shutil
 import json
 import struct
 import subprocess
@@ -1559,6 +1560,86 @@ class Engine:
         self._gen += 1
         return self._gen
 
+    # ---- captura: chamados pelo thread de áudio do driver. Nunca podem lançar exceção. ----
+    CLIP_LEVEL = 0.99885          # -0,01 dBFS, o mesmo limite mostrado na tela de Status
+
+    def _diag_callback(self, indata, status, frames):
+        """Contadores baratos do driver (blocos, avisos, overflow/underflow, clipping)."""
+        try:
+            overflow = underflow = False
+            if status:
+                over = getattr(status, "input_overflow", None)
+                if over is None:                       # PyAudio entrega um inteiro (bit 0 = underflow, bit 1 = overflow)
+                    code = int(status)
+                    overflow, underflow = bool(code & 0x2), bool(code & 0x1)
+                else:                                  # sounddevice entrega CallbackFlags
+                    overflow, underflow = bool(over), bool(getattr(status, "input_underflow", False))
+            clipped = int(np.count_nonzero(np.abs(indata) >= self.CLIP_LEVEL)) if getattr(indata, "size", 0) else 0
+            with self._diag_lock:
+                d = self._diag
+                d["callback_blocks"] += 1
+                d["last_callback"] = time.time()
+                d["last_block_frames"] = int(frames)
+                if status:
+                    d["callback_status"] += 1
+                d["input_overflows"] += int(overflow)
+                d["input_underflows"] += int(underflow)
+                if clipped:
+                    d["clipped_blocks"] += 1
+                    d["clipped_samples"] += clipped
+        except Exception:
+            pass
+
+    def _enqueue_audio(self, gen, block):
+        """Entrega o bloco ao thread de processamento. Fila cheia: descarta o mais antigo (latência limitada)."""
+        dropped = False
+        try:
+            self._aq.put_nowait((gen, block))
+        except queue.Full:
+            try:
+                self._aq.get_nowait()
+            except queue.Empty:
+                pass
+            try:
+                self._aq.put_nowait((gen, block))
+            except queue.Full:
+                pass
+            dropped = True
+        size = self._aq.qsize()
+        with self._diag_lock:
+            if dropped:
+                self._diag["queue_drops"] += 1
+            if size > self._diag["max_queue"]:
+                self._diag["max_queue"] = size
+
+    def diagnostics(self):
+        """Instantâneo para a tela de Status: captura, fila, DSP e encoders."""
+        with self._diag_lock:
+            d = dict(self._diag)
+        cap = self._cap
+        dests = list(self.dests.values())
+        procs = 0
+        for x in dests:
+            proc = getattr(x, "_proc", None)
+            popen = getattr(proc, "p", None)
+            if popen is not None and popen.poll() is None:
+                procs += 1
+        d.update(
+            capturing=cap is not None,
+            capture_kind=(cap or {}).get("kind", "—"),
+            device=(cap or {}).get("device", "—"),
+            sample_rate=(cap or {}).get("sr", 0),
+            channels=(cap or {}).get("ch", 0),
+            queue_size=self._aq.qsize(),
+            queue_capacity=self._aq.maxsize,
+            capture_stalled=bool(self._capture_stalled),
+            dsp_faulted=bool(getattr(self.proc, "faulted", False)),
+            ffmpeg_available=bool(self.ffmpeg) and (os.path.isfile(self.ffmpeg) or shutil.which(self.ffmpeg) is not None),
+            encoder_processes=procs,
+            running_destinations=sum(1 for x in dests if x.running),
+        )
+        return d
+
     def _start_input(self, label):
         if sd is None:
             raise RuntimeError("Biblioteca de áudio 'sounddevice' indisponível.")
@@ -1574,8 +1655,12 @@ class Engine:
         sr, ch, gen = int(info["default_samplerate"]), max(1, min(2, int(info["max_input_channels"]))), self._next_gen()
 
         def cb(indata, frames, time_info, status):
-            self._diag_callback(indata, status, frames)
-            self._enqueue_audio(gen, indata.copy())
+            try:
+                self._diag_callback(indata, status, frames)
+                self._enqueue_audio(gen, indata.copy())
+            except Exception:
+                with self._diag_lock:
+                    self._diag["capture_errors"] += 1
         stream = sd.InputStream(device=idx, channels=ch, samplerate=sr, blocksize=1024, dtype="float32", callback=cb)
         stream.start()
         self._cap = dict(kind="input", sr=sr, ch=ch, gen=gen, device=info["name"],
