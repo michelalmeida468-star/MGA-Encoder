@@ -3,6 +3,7 @@ import base64
 import json
 import re
 import socket
+import ssl
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -49,6 +50,30 @@ def _recv_headers(sock, limit=8192) -> bytes:
     return buf
 
 
+def _use_tls(cfg) -> bool:
+    """TLS (HTTPS) só existe no Icecast; o protocolo de fonte do Shoutcast é TCP puro."""
+    return bool(cfg.get("tls")) and _protocol_type(cfg["server_type"]) == ICECAST
+
+
+def _base_url(cfg) -> str:
+    return f"{'https' if _use_tls(cfg) else 'http'}://{cfg['host'].strip()}:{int(cfg['port'])}"
+
+
+def _open_connection(cfg, host, port) -> socket.socket:
+    sock = socket.create_connection((host, port), timeout=8)
+    if not _use_tls(cfg):
+        return sock
+    try:                                   # certificado e nome do servidor são verificados
+        return ssl.create_default_context().wrap_socket(sock, server_hostname=host)
+    except ssl.SSLCertVerificationError as e:
+        sock.close()
+        raise ConnectError(f"certificado do servidor recusado ({e.verify_message}). "
+                           "Confira o endereço e a data do computador.") from e
+    except OSError:
+        sock.close()
+        raise
+
+
 def connect_source(cfg) -> socket.socket:
     """Abre a conexão de fonte e devolve o socket pronto para receber áudio."""
     st = _protocol_type(cfg["server_type"])
@@ -62,7 +87,7 @@ def connect_source(cfg) -> socket.socket:
     br = int(cfg["bitrate"])
     try:
         if st == ICECAST:
-            sock = socket.create_connection((host, port), timeout=8)
+            sock = _open_connection(cfg, host, port)
             user = cfg.get("username") or "source"
             lines = [
                 f"PUT {_mount(cfg)} HTTP/1.1",
@@ -124,7 +149,7 @@ def fetch_stats(cfg):
     st = _protocol_type(cfg["server_type"])
     host, port = cfg["host"].strip(), int(cfg["port"])
     if st == ICECAST:
-        data = json.loads(_http_get(f"http://{host}:{port}/status-json.xsl"))
+        data = json.loads(_http_get(f"{_base_url(cfg)}/status-json.xsl"))
         src = data.get("icestats", {}).get("source")
         if not src:
             return None
@@ -155,7 +180,7 @@ def update_metadata(cfg, title: str):
          else urllib.parse.quote(title, encoding="utf-8"))
     try:
         if st == ICECAST:
-            url = (f"http://{host}:{port}/admin/metadata?mount={urllib.parse.quote(_mount(cfg))}"
+            url = (f"{_base_url(cfg)}/admin/metadata?mount={urllib.parse.quote(_mount(cfg))}"
                    f"&mode=updinfo&song={t}&charset=UTF-8")
             _http_get(url, auth=f"{cfg.get('username') or 'source'}:{cfg['password']}")
         elif st == SC1:

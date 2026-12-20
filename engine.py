@@ -224,6 +224,53 @@ def to_db(v) -> float:
     return 20.0 * float(np.log10(max(float(v), 1e-5)))
 
 
+try:
+    from scipy.signal import resample_poly as _resample_poly
+except Exception:                                   # sem scipy: pico de amostra no lugar do pico verdadeiro
+    _resample_poly = None
+
+METER_MODES = ("peak", "truepeak", "rms")
+
+
+def true_peak_channels(x):
+    """Pico verdadeiro (ITU-R BS.1770 Anexo 2): sobreamostragem 4x para achar picos entre as amostras."""
+    x = np.asarray(x, dtype=np.float32)
+    if _resample_poly is not None and x.ndim == 2 and x.shape[0] >= 8:
+        try:
+            x = _resample_poly(x, 4, 1, axis=0)
+        except Exception:
+            pass
+    p = np.abs(x).max(axis=0)
+    return [to_db(p[0]), to_db(p[1]) if len(p) > 1 else to_db(p[0])]
+
+
+class RmsMeter:
+    """Nível RMS com integração de ~300 ms (balística de VU), contínuo entre os blocos."""
+    TAU = 0.065      # constante de tempo de 1ª ordem: ~99% em 300 ms
+
+    def __init__(self):
+        self.power = np.zeros(2, dtype=np.float64)
+
+    def process(self, x, sr=48000):
+        x = np.asarray(x, dtype=np.float32)
+        if x.ndim == 2 and x.shape[0]:
+            ms = np.mean(np.square(x, dtype=np.float64), axis=0)
+            if ms.shape[0] == 1:
+                ms = np.repeat(ms, 2)
+            self.power += (ms[:2] - self.power) * (1.0 - float(np.exp(-x.shape[0] / float(sr) / self.TAU)))
+        return [to_db(float(np.sqrt(v))) for v in self.power]
+
+
+def meter_levels(mode, x, rms: "RmsMeter", sr=48000):
+    """Níveis (dB) por canal no modo escolhido: peak, truepeak ou rms."""
+    if mode == "truepeak":
+        return true_peak_channels(x)
+    if mode == "rms":
+        return rms.process(x, sr)
+    p = np.abs(x).max(axis=0)
+    return [to_db(p[0]), to_db(p[1]) if len(p) > 1 else to_db(p[0])]
+
+
 def list_input_devices():
     """[(rótulo, índice)] das entradas de áudio (microfone, linha, mesa, mixagem estéreo...)."""
     out = []
@@ -489,6 +536,7 @@ class Destination:
         self.level_meter_db = [-90.0, -90.0]  # pico pré-limiter: escala visual −21…+12 dB
         self._vu_lock = threading.Lock()
         self._vu_peak = [-90.0, -90.0]        # maior pico desde a última leitura da interface
+        self._rms_meter = RmsMeter()
         self.level_rms_dbfs = [-90.0, -90.0]
         # Loudness do sinal final, depois do DSP, ganho de saída e limiter.
         self.loudness_meter = LoudnessMeter(INT_SR)
@@ -630,10 +678,14 @@ class Destination:
         pre_limiter = self.station_processor.apply_output_gain(processed)
         if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
             meter_peak = np.max(np.abs(pre_limiter), axis=0)
-            self.level_meter_db = [
-                to_db(float(meter_peak[0])),
-                to_db(float(meter_peak[1] if len(meter_peak) > 1 else meter_peak[0]))
-            ]
+            mode = getattr(self.eng, "meter_mode", "peak")
+            if mode == "peak":
+                self.level_meter_db = [
+                    to_db(float(meter_peak[0])),
+                    to_db(float(meter_peak[1] if len(meter_peak) > 1 else meter_peak[0]))
+                ]
+            else:
+                self.level_meter_db = meter_levels(mode, pre_limiter, self._rms_meter, INT_SR)
             self._note_vu_peak(self.level_meter_db)
             self.output_clip_samples += int(np.count_nonzero(np.abs(pre_limiter) > 1.0))
         out = self.station_processor.apply_limiter(pre_limiter)
@@ -1401,6 +1453,8 @@ class Engine:
         self.log_q = queue.Queue()
         self.level = [-90.0, -90.0]
         self.in_level = [-90.0, -90.0]
+        self.meter_mode = "peak"              # peak | truepeak | rms (medidor de saída)
+        self._rms_main = RmsMeter()
         self._vu_lock = threading.Lock()
         self._vu_in = [-90.0, -90.0]
         self._vu_out = [-90.0, -90.0]
@@ -1658,9 +1712,9 @@ class Engine:
                             with self._diag_lock:
                                 self._diag["processing_errors"] += 1
                             self._log(f"Falha no DSP; processamento nativo desativado: {self.proc.last_error or 'erro não identificado'}")
-                    # O fader de saída e o limitador de segurança ficam depois de
-                    # todos os processadores/plugins e imediatamente antes do encoder.
-                    out = self.proc.apply_output_stage(out)
+                        # Só há etapa de saída global quando existe processamento global ativo. Sem ele nada
+                        # é aplicado aqui: o áudio vai direto às estações, que têm cadeia, ganho e limitador próprios.
+                        out = self.proc.apply_output_stage(out)
                 except Exception as e:
                     self.proc.faulted = True
                     with self._diag_lock:
@@ -1675,10 +1729,12 @@ class Engine:
                     self._diag["processed_blocks"] += 1
                     self._diag["last_processing_ms"] = elapsed_ms
                     self._diag["max_processing_ms"] = max(self._diag["max_processing_ms"], elapsed_ms)
-                    self._diag["output_clip_samples"] += int(np.count_nonzero(np.abs(out) > 1.0))
-                self.level = self._peaks(out)  # VU de saída: após DSP, plugins e fader final
+                    if out is not blk:                    # sem processamento global, não há o que contar aqui
+                        self._diag["output_clip_samples"] += int(np.count_nonzero(np.abs(out) > 1.0))
+                self.level = meter_levels(self.meter_mode, out, self._rms_main, INT_SR)  # após DSP, plugins e fader final
             else:
-                self.level = post_input_gain_peak
+                self.level = (post_input_gain_peak if self.meter_mode == "peak"
+                              else meter_levels(self.meter_mode, blk, self._rms_main, INT_SR))
             self._note_main_peak(None, self.level)
             self._auto_logic(max(post_input_gain_peak))
 

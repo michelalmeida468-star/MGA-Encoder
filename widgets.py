@@ -397,6 +397,19 @@ class Fader(QWidget):
         p.drawText(led, Qt.AlignCenter, "CLIP")
 
 
+def lufs_status(value, target=-16.0):
+    """(cor, dica) da leitura de LUFS em relação ao alvo: verde ±1 LU, amarelo ±3 LU, vermelho além disso."""
+    if value is None or value < -70.0:
+        return "#8a94a6", "Sem sinal suficiente para medir."
+    delta = float(value) - float(target)
+    side = "acima" if delta > 0 else "abaixo"
+    if abs(delta) <= 1.0:
+        return "#3ddc84", f"No alvo ({target:.1f} LUFS): {delta:+.1f} LU."
+    if abs(delta) <= 3.0:
+        return "#ffb020", f"{abs(delta):.1f} LU {side} do alvo ({target:.1f} LUFS)."
+    return "#ff5a5f", f"{abs(delta):.1f} LU {side} do alvo ({target:.1f} LUFS)."
+
+
 ATTACK_TAU_S = 0.008        # ataque: ~8 ms (o pico real já vem acumulado entre quadros)
 RELEASE_DB_PER_S = 24.0     # queda linear: previsível e sem "degraus", como um medidor de pico de verdade
 

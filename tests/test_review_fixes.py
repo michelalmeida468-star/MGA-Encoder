@@ -157,10 +157,137 @@ if __name__ == "__main__":
 class PluginPoolTests(unittest.TestCase):
     def test_gui_uses_dedicated_io_pool_and_never_blocks_on_editor(self):
         import re
-        src = open(os.path.join(os.path.dirname(__file__), "..", "app_gui.py"), encoding="utf-8").read()
+        root = os.path.join(os.path.dirname(__file__), "..")
+        src = "".join(open(os.path.join(root, f), encoding="utf-8").read()
+                      for f in ("app_gui.py", "ui_common.py", "dest_dialog.py", "main_ui.py", "main_stations.py", "main_vst.py"))
         self.assertNotIn("QThreadPool.globalInstance().start(", src)      # nada concorre com o pool global
         self.assertIn("_IO_POOL = QThreadPool()", src)
         body = src[src.index("    def _vst_edit(self):"):src.index("    def _vst_move(self")]
         self.assertIn("_run_bg(", body)                                    # show_editor fora da thread gráfica
         self.assertNotIn("self.chain.show_editor(i)\n        except", body)
         self.assertIn("_station_vst_pending_editor", src)                  # duplo clique enfileirado, não ignorado
+
+
+@unittest.skipUnless(__import__("shutil").which("openssl"), "openssl não disponível")
+class IcecastTlsTests(unittest.TestCase):
+    def _server(self, tmp):
+        import socket
+        import ssl
+        import subprocess
+        crt, key = os.path.join(tmp, "c.pem"), os.path.join(tmp, "k.pem")
+        subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", key, "-out", crt,
+                        "-days", "1", "-subj", "/CN=localhost", "-addext", "subjectAltName=DNS:localhost"],
+                       check=True, capture_output=True)
+        ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+        ctx.load_cert_chain(crt, key)
+        srv = socket.socket()
+        srv.bind(("127.0.0.1", 0))
+        srv.listen(1)
+        seen = []
+
+        def serve():
+            try:
+                c, _ = srv.accept()
+                with ctx.wrap_socket(c, server_side=True) as t:
+                    seen.append(t.recv(4096))
+                    t.sendall(b"HTTP/1.1 200 OK\r\n\r\n")
+            except Exception as exc:                      # cliente recusou o certificado
+                seen.append(exc)
+        threading.Thread(target=serve, daemon=True).start()
+        return srv, crt, seen
+
+    def cfg(self, port, tls):
+        return dict(server_type="icecast", host="localhost", port=port, format="mp3", bitrate=128, samplerate=44100,
+                    channels=2, password="segredo", tls=tls)
+
+    def test_untrusted_certificate_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            srv, _crt, _seen = self._server(tmp)
+            with self.assertRaises(servers.ConnectError) as cm:
+                servers.connect_source(self.cfg(srv.getsockname()[1], True))
+            self.assertIn("certificado", str(cm.exception))
+            srv.close()
+
+    def test_trusted_certificate_connects_and_encrypts_password(self):
+        import ssl
+        with tempfile.TemporaryDirectory() as tmp:
+            srv, crt, seen = self._server(tmp)
+            real = ssl.create_default_context
+            with mock.patch("ssl.create_default_context", lambda *a, **k: real(cafile=crt)):
+                sock = servers.connect_source(self.cfg(srv.getsockname()[1], True))
+            self.assertTrue(hasattr(sock, "cipher") and sock.cipher())
+            sock.close()
+            time.sleep(0.2)
+            self.assertIn(b"Authorization: Basic", seen[0])
+            srv.close()
+
+    def test_tls_flag_is_ignored_for_shoutcast(self):
+        self.assertFalse(servers._use_tls(dict(server_type="shoutcast1", tls=True, host="h", port=1)))
+        self.assertEqual(servers._base_url(dict(server_type="icecast", tls=True, host="h", port=8443)), "https://h:8443")
+
+
+class MeterModeTests(unittest.TestCase):
+    def test_true_peak_sees_between_samples(self):
+        import numpy as np
+        n = np.arange(4800)
+        x = np.sin(2 * np.pi * 12000 * n / 48000 + np.pi / 4)        # amostras em ±0,707; pico real = 1,0
+        blk = np.stack([x, x], axis=1).astype(np.float32)
+        sample_db = engine.to_db(float(np.abs(blk).max()))
+        tp = engine.meter_levels("truepeak", blk, engine.RmsMeter())
+        self.assertAlmostEqual(sample_db, -3.0, delta=0.2)
+        self.assertGreater(tp[0], -0.6)                               # perto de 0 dBTP
+        self.assertEqual(engine.meter_levels("peak", blk, engine.RmsMeter())[0], sample_db)
+
+    def test_rms_converges_to_signal_rms_with_vu_ballistics(self):
+        import numpy as np
+        rms = engine.RmsMeter()
+        t = np.arange(1024)
+        blk = (0.5 * np.sin(2 * np.pi * 1000 * t / 48000)).astype(np.float32)
+        blk = np.stack([blk, blk], axis=1)
+        first = rms.process(blk)[0]
+        for _ in range(60):                                           # ~1,3 s
+            last = rms.process(blk)[0]
+        self.assertLess(first, last - 3)                              # sobe gradualmente (integração ~300 ms)
+        self.assertAlmostEqual(last, 20 * np.log10(0.5 / np.sqrt(2)), delta=0.1)
+
+    def test_lufs_target_band_colors(self):
+        from widgets import lufs_status
+        self.assertEqual(lufs_status(-16.4, -16.0)[0], "#3ddc84")
+        self.assertEqual(lufs_status(-14.0, -16.0)[0], "#ffb020")
+        self.assertEqual(lufs_status(-22.0, -16.0)[0], "#ff5a5f")
+        self.assertEqual(lufs_status(None)[0], "#8a94a6")
+        self.assertIn("acima", lufs_status(-12.0, -16.0)[1])
+
+
+class NoGlobalDspWorkTests(unittest.TestCase):
+    def test_idle_global_processor_does_no_work_and_audio_passes_unchanged(self):
+        import types
+        import numpy as np
+        with tempfile.TemporaryDirectory() as tmp:
+            e = engine.Engine("ffmpeg", event_log=os.path.join(tmp, "e.log"))
+            calls = []
+
+            def boom(*a, **k):
+                calls.append("output_stage")
+                raise AssertionError("etapa de saída global não deveria rodar")
+            e.proc = types.SimpleNamespace(active=lambda: False, apply_gain=lambda b: b, apply_output_stage=boom,
+                                           process=boom, faulted=False, last_error=None)
+            e._prep = lambda raw, cap: raw
+            e._cap = {"gen": 1, "device": "teste"}
+            e.process_when_idle = True
+            sent = []
+            e._write_all = lambda a: sent.append(a)
+            blk = (np.ones((1024, 2), np.float32) * 0.5)
+            e._aq.put((1, blk))
+            with mock.patch.object(engine.Engine, "streaming", new_callable=mock.PropertyMock, return_value=True):
+                t = threading.Thread(target=e._work, daemon=True)
+                t.start()
+                deadline = time.time() + 3
+                while e._aq.qsize() and time.time() < deadline:
+                    time.sleep(0.01)
+                time.sleep(0.2)
+                e._quit = True
+                t.join(2)
+            self.assertEqual(calls, [])
+            self.assertTrue(sent and np.array_equal(sent[0], blk))          # a estação recebe o áudio intacto
+            self.assertAlmostEqual(e.level[0], -6.02, delta=0.1)

@@ -37,6 +37,7 @@ DEST_DEFAULTS = {
     "server_type": "icecast",      # icecast | shoutcast1 | shoutcast2 | radioboss_cloud | internal
     "host": "localhost",
     "port": 8000,
+    "tls": False,                      # Icecast: conexão segura (HTTPS); exige a porta TLS do servidor
     "bind_host": "0.0.0.0",
     "max_listeners": 100,
     "auto_reconnect": True,
@@ -115,6 +116,8 @@ DEFAULTS = {
     "resume_destination_ids": [],
     "now_playing": "",
     "theme": "MGA Studio",
+    "meter_mode": "peak",   # peak | truepeak | rms
+    "lufs_target": -16.0,   # alvo da faixa colorida de LUFS
     "window_geometry": "",
     # RDS / título da música
     "rds_mode": "manual",          # manual | file | url
@@ -152,7 +155,7 @@ DEFAULTS = {
 # não entram nos perfis
 NON_PROFILE = {"start_with_windows", "start_minimized", "peak_listeners", "minimize_to_tray", "connect_on_open",
                "theme", "window_geometry", "light_mode", "splitter_sizes", "plugin_folders", "page_geoms",
-               "dsp_eq", "dsp_deesser"} | {
+               "dsp_eq", "dsp_deesser", "meter_mode", "lufs_target"} | {
     "alerts_enabled", "alert_grace_s", "alert_recovered", "alert_repeat_min", "alert_silence_min", "alert_tray",
     "alert_email", "smtp_provider", "smtp_host", "smtp_port", "smtp_security", "smtp_user", "smtp_pass", "mail_from",
     "mail_to", "alert_tg", "tg_token", "tg_chat"}
