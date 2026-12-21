@@ -38,6 +38,7 @@ DEST_DEFAULTS = {
     "host": "localhost",
     "port": 8000,
     "tls": False,                      # Icecast: conexão segura (HTTPS); exige a porta TLS do servidor
+    "auto_loudness": False,            # nivela o volume da estação para o alvo de LUFS (Opções)
     "bind_host": "0.0.0.0",
     "max_listeners": 100,
     "auto_reconnect": True,

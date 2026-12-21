@@ -6,13 +6,14 @@ import time
 
 from PySide6.QtCore import Qt, QTimer
 from PySide6.QtWidgets import (
-    QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
+    QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame, QHBoxLayout, QLabel,
     QLineEdit, QListWidget, QListWidgetItem, QMessageBox, QPushButton,
-    QScrollArea, QSpinBox, QTabWidget, QVBoxLayout, QWidget,
+    QScrollArea, QTabWidget, QVBoxLayout, QWidget,
 )
 
 import vstchain
 from engine import list_input_devices, list_output_devices
+from widgets import WheelComboBox as QComboBox, WheelSpinBox as QSpinBox
 from settings import (CUSTOM, PRESETS, PRESET_MAP)
 from ui_common import (QCheckBox, _AUDIO_DEVICE_CACHE, _IO_POOL, _PluginJob, _PluginJobSignals, resource, make_icon, validate_dest, WatermarkPage, SERVER_TYPES, SERVER_SHORT, SAMPLERATES, FORMAT_SHORT, FORMATS, BITRATES, _station_vst_configs_equal)  # noqa: F401
 
@@ -291,6 +292,12 @@ class DestDialog(QDialog):
         self.btn_station_vst_bypass.clicked.connect(self._station_vst_bypass)
         self.station_vst_list.itemDoubleClicked.connect(self._station_vst_item_double_clicked)
         self.station_vst_list.currentRowChanged.connect(self._station_vst_update_bypass_button)
+        self.chk_auto_loudness = QCheckBox("Nivelar o volume automaticamente para o alvo de loudness (Configurações > Opções)")
+        self.chk_auto_loudness.setToolTip(
+            "Mede o LUFS da saída desta estação e ajusta o ganho aos poucos (até ±12 dB) para mantê-lo no alvo, "
+            "com ou sem plugins. Em silêncio ou pausa o ajuste congela. O fader de nível continua valendo como ajuste "
+            "fino por cima do alvo, e o limitador protege os picos.")
+        f.addRow(self.chk_auto_loudness)
         f.addRow("Plugins desta estação:", self.station_vst_list)
         f.addRow(vst_buttons)
         self.lb_station_vst_status = QLabel("")
@@ -792,6 +799,7 @@ class DestDialog(QDialog):
         self.e_host.setText(c["host"])
         self.sp_port.setValue(int(c["port"]))
         self.chk_tls.setChecked(bool(c.get("tls", False)))
+        self.chk_auto_loudness.setChecked(bool(c.get("auto_loudness", False)))
         self.chk_auto_reconnect.setChecked(bool(c.get("auto_reconnect", True)))
         self.sp_reconnect_seconds.setValue(max(1, min(120, int(c.get("reconnect_interval", 5) or 5))))
         self.sp_reconnect_seconds.setEnabled(self.chk_auto_reconnect.isChecked())
@@ -859,6 +867,7 @@ class DestDialog(QDialog):
         c = dict(self.cfg)
         c.update(name=self.e_name.text().strip() or "Transmissão", auto_start=self.chk_auto.isChecked(),
                  server_type=self.cb_type.currentData(), host=self.e_host.text().strip(), port=self.sp_port.value(),
+                 auto_loudness=self.chk_auto_loudness.isChecked(),
                  tls=self.chk_tls.isChecked() and self.cb_type.currentData() in ("icecast", "radioboss_cloud"),
                  bind_host="0.0.0.0", max_listeners=self.sp_max_listeners.value(),
                  auto_reconnect=self.chk_auto_reconnect.isChecked(), reconnect_interval=self.sp_reconnect_seconds.value(),

@@ -52,6 +52,26 @@ class UiFeatureTests(unittest.TestCase):
         self.assertTrue(w.cb_meter_mode.isVisible() and w.sp_lufs_target.isVisible())   # não ficam no painel oculto
         w._pages["opts"].grab().save(os.path.join(_home.name, "opts.png"))
 
+    def test_lufs_target_presets_and_engine_sync(self):
+        w = self.window
+        w.cb_lufs_preset.setCurrentIndex(w.cb_lufs_preset.findData(-18.0))
+        w.cb_lufs_preset.activated.emit(w.cb_lufs_preset.currentIndex())
+        self.assertEqual(w.sp_lufs_target.value(), -18.0)
+        self.assertEqual(self.engine.lufs_target, -18.0)
+        w.sp_lufs_target.setValue(-15.5)                                # valor livre: preset vira "Personalizado"
+        self.assertEqual(w.cb_lufs_preset.currentText(), "Personalizado")
+        self.assertEqual(self.engine.lufs_target, -15.5)
+        w.sp_lufs_target.setValue(-16.0)
+        self.assertEqual(w.cb_lufs_preset.currentData(), -16.0)
+
+    def test_station_dialog_saves_auto_loudness(self):
+        cfg = new_destination()
+        dlg = DestDialog(cfg, engine=None)
+        self.assertFalse(dlg.result_cfg()["auto_loudness"])
+        dlg.chk_auto_loudness.setChecked(True)
+        self.assertTrue(dlg.result_cfg()["auto_loudness"])
+        dlg.close()
+
     def test_station_dialog_saves_tls_only_for_icecast(self):
         cfg = new_destination()
         cfg.update(server_type="icecast", tls=True, host="radio.exemplo", port=8443)

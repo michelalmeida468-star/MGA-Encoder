@@ -13,7 +13,7 @@ if "--plugin-host" in sys.argv:                     # processo auxiliar de plugi
         _host_log = _host_log_path.open("a", encoding="utf-8", buffering=1)
         sys.stdout = _host_log
         sys.stderr = _host_log
-        print(f"\\n===== AUXILIAR VST iniciado {__import__('time').strftime('%Y-%m-%d %H:%M:%S')} =====")
+        print(f"\n===== AUXILIAR VST iniciado {__import__('time').strftime('%Y-%m-%d %H:%M:%S')} =====")
         from pluginhost import run_host
         i = sys.argv.index("--plugin-host")
         run_host(sys.argv[i + 1], sys.argv[i + 2])
@@ -57,7 +57,7 @@ def install_crash_diagnostics():
         faulthandler.enable(file=_CRASH_LOG, all_threads=True)
 
         def report_exception(exc_type, exc_value, exc_tb):
-            _CRASH_LOG.write("\\n===== EXCEÇÃO NÃO TRATADA =====\\n")
+            _CRASH_LOG.write("\n===== EXCEÇÃO NÃO TRATADA =====\n")
             traceback.print_exception(exc_type, exc_value, exc_tb, file=_CRASH_LOG)
             _CRASH_LOG.flush()
             sys.__excepthook__(exc_type, exc_value, exc_tb)
@@ -65,7 +65,7 @@ def install_crash_diagnostics():
         sys.excepthook = report_exception
 
         def report_thread_exception(args):
-            _CRASH_LOG.write(f"\\n===== FALHA NA THREAD {args.thread.name if args.thread else 'desconhecida'} =====\\n")
+            _CRASH_LOG.write(f"\n===== FALHA NA THREAD {args.thread.name if args.thread else 'desconhecida'} =====\n")
             traceback.print_exception(args.exc_type, args.exc_value, args.exc_traceback, file=_CRASH_LOG)
             _CRASH_LOG.flush()
 
@@ -82,10 +82,10 @@ def install_crash_diagnostics():
             register_restart.restype = ctypes.c_long
             result = register_restart(None, 0)
             if result != 0 and _CRASH_LOG:
-                _CRASH_LOG.write(f"RegisterApplicationRestart falhou: HRESULT 0x{result & 0xffffffff:08X}\\n")
+                _CRASH_LOG.write(f"RegisterApplicationRestart falhou: HRESULT 0x{result & 0xffffffff:08X}\n")
         except Exception as exc:
             if _CRASH_LOG:
-                _CRASH_LOG.write(f"Não foi possível registrar retomada do Windows: {exc}\\n")
+                _CRASH_LOG.write(f"Não foi possível registrar retomada do Windows: {exc}\n")
 
 
 def resource(name):

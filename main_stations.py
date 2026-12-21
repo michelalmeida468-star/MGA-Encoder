@@ -700,7 +700,7 @@ class StationsMixin:
                     now_title = self.engine.station_now_playing.get(c["id"]) or self.engine.now_playing or c.get("station_title") or "Sem metadados"
                     visual["program"].setText(f"Programa  ·  {now_title}  ·  Fonte: {self._station_source_text(c)}")
                     gr = float(getattr(d, "last_gain_reduction_db", 0.0) or 0.0) if d else 0.0
-                    visual["processing"].setText(("● Processamento ativo" if active_processing else "○ Processamento inativo") + (f" · redução {gr:.1f} dB" if active_processing else ""))
+                    visual["processing"].setText(("● Processamento ativo" if active_processing else "○ Processamento inativo") + (f" · redução {gr:.1f} dB" if active_processing else "") + (f" · nivelamento {d.auto_level_db:+.1f} dB" if d is not None and c.get("auto_loudness") else ""))
         self._tbl_loading = False
 
     def _start_station_previews(self):

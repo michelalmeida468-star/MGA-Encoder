@@ -18,7 +18,6 @@ import alerts
 import dsp
 import themes
 from version import __version__
-from widgets import WheelGuard
 from engine import list_input_devices, list_output_devices, loopback_available, recover_interrupted_recordings, diagnose_recording_history
 from settings import (data_dir, get_windows_startup, set_windows_startup)
 
@@ -97,8 +96,8 @@ class MainWindow(UiBuildMixin, StationsMixin, VstMixin, QMainWindow):
         self._recovery_checkpoint_timer = QTimer(self)
         self._recovery_checkpoint_timer.timeout.connect(self._start_recovery_checkpoint)
         self._recovery_checkpoint_timer.start(15000)
-        self._wheel_guard = WheelGuard(self)                  # roda do mouse rola a página em vez de mexer em campos
-        QApplication.instance().installEventFilter(self._wheel_guard)
+        # (a roda do mouse rolar a página em vez de mexer nos campos agora é feito dentro de cada campo,
+        #  em widgets.py; não há mais filtro de eventos em Python no aplicativo inteiro)
         recovered, recovery_skipped = recover_interrupted_recordings()
         if recovered:
             lines = [f"{item['station_name']}: {item['path']}" for item in recovered]
@@ -151,6 +150,7 @@ class MainWindow(UiBuildMixin, StationsMixin, VstMixin, QMainWindow):
         self.cb_meter_mode.setCurrentIndex(max(0, self.cb_meter_mode.findData(c.get("meter_mode", "peak"))))
         self.sp_lufs_target.setValue(float(c.get("lufs_target", -16.0)))
         self._meter_mode_changed()
+        self._lufs_target_changed(self.sp_lufs_target.value())
         self.sp_gain.setValue(float(c["input_gain_db"]))
         self.sp_output_gain.setValue(float(c.get("output_gain_db", 0)))
         self.chk_auto.setChecked(bool(c["auto_start_on_signal"]))
@@ -170,6 +170,19 @@ class MainWindow(UiBuildMixin, StationsMixin, VstMixin, QMainWindow):
         engine_obj = getattr(self, "engine", None)
         if engine_obj is not None:
             engine_obj.meter_mode = mode
+
+    def _lufs_target_changed(self, value):
+        value = float(value)
+        self.cfg["lufs_target"] = value
+        engine_obj = getattr(self, "engine", None)
+        if engine_obj is not None:
+            engine_obj.lufs_target = value
+        presets = getattr(self, "cb_lufs_preset", None)
+        if presets is not None:
+            idx = presets.findData(value)
+            presets.blockSignals(True)
+            presets.setCurrentIndex(idx if idx >= 0 else presets.findData(None))
+            presets.blockSignals(False)
 
     def read_ui(self):
         self._read_alerts()

@@ -2,9 +2,9 @@
 import math
 import time
 
-from PySide6.QtCore import QEvent, QObject, QPointF, QRectF, Qt, Signal, QTimer
+from PySide6.QtCore import QPointF, QRectF, Qt, Signal, QTimer
 from PySide6.QtGui import QColor, QFont, QLinearGradient, QPainter, QPen, QPixmap, QWheelEvent
-from PySide6.QtWidgets import QAbstractSpinBox, QApplication, QComboBox, QScrollArea, QSizePolicy, QWidget, QSlider, QStyle, QStyleOptionSlider
+from PySide6.QtWidgets import QApplication, QComboBox, QDoubleSpinBox, QScrollArea, QSpinBox, QSizePolicy, QWidget, QSlider, QStyle, QStyleOptionSlider
 
 
 # ===== Escalas independentes: ganho dos faders (dB) e nível digital dos medidores (dBFS) =====
@@ -141,6 +141,18 @@ class SnapSlider(QSlider):
         painter.end()
 
 
+def forward_wheel_to_scroll_area(widget, ev):
+    """Reenvia a roda do mouse à página rolável que contém o campo (e consome o evento no campo)."""
+    parent = widget.parent()
+    while parent is not None and not isinstance(parent, QScrollArea):
+        parent = parent.parent()
+    if parent is not None:
+        fwd = QWheelEvent(ev.position(), ev.globalPosition(), ev.pixelDelta(), ev.angleDelta(),
+                          ev.buttons(), ev.modifiers(), ev.phase(), ev.inverted())
+        QApplication.sendEvent(parent.viewport(), fwd)
+    ev.accept()
+
+
 class Fader(QWidget):
     """Fader horizontal estilo mesa de som, com escala em dB e medidor de nível de entrada embaixo."""
     valueChanged = Signal(float)
@@ -213,6 +225,7 @@ class Fader(QWidget):
 
     def leaveEvent(self, ev):
         self._hovered = False
+        self._wheel_ok = False
         self.update()
         super().leaveEvent(ev)
 
@@ -235,6 +248,7 @@ class Fader(QWidget):
     def mousePressEvent(self, ev):
         if ev.button() == Qt.LeftButton:
             self._drag = True
+            self._wheel_ok = True
             self.setFocus()
             self.setValue(self.x_to_db(ev.position().x()), emit=True)
 
@@ -248,7 +262,16 @@ class Fader(QWidget):
     def mouseDoubleClickEvent(self, ev):
         self.setValue(0.0, emit=True)
 
+    _wheel_ok = False
+
+    def focusOutEvent(self, ev):
+        self._wheel_ok = False
+        super().focusOutEvent(ev)
+
     def wheelEvent(self, ev):
+        if not self._wheel_ok:                  # sem clicar antes, a roda rola a página
+            forward_wheel_to_scroll_area(self, ev)
+            return
         step = 0.1 if ev.modifiers() & Qt.ShiftModifier else (2.0 if ev.modifiers() & Qt.ControlModifier else 0.5)
         self.setValue(self._db + (1 if ev.angleDelta().y() > 0 else -1) * step, emit=True)
         ev.accept()
@@ -809,28 +832,43 @@ class StationLedMeter(QWidget):
         p.end()
 
 
-class WheelGuard(QObject):
-    """A roda do mouse ROLA a página. Só muda combo/número/fader se você tiver CLICADO nele e o mouse ainda estiver em cima."""
-    TYPES = (QComboBox, QAbstractSpinBox, Fader)
+class WheelGuardMixin:
+    """A roda do mouse ROLA a página. Só muda o campo se você o CLICOU e o mouse ainda estiver em cima.
 
-    def eventFilter(self, obj, ev):
-        if not isinstance(obj, self.TYPES):
-            return False
-        t = ev.type()
-        if t == QEvent.MouseButtonPress:
-            obj.setProperty("wheelOk", True)
-        elif t in (QEvent.Leave, QEvent.FocusOut):
-            obj.setProperty("wheelOk", False)
-        elif t == QEvent.Wheel and not obj.property("wheelOk"):
-            parent = obj.parent()
-            while parent is not None and not isinstance(parent, QScrollArea):
-                parent = parent.parent()
-            if parent is not None:
-                fwd = QWheelEvent(ev.position(), ev.globalPosition(), ev.pixelDelta(), ev.angleDelta(),
-                                  ev.buttons(), ev.modifiers(), ev.phase(), ev.inverted())
-                QApplication.sendEvent(parent.viewport(), fwd)
-            return True
-        return False
+    Fica dentro de cada campo (e não num filtro de eventos do aplicativo inteiro): um filtro global em Python é
+    chamado para TODO evento de TODO objeto, inclusive os que estão sendo destruídos, e derrubava o programa
+    ("Fatal Python error: Aborted" em eventFilter)."""
+    _wheel_ok = False
+
+    def mousePressEvent(self, ev):
+        self._wheel_ok = True
+        super().mousePressEvent(ev)
+
+    def leaveEvent(self, ev):
+        self._wheel_ok = False
+        super().leaveEvent(ev)
+
+    def focusOutEvent(self, ev):
+        self._wheel_ok = False
+        super().focusOutEvent(ev)
+
+    def wheelEvent(self, ev):
+        if self._wheel_ok:
+            super().wheelEvent(ev)
+        else:
+            forward_wheel_to_scroll_area(self, ev)
+
+
+class WheelComboBox(WheelGuardMixin, QComboBox):
+    pass
+
+
+class WheelSpinBox(WheelGuardMixin, QSpinBox):
+    pass
+
+
+class WheelDoubleSpinBox(WheelGuardMixin, QDoubleSpinBox):
+    pass
 
 
 class VerticalLevelMeter(QWidget):

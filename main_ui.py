@@ -7,14 +7,15 @@ import time
 from PySide6.QtCore import QByteArray, Qt, QUrl
 from PySide6.QtGui import (QAction, QColor, QDesktopServices, QGuiApplication, QPixmap)
 from PySide6.QtWidgets import (
-    QAbstractItemView, QApplication, QComboBox, QDialog, QDoubleSpinBox, QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
+    QAbstractItemView, QApplication, QDialog, QFileDialog, QFormLayout, QFrame, QGridLayout, QGroupBox, QHBoxLayout, QHeaderView, QLabel,
     QLineEdit, QListWidget, QMenu, QMessageBox, QPlainTextEdit, QPushButton,
-    QRadioButton, QScrollArea, QSpinBox, QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
+    QRadioButton, QScrollArea, QSizePolicy, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget,
 )
 
 import alerts
 import rds
 import themes
+from widgets import WheelComboBox as QComboBox, WheelSpinBox as QSpinBox, WheelDoubleSpinBox as QDoubleSpinBox
 from version import AUTHOR, __version__
 from widgets import Fader, LevelMeter
 from ui_common import (QCheckBox, _AUDIO_DEVICE_CACHE, _IO_POOL, _PluginJob, _PluginJobSignals, resource, make_icon, validate_dest, WatermarkPage, SERVER_TYPES, SERVER_SHORT, SAMPLERATES, FORMAT_SHORT, FORMATS, BITRATES, _station_vst_configs_equal)  # noqa: F401
@@ -1178,11 +1179,22 @@ class UiBuildMixin:
         self.sp_lufs_target.setDecimals(1)
         self.sp_lufs_target.setSuffix(" LUFS")
         self.sp_lufs_target.setValue(float(self.cfg.get("lufs_target", -16.0)))
-        self.sp_lufs_target.valueChanged.connect(lambda v: self.cfg.__setitem__("lufs_target", float(v)))
+        self.sp_lufs_target.valueChanged.connect(self._lufs_target_changed)
+        self.cb_lufs_preset = QComboBox()
+        for label, value in (("Rádio na internet, música (AES TD1008): -16 LUFS", -16.0),
+                             ("Rádio na internet, fala ou mista (AES TD1008): -18 LUFS", -18.0),
+                             ("Spotify, YouTube, Tidal, Amazon: -14 LUFS", -14.0),
+                             ("Broadcast europeu (EBU R128): -23 LUFS", -23.0),
+                             ("Personalizado", None)):
+            self.cb_lufs_preset.addItem(label, value)
+        self.cb_lufs_preset.activated.connect(
+            lambda i: self.cb_lufs_preset.itemData(i) is not None and self.sp_lufs_target.setValue(self.cb_lufs_preset.itemData(i)))
         meters_layout.addRow("Tipo de medidor das estações", self.cb_meter_mode)
-        meters_layout.addRow("Alvo de loudness", self.sp_lufs_target)
-        meters_note = QLabel("O LUFS de cada estação fica verde a ±1 LU do alvo, amarelo até ±3 LU e vermelho além disso. "
-                             "Referência comum para streaming: -16 LUFS.")
+        meters_layout.addRow("Referência de loudness", self.cb_lufs_preset)
+        meters_layout.addRow("Meta de loudness (alvo)", self.sp_lufs_target)
+        meters_note = QLabel("O LUFS de cada estação fica verde a ±1 LU da meta (a tolerância do EBU R128 para programas ao vivo), "
+                             "amarelo até ±3 LU e vermelho além disso. A meta também é usada pelo nivelamento automático, "
+                             "que se liga em Configurações da estação > Processamento.")
         meters_note.setObjectName("hint")
         meters_note.setWordWrap(True)
         meters_layout.addRow(meters_note)

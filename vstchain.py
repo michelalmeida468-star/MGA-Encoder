@@ -81,10 +81,22 @@ class VstChain:
                 self._proc = subprocess.Popen(self._command(srv.getsockname()[1], token),
                                               stdin=subprocess.DEVNULL, stdout=host_log,
                                               stderr=subprocess.STDOUT, creationflags=CREATE_NO_WINDOW)
-            conn, _ = srv.accept()
+            # Espera o auxiliar conectar, mas desiste logo se ele já tiver morrido (antes esperava 25 s em vão).
+            deadline, conn = time.time() + 25, None
+            srv.settimeout(0.5)
+            while conn is None:
+                try:
+                    conn, _ = srv.accept()
+                except socket.timeout:
+                    code = self._proc.poll() if self._proc is not None else None
+                    if code is not None:
+                        raise RuntimeError(f"o auxiliar encerrou ao iniciar (código {code})") from None
+                    if time.time() > deadline:
+                        raise TimeoutError("o auxiliar não respondeu em 25 s") from None
         except Exception as e:
             self._kill_proc()
-            raise RuntimeError(f"Não foi possível iniciar o processo de plugins: {e}") from e
+            self.last_exit = f"falha ao iniciar: {e}"
+            raise RuntimeError(f"Não foi possível iniciar o processo de plugins: {e}{self._host_log_tail()}") from e
         finally:
             srv.close()
         conn.settimeout(10)
@@ -167,6 +179,7 @@ class VstChain:
         if conn is self._sock:
             self._alive = False
             code = self._proc.poll() if self._proc is not None else None
+            self.last_exit = f"código {code}: {reason}"
             self.log(f"Processo auxiliar VST encerrou inesperadamente (código {code}): {reason}")
             with self._reply_lock:
                 pending = list(self._replies.values())
@@ -188,9 +201,25 @@ class VstChain:
             it["error"] = ev.get("error", "falha no plugin")
             self.log(f"Plugin “{it['name']}” falhou e foi desativado: {it['error']}")
 
+    last_exit = ""
+
+    @staticmethod
+    def _host_log_tail(max_chars=700):
+        """Final do vst_host.log: normalmente mostra por que o auxiliar caiu (DLL ausente, plugin que travou...)."""
+        try:
+            with (data_dir() / "vst_host.log").open("rb") as fh:
+                fh.seek(0, os.SEEK_END)
+                fh.seek(max(0, fh.tell() - 4096))
+                text = fh.read().decode("utf-8", errors="replace")
+        except OSError:
+            return ""
+        text = "\n".join(line for line in text.splitlines() if line.strip())[-max_chars:]
+        return f"\n\nFinal do vst_host.log:\n{text}" if text else ""
+
     def _request(self, cmd, timeout=30.0):
         if not self._alive:
-            raise RuntimeError("O processo de plugins não está ativo.")
+            why = f" Último encerramento: {self.last_exit}." if self.last_exit else ""
+            raise RuntimeError(f"O processo de plugins não está ativo.{why}{self._host_log_tail()}")
         with self._lock:
             self._rid += 1
             rid = self._rid
@@ -348,8 +377,11 @@ class VstChain:
     def show_editor(self, i):
         """Abre a janela do plugin (no processo auxiliar) e volta na hora — o programa não trava."""
         it = self.items[i]
+        if not self._alive and it.get("path"):
+            self.maintain(force=True)             # o auxiliar caiu: sobe de novo e recarrega os plugins antes de abrir
+            it = self.items[i] if i < len(self.items) else it
         if not it.get("hid"):
-            raise RuntimeError(it["error"] or "Plugin não carregado.")
+            raise RuntimeError(it["error"] or "Plugin não carregado." + self._host_log_tail())
         if not it["has_editor"]:
             raise RuntimeError("Este plugin não tem janela de edição.")
         r = self._request({"cmd": "editor", "id": it["hid"]}, timeout=15)
@@ -400,8 +432,10 @@ class VstChain:
 
         threading.Thread(target=cleanup, name="MGA-VST-watchdog", daemon=True).start()
 
-    def maintain(self):
-        """Reinicia o processo de plugins se ele cair, recarregando os plugins e seus ajustes."""
+    def maintain(self, force=False):
+        """Reinicia o processo de plugins se ele cair, recarregando os plugins e seus ajustes.
+
+        force=True ignora o intervalo entre tentativas (uso: o usuário pediu para abrir um plugin)."""
         if self._restart_pending:
             return
         wanted = [it for it in self.items if it.get("path") and (it.get("hid") or it["error"] is None)]
@@ -409,7 +443,7 @@ class VstChain:
             return
         now = time.time()
         self._restart_times = [t for t in self._restart_times if now - t < 120]
-        if now - self._last_restart_try < 5 or len(self._restart_times) >= 5:
+        if not force and (now - self._last_restart_try < 5 or len(self._restart_times) >= 5):
             return
         self._last_restart_try = now
         self._restart_times.append(now)

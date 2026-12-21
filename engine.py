@@ -477,8 +477,39 @@ class LoudnessMeter:
         self._pending_energy = channel_energy[complete:].copy()
 
 
+class LoudnessLeveler:
+    """Nivelamento automático: um integrador lento que leva o LUFS medido na saída ao alvo.
+
+    Malha fechada sobre o LUFS (BS.1770) já medido depois do limitador, então compensa plugins, fader e limitador.
+    Sobe devagar e desce mais rápido (evita bombeamento); congela em silêncio/pausas para não amplificar ruído."""
+    K = 0.25                 # ganho do integrador (1/s); com a medição de 3 s fica longe da oscilação
+    UP_DB_S = 1.0            # velocidade máxima ao aumentar o ganho
+    DOWN_DB_S = 3.0          # velocidade máxima ao reduzir o ganho
+    MAX_BOOST_DB = 12.0
+    MAX_CUT_DB = 12.0
+    GATE_LUFS = -45.0        # abaixo disso não há programa: mantém o ganho atual
+
+    def __init__(self):
+        self.gain_db = 0.0
+
+    def reset(self):
+        self.gain_db = 0.0
+
+    def update(self, measured_lufs, target_lufs, dt, gate_lufs=None):
+        """measured_lufs: leitura lenta (short-term, 3 s). gate_lufs: leitura rápida (momentary, 400 ms), que
+        detecta a pausa logo: a média de 3 s demora a cair e faria o ganho subir no começo do silêncio."""
+        gate = measured_lufs if gate_lufs is None else gate_lufs
+        if measured_lufs is None or gate is None or gate < self.GATE_LUFS or dt <= 0:
+            return self.gain_db
+        step = self.K * (float(target_lufs) - float(measured_lufs)) * dt
+        step = max(-self.DOWN_DB_S * dt, min(self.UP_DB_S * dt, step))
+        self.gain_db = max(-self.MAX_CUT_DB, min(self.MAX_BOOST_DB, self.gain_db + step))
+        return self.gain_db
+
+
 class Destination:
     """Uma transmissão: seu próprio encoder (FFmpeg), conexão com o servidor, estatísticas e reconexão."""
+    _leveler = None
     CONN_KEYS = ("server_type", "host", "port", "username", "password", "mount", "sid", "bind_host", "max_listeners", "auto_reconnect", "reconnect_interval")
     ENC_KEYS = ("format", "bitrate", "samplerate", "channels")
 
@@ -643,6 +674,11 @@ class Destination:
         finally:
             lock.release()
 
+    @property
+    def auto_level_db(self):
+        """Ganho aplicado agora pelo nivelamento automático (0 se desligado)."""
+        return float(self._leveler.gain_db) if (self._leveler is not None and self.cfg.get("auto_loudness")) else 0.0
+
     def process_station_audio(self, block, already_processed=False):
         """Mede e processa o áudio pela cadeia exclusiva desta estação."""
         if getattr(block, "ndim", 0) == 2 and block.shape[0]:
@@ -676,6 +712,14 @@ class Destination:
                 if chain is not None and chain.active():
                     processed = chain.process(processed, INT_SR)
         self.last_gain_reduction_db = float(self.station_processor.last_gain_reduction_db)
+        auto_level = bool(self.cfg.get("auto_loudness"))
+        if auto_level:
+            if self._leveler is None:
+                self._leveler = LoudnessLeveler()
+            if self._leveler.gain_db:
+                processed = processed * np.float32(10.0 ** (self._leveler.gain_db / 20.0))
+        elif self._leveler is not None and self._leveler.gain_db:
+            self._leveler.reset()                  # desligou o nivelamento: volta ao ganho normal
         pre_limiter = self.station_processor.apply_output_gain(processed)
         if getattr(pre_limiter, "ndim", 0) == 2 and pre_limiter.shape[0]:
             meter_peak = np.max(np.abs(pre_limiter), axis=0)
@@ -695,6 +739,10 @@ class Destination:
             self.lufs_momentary = self.loudness_meter.momentary_lufs
             self.lufs_short_term = self.loudness_meter.short_term_lufs
             self.lufs_integrated = self.loudness_meter.integrated_lufs
+            if auto_level:
+                measured = self.lufs_short_term if self.lufs_short_term is not None else self.lufs_momentary
+                self._leveler.update(measured, float(getattr(self.eng, "lufs_target", -16.0)),
+                                     out.shape[0] / float(INT_SR), self.lufs_momentary)
         if getattr(out, "ndim", 0) == 2 and out.shape[0]:
             out_abs = np.abs(out)
             peak = np.max(out_abs, axis=0)
@@ -763,6 +811,8 @@ class Destination:
             return
         # Cada transmissão começa uma nova janela de loudness integrado.
         self.loudness_meter.reset()
+        if self._leveler is not None:
+            self._leveler.reset()
         self.lufs_momentary = self.lufs_short_term = self.lufs_integrated = None
         self._stop = threading.Event()
         self._reconnect.clear()
@@ -1455,6 +1505,7 @@ class Engine:
         self.level = [-90.0, -90.0]
         self.in_level = [-90.0, -90.0]
         self.meter_mode = "peak"              # peak | truepeak | rms (medidor de saída)
+        self.lufs_target = -16.0              # alvo do nivelamento automático e da faixa colorida de LUFS
         self._rms_main = RmsMeter()
         self._vu_lock = threading.Lock()
         self._vu_in = [-90.0, -90.0]
