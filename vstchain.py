@@ -81,6 +81,7 @@ class VstChain:
                 self._proc = subprocess.Popen(self._command(srv.getsockname()[1], token),
                                               stdin=subprocess.DEVNULL, stdout=host_log,
                                               stderr=subprocess.STDOUT, creationflags=CREATE_NO_WINDOW)
+            self.log(f"Processo de plugins iniciado (PID {self._proc.pid}).")
             # Espera o auxiliar conectar, mas desiste logo se ele já tiver morrido (antes esperava 25 s em vão).
             deadline, conn = time.time() + 25, None
             srv.settimeout(0.5)

@@ -280,6 +280,8 @@ class Settings:
         d.update(id=uuid.uuid4().hex[:8], name="Transmissão 1")
         return Settings._complete(d)
 
+    _last_saved = None
+
     def save(self):
         """Grava atomicamente e preserva uma cópia íntegra anterior para recuperação."""
         tmp = self.path.with_suffix(".tmp")
@@ -299,6 +301,11 @@ class Settings:
                 "profiles": self.profiles,
                 "active_profile": self.active_profile,
             }, ensure_ascii=False, indent=2).encode("utf-8")
+            try:                                   # nada mudou desde a última gravação: evita 2 fsync a cada 15 s
+                if payload == self._last_saved and self.path.exists() and self.path.stat().st_size == len(payload):
+                    return True
+            except OSError:
+                pass
 
             def durable_write(path, content):
                 with path.open("wb") as stream:
@@ -320,6 +327,7 @@ class Settings:
             json.loads(tmp.read_text(encoding="utf-8"))
             tmp.replace(self.path)
             # Persiste a entrada do diretório quando o sistema operacional permite.
+            self._last_saved = payload
             if os.name != "nt":
                 try:
                     fd = os.open(str(self.path.parent), os.O_RDONLY)

@@ -226,8 +226,9 @@ def to_db(v) -> float:
 
 
 try:
-    from scipy.signal import resample_poly as _resample_poly
+    from scipy.signal import lfilter as _lfilter, resample_poly as _resample_poly
 except Exception:                                   # sem scipy: pico de amostra no lugar do pico verdadeiro
+    _lfilter = None
     _resample_poly = None
 
 METER_MODES = ("peak", "truepeak", "rms")
@@ -445,7 +446,7 @@ class LoudnessMeter:
 
     def process(self, audio):
         """Mede o áudio final sem modificar o buffer recebido."""
-        from scipy.signal import lfilter
+        lfilter = _lfilter                    # importado na abertura do programa, não no 1º bloco de áudio
         samples = np.asarray(audio, dtype=np.float64)
         if samples.ndim != 2 or samples.shape[0] == 0:
             return
